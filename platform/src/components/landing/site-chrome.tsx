@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { BrandLogo } from "@/components/brand-logo";
+import { InstallAppButton } from "@/components/pwa/install-app";
 import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, PRODUCT_TAGLINE, SUPPORT_EMAIL } from "@/lib/brand";
 
 const LINKS = [
@@ -73,6 +74,8 @@ export function SiteFooter() {
             <span className="rounded-full border border-wash/10 px-3 py-1">Visa · Mastercard</span>
             <span className="rounded-full border border-wash/10 px-3 py-1">Paystack</span>
           </div>
+          {/* Shown only where the browser can install (or on iPhone, with the steps). */}
+          <InstallAppButton className="btn-quiet mt-5 min-h-[40px] px-4 text-sm" />
         </div>
         <FooterCol title="Create" links={[{ href: "/#ak", label: "AK1 & AK2 video" }, { href: "/#tools", label: "Image ads" }, { href: "/#studio", label: "The Studio" }, { href: "/#order", label: "Done for you" }]} />
         <FooterCol title="Grow" links={[{ href: "/#tools", label: "WhatsApp auto-replies" }, { href: "/#tools", label: "Tracked links" }, { href: "/#tools", label: "Facebook & Instagram" }]} />
@@ -81,6 +84,7 @@ export function SiteFooter() {
           links={[
             { href: "/pricing", label: "Pricing" },
             { href: "/docs", label: "Docs" },
+            { href: "/docs/install-app", label: "Get the phone app" },
             { href: "/blog", label: "Blog" },
             { href: "/login", label: "Sign in" },
             { href: "/signup", label: "Create an account" },

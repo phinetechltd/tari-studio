@@ -4,6 +4,7 @@ import { LogOut, Moon, Sun } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { disablePush } from "@/lib/pwa-client";
 import { THEME_COOKIE } from "@/lib/theme";
 
 import { callApi } from "./json-form";
@@ -20,6 +21,8 @@ export function SignOutButton() {
       title="Sign out"
       onClick={async () => {
         setPending(true);
+        // A shared phone must not keep getting this person's notifications after they leave.
+        await disablePush().catch(() => undefined);
         await callApi("/api/auth/logout", "POST");
         router.push("/login");
         router.refresh();

@@ -16,9 +16,9 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Video Studio" };
 
 /** The Video Studio: chat to create videos and images, and manage them by project. */
-export default async function VideoStudioPage({ searchParams }: { searchParams: Promise<{ project?: string; prompt?: string; template?: string; character?: string; brand?: string; product?: string }> }) {
+export default async function VideoStudioPage({ searchParams }: { searchParams: Promise<{ project?: string; prompt?: string; template?: string; character?: string; brand?: string; product?: string; shared?: string; new?: string }> }) {
   const { principal, organizationId } = await requirePermission("ai:generate");
-  const { project, prompt, template, character, brand, product } = await searchParams;
+  const { project, prompt, template, character, brand, product, shared, new: startNew } = await searchParams;
 
   const [threads, balance, pricing, models] = await Promise.all([
     listThreads(organizationId),
@@ -59,6 +59,8 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
         models={models}
         canBuy={can(principal, "token:buy")}
         canAutomate={can(principal, "autopilot:write")}
+        shared={shared && /^(1|unavailable|failed)$/.test(shared) ? shared : undefined}
+        startNew={startNew === "1" && !project}
         initialDraft={prompt?.slice(0, 2000)}
         contextOptions={{
           // Someone else's Pinterest pin is a style reference only, never a first frame.

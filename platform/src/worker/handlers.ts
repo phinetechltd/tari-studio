@@ -14,6 +14,7 @@ import { deliverNotification } from "@/server/notify";
 import { publishPost } from "@/server/social";
 import { checkTikTokStatus, sweepTikTokComments } from "@/server/tiktok-posting";
 import { writeScriptForMessage } from "@/server/studio";
+import { sendPush } from "@/server/web-push";
 import { runBillingSweep } from "@/server/subscriptions";
 
 /**
@@ -74,6 +75,14 @@ export const handlers: Record<string, JobHandler> = {
     const brandId = (job.payload as { brandId?: unknown } | null)?.brandId;
     if (typeof brandId !== "string") throw new Error(`brand.memory job ${job.id} has no brandId`);
     await learnBrandMemory(brandId);
+  },
+
+  /** Sends a notification as a push to the people's subscribed phones (src/server/web-push.ts). */
+  "push.send": async (job) => {
+    const p = job.payload as { userIds?: unknown; title?: unknown; body?: unknown; href?: unknown; tag?: unknown } | null;
+    const userIds = Array.isArray(p?.userIds) ? p.userIds.filter((x): x is string => typeof x === "string") : [];
+    if (typeof p?.title !== "string" || userIds.length === 0) throw new Error(`push.send job ${job.id} has no title or people`);
+    await sendPush(userIds, { title: p.title, body: typeof p.body === "string" ? p.body : null, href: typeof p.href === "string" ? p.href : null, tag: typeof p.tag === "string" ? p.tag : undefined });
   },
 
   /** Writes a Studio /script into its message (src/server/studio.ts). */

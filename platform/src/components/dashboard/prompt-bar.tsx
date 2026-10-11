@@ -19,7 +19,7 @@ export function PromptBar({ tokens }: { tokens: { credits: number; unmetered: bo
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-4 z-30 flex justify-center px-4 lg:pl-[232px]">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--tabbar)+1rem)] z-30 flex justify-center px-4 lg:pl-[232px]">
       <form
         onSubmit={submit}
         className="glass pointer-events-auto flex w-full max-w-[640px] items-center gap-3 rounded-2xl p-2.5 pl-4 shadow-[0_20px_60px_rgba(0,0,0,0.6)]"

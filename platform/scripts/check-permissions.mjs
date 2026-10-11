@@ -65,6 +65,8 @@ const PUBLIC_ALLOWLIST = new Set([
   "media/[token]",
   // Generations a platform admin pinned to the landing page; nothing else is served.
   "showcase/[id]",
+  // Files shared to the installed app before its service worker runs: redirects to the Studio, reads nothing.
+  "share-target",
 ]);
 
 function walk(dir, name, out = []) {

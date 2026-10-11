@@ -13,6 +13,9 @@
 
 export const PRODUCT_NAME: string = process.env.NEXT_PUBLIC_PRODUCT_NAME ?? "Tari Studio";
 
+/** The name under the home-screen icon: the full name when it fits (launchers cut at about 12 letters). */
+export const APP_SHORT_NAME: string = PRODUCT_NAME.length <= 12 ? PRODUCT_NAME : (PRODUCT_NAME.split(" ")[0] ?? PRODUCT_NAME);
+
 export const PRODUCT_TAGLINE =
   "AI images and video ads for African brands: make them, publish them, and see what they sell.";
 

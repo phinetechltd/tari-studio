@@ -20,6 +20,7 @@ export const JOB_LABEL: Record<string, string> = {
   "brand.memory": "Brand memory",
   "assistant.summary": "Assistant chat summary",
   "notify.deliver": "Notification",
+  "push.send": "Phone notification",
   "publish.post": "Social post",
   "tiktok.status": "TikTok post status",
   "tiktok.comments": "TikTok comments sweep",

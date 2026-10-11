@@ -30,6 +30,7 @@ import { kenyanMsisdn, smsText } from "@/lib/sms";
 import { htmlFromText, renderEmail, sendEmail } from "./email";
 import { enqueue } from "./jobs";
 import { sendSms, smsMode } from "./sms";
+import { queuePush } from "./web-push";
 
 /**
  * One way to tell people something: `notify(event, …)`.
@@ -178,6 +179,8 @@ export async function notify(input: NotifyInput): Promise<{ recipients: number; 
     });
     for (const r of rows) notificationFor.set(r.userId, r.id);
     inApp = rows.length;
+    // The same notification as a push to each phone the person installed the app on (src/server/web-push.ts).
+    if (rows[0]) await queuePush(rows.map((r) => r.userId), { title, body, href: input.href ?? null, tag: input.event }, { dedupeKey: `push.send:${rows[0].id}`, organizationId });
   }
 
   const prefs = await db.notificationPreference.findMany({

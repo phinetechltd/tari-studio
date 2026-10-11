@@ -1,3 +1,5 @@
+import { PRODUCT_NAME } from "./brand";
+
 /**
  * The user guide at /docs: one entry per guide, each a list of sections with a
  * Markdown body (the blog's subset: headings, lists, bold, links, code) and an
@@ -59,7 +61,7 @@ Every account has a team (an organisation). You can invite colleagues later unde
 - jump back into recent creations
 - see anything that needs your attention, like a failed post
 
-The menu on the left groups everything by **Create**, **Publish**, **Manage** and **Account**. On a phone it opens from the menu button.`,
+The menu on the left groups everything by **Create**, **Publish**, **Manage** and **Account**. On a phone, the tabs at the bottom go to Home, Create, Library and Inbox, and **More** opens the full menu.`,
         shot: shot("home", "The home dashboard with the prompt bar, credits and recent creations"),
       },
       {
@@ -71,6 +73,78 @@ The Studio's AI director reads all of it before every generation, so a few good 
       {
         heading: "Make your first ad",
         body: `Open the **Studio**, pick your brand in the bar above the chat, and describe the ad. You will see a quote with the credits before anything is made. Read [The Studio](/docs/studio) next.`,
+      },
+    ],
+  },
+  {
+    slug: "install-app",
+    title: "Get the phone app",
+    summary: `Install ${PRODUCT_NAME} on your phone or computer, turn on notifications, and share photos straight to the Studio.`,
+    group: "Start here",
+    sections: [
+      {
+        heading: "Why install it",
+        body: `${PRODUCT_NAME} installs straight from the website, with no app store. Once installed it:
+
+- opens full screen from its own icon, with tabs at the bottom for Home, Create, Library and Inbox
+- tells you when a video is ready, a payment lands or a customer request comes in, even with the app closed
+- takes pictures, clips and voice files from your gallery with **Share**, straight into a new Studio project
+- opens quickly on slow networks, because the app's own files stay on the phone
+
+Your work is never stored on the phone: projects, results and messages stay on our servers, so you see the same thing on every device.`,
+        shot: shot("phone-app", "The app on a phone: the home screen with the tab bar at the bottom"),
+      },
+      {
+        heading: "Install on Android",
+        body: `Open the website in Chrome, Samsung Internet or Edge and sign in. Then either:
+
+- tap **Install** on the "Get the ${PRODUCT_NAME} app" card on Home, or
+- tap **More** at the bottom, then **Install app** at the end of the menu, or
+- open the browser menu (the three dots) and tap **Install app** or **Add to Home screen**.
+
+The icon appears with your other apps. Open it from there from now on.`,
+      },
+      {
+        heading: "Install on iPhone and iPad",
+        body: `Open the website in Safari and sign in, then:
+
+1. Tap **Share** (the square with an arrow pointing up).
+2. Scroll down and tap **Add to Home Screen**, then **Add**.
+3. Open ${PRODUCT_NAME} from its new icon.
+
+Notifications on iPhone and iPad need iOS 16.4 or later, and work only in the app opened from the Home Screen, not in a Safari tab.`,
+      },
+      {
+        heading: "Install on a computer",
+        body: `In Chrome or Edge, click the install icon at the right of the address bar, or **Install app** at the bottom of the menu on the left. It opens in its own window and shows up with your other programs.`,
+      },
+      {
+        heading: "Notifications on your phone",
+        body: `Open **Profile**, then **Notifications on this phone**, and tap **Turn on notifications**. Allow them when the phone asks, then tap **Send a test** to see one arrive.
+
+Every notification on the bell also comes to the phones you turned on: finished and failed generations, payments, new custom requests, reminders and alerts. Email and SMS are chosen separately, per event, just below.
+
+The list under the button shows every phone and browser getting your notifications. Remove any you no longer use. Signing out turns notifications off on that phone, so a shared phone never shows the next person yours; turn them on again after you sign back in.`,
+      },
+      {
+        heading: "Share photos and clips to the Studio",
+        body: `On Android, with the app installed: open your gallery or WhatsApp, choose up to 10 pictures, clips or voice files, tap **Share**, and pick **${PRODUCT_NAME}**. The Studio opens a new project with the files attached and any shared text in the box, ready for you to describe what you want.
+
+The Studio takes PNG, JPEG and WebP pictures up to 10 MB, MP4 clips up to 100 MB and 30 seconds, and WAV audio up to 20 MB and 30 seconds. See [Attach photos, clips and audio](/docs/attachments) for what each kind of file does.
+
+iPhone does not offer installed web apps in the Share menu yet. There, attach files with the paperclip in the Studio.`,
+      },
+      {
+        heading: "Shortcuts, updates and no connection",
+        body: `Press and hold the app icon for shortcuts: **Create**, **Library**, **Inbox** and **Notifications**.
+
+When we release a new version, the app shows **A new version of the app is ready**. Tap **Reload** when you are not in the middle of something.
+
+With no connection the app says so and tries again by itself when you are back online. Nothing you already sent is lost, and generations keep running on our servers while you are offline.`,
+      },
+      {
+        heading: "Removing the app",
+        body: `Press and hold the icon and choose **Uninstall** (Android) or **Remove App** (iPhone). To stop notifications without removing it, use **Turn off on this phone** in Profile, or remove the phone from the list there from another device.`,
       },
     ],
   },

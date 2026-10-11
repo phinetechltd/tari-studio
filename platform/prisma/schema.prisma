@@ -125,6 +125,7 @@ model User {
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
   notificationPreferences NotificationPreference[]
+  pushSubscriptions       PushSubscription[]
   createdBrands           Brand[]                  @relation("BrandCreator")
   createdCampaigns        Campaign[]               @relation("CampaignCreator")
   comments                Comment[]
@@ -2148,3 +2149,22 @@ model StudioAttachment {
   @@index([threadId, createdAt])
   @@index([organizationId])
 }
+
+/// A phone or browser that asked for push notifications (the installed app). One row per
+/// endpoint; a push service answering 404/410 removes it. The keys are the browser's public
+/// encryption keys for this endpoint, not secrets of ours.
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  /// Shown in the person's device list ("Android phone, Chrome")
+  label      String?
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+

@@ -14,6 +14,7 @@ import { formatKES } from "@/lib/money";
 import type { CatalogueModel } from "@/lib/generation-models";
 import type { Pricing } from "@/lib/pricing";
 import { friendlyStatus } from "@/lib/friendly-errors";
+import { takeShared } from "@/lib/pwa-client";
 import { interpret } from "@/lib/studio-intent";
 import { ATTACHMENT_ACCEPT, countAttachments, MAX_ATTACHMENTS, routeMode } from "@/lib/studio-routing";
 import { cn } from "@/lib/utils";
@@ -52,6 +53,8 @@ export function StudioApp({
   contextOptions,
   initialContext,
   canAutomate,
+  shared,
+  startNew,
 }: {
   initialThreads: ThreadSummary[];
   initialDetail: ThreadDetail | null;
@@ -68,6 +71,10 @@ export function StudioApp({
   initialContext?: Partial<StudioContext>;
   /** The person may set up Autopilot (permission and module) */
   canAutomate?: boolean;
+  /** ?shared=…: files shared to the installed app ("1" waiting, "unavailable" or "failed") */
+  shared?: string;
+  /** ?new=1 (the home-screen shortcut): open a fresh project */
+  startNew?: boolean;
 }) {
   const router = useRouter();
   const [threads, setThreads] = useState(initialThreads);
@@ -215,7 +222,11 @@ export function StudioApp({
     setError(null);
     const threadId = activeId ?? (await newThread());
     if (!threadId) return;
-    const chosen = Array.from(list).slice(0, Math.max(0, MAX_ATTACHMENTS - files.length));
+    await uploadTo(threadId, Array.from(list), files.length);
+  };
+
+  const uploadTo = async (threadId: string, list: File[], already: number) => {
+    const chosen = list.slice(0, Math.max(0, MAX_ATTACHMENTS - already));
     if (chosen.length < list.length) setError(`Attach at most ${MAX_ATTACHMENTS} files to one message.`);
     setUploading((n) => n + chosen.length);
     for (const file of chosen) {
@@ -235,6 +246,41 @@ export function StudioApp({
     }
     if (fileRef.current) fileRef.current.value = "";
   };
+
+  // Arrivals from outside the Studio, once per page load (Strict Mode runs effects twice in development).
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
+    if (shared) {
+      void (async () => {
+        if (shared !== "1") {
+          setError(
+            shared === "unavailable"
+              ? "The app was still setting up, so the shared files did not arrive. Share them again and they will open here."
+              : "The shared files could not be received. Please share them again.",
+          );
+          router.replace(activeId ? `/content?project=${activeId}` : "/content", { scroll: false });
+          return;
+        }
+        // Files shared from the phone's gallery (public/sw.js parked them): a fresh project, files attached, text in the composer.
+        const payload = await takeShared().catch(() => null);
+        if (!payload || (payload.files.length === 0 && !payload.text)) {
+          setError("The shared files were not found. Please share them again.");
+          router.replace(activeId ? `/content?project=${activeId}` : "/content", { scroll: false });
+          return;
+        }
+        const threadId = await newThread();
+        if (!threadId) return;
+        if (payload.text) chatRef.current?.setDraft(payload.text.slice(0, 2000));
+        if (payload.files.length) await uploadTo(threadId, payload.files, 0);
+      })();
+    } else if (startNew) {
+      void newThread();
+    }
+    // Runs once on arrival; later changes to these values are the Studio's own navigation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const detach = async (id: string) => {
     setFiles((f) => f.filter((x) => x.id !== id));

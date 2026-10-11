@@ -19,6 +19,7 @@ import { hit } from "@/lib/ratelimit";
 import { notify } from "./notify";
 import { refreshIfDue, settleIntent, startCheckout, startPayment } from "./payments";
 import { getPricing } from "./pricing-store";
+import { queuePush } from "./web-push";
 
 /**
  * Done-for-you orders from the public landing page.
@@ -231,16 +232,11 @@ async function alertStaff(order: Order, summary: string) {
     select: { userId: true },
   });
   if (staff.length === 0) return;
+  const note = { title: `${order.number}: new request from ${order.customerName}`, body: `${summary}. Waiting for a price.`, href: `/app/orders/${order.id}` };
   await db.notification.createMany({
-    data: staff.map((m) => ({
-      organizationId: order.organizationId,
-      userId: m.userId,
-      kind: "QUOTE_REQUESTED",
-      title: `${order.number}: new request from ${order.customerName}`,
-      body: `${summary}. Waiting for a price.`,
-      href: `/app/orders/${order.id}`,
-    })),
+    data: staff.map((m) => ({ organizationId: order.organizationId, userId: m.userId, kind: "QUOTE_REQUESTED", ...note })),
   });
+  await queuePush(staff.map((m) => m.userId), { ...note, tag: "QUOTE_REQUESTED" }, { dedupeKey: `push.send:order:${order.id}`, organizationId: order.organizationId });
 }
 
 /** Starts collecting an order's price by the chosen method. */

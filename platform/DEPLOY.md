@@ -179,6 +179,15 @@ What the site already does: every public page (home, pricing, sign-up, sign-in, 
 4. **Admin docs.** The admin guide at `/docs/admin-guide` and its screenshots (in `private-docs/`, served by `/api/docs/shots/…`) are shown only to a signed-in platform admin; guests get a 404. Keep admin screenshots out of `public/`.
 5. **Blog drafts.** `npm run blog:seed -- --update-drafts` refreshes launch posts that are still unedited drafts with the current wording; published or edited posts are never touched.
 
+## 9d. The phone app (PWA) and push notifications
+
+1. **Nothing to configure.** The site installs as an app from the browser (`src/app/manifest.ts`, `public/sw.js`). It needs HTTPS (already the case behind certbot); on plain HTTP only `localhost` can install it. The guide for users is `/docs/install-app`.
+2. **Push keys.** The VAPID key pair is made on first use and stored encrypted (PlatformSetting `webPushVapid`, sealed with `CREDENTIALS_KEY`). Without `CREDENTIALS_KEY`, push is unavailable and Profile says so. Never delete that row or change `CREDENTIALS_KEY` lightly: every phone would have to turn notifications on again. Pushes are sent by the worker (`push.send`, "Phone notification" in Tasks & schedules); every bell notification is also pushed to the phones its person turned on. A phone the push service reports gone (404/410) is removed by itself; each person keeps at most 20 devices; signing out turns notifications off on that phone.
+3. **Updates.** Bump `VERSION` in `public/sw.js` whenever that file changes; open apps then show "A new version of the app is ready" with **Reload**. Build files are content-hashed, so normal deploys need no change there. `/sw.js` is served with `Cache-Control: no-cache` (next.config.ts); if a CDN is ever put in front, keep that header.
+4. **What is cached on phones.** Only build files (`/_next/static`), icons and brand art. Pages, API answers and media are never stored; with no connection (or nginx answering 502–504 during a restart) the worker shows its own "offline" or "back in a moment" page and retries.
+5. **Sharing to the app.** Android's Share menu lists the installed app. Shared files go to `POST /share-target`, which the service worker answers itself (files wait in a cache until the Studio picks them up); the server route only redirects, for a share that arrives before the worker runs.
+6. **Icons and screenshots.** `npx tsx --tsconfig scripts/tsconfig.json scripts/pwa-icons.tsx` remakes the icons in `public/icons/` from `src/app/icon.png`; `SITE_URL=http://localhost:3420 node scripts/pwa-screenshots.mjs` retakes the install-dialog screenshots (`public/screenshots/`) and the guide's phone picture from a local seeded copy (never production).
+
 ## 10. Launch checklist
 
 The *Organisations* page shows a **Ready for customers?** card until each item is true: HTTPS `APP_BASE_URL`, `CREDENTIALS_KEY` set, live payments, live generation, live AI, SMTP email, Bonga SMS (or SMS off), a Higgsfield top-up recorded and a low-credit alert set. Before going live also:
@@ -193,6 +202,7 @@ The *Organisations* page shows a **Ready for customers?** card until each item i
 - Platform admin → Settings → Deployment keys → **Test connections** (AI, Meta, M-Pesa, Paystack, email, SMS, image & video).
 - Platform admin → Notifications → send a test email and SMS.
 - Social → Test connection on each channel.
+- `curl -sI https://your-domain/sw.js` shows `Cache-Control: no-cache`, and `/manifest.webmanifest` loads; on a phone, Profile → Notifications on this phone → **Send a test** arrives.
 - Back up the database nightly (`pg_dump`) and the `STORAGE_DIR` folder, which holds generated media.
 
 ## 12. Accounts, sign-in and recovery

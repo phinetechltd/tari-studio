@@ -46,7 +46,15 @@ export function FloatingAssistant(props: {
 
   // Screens with their own bar at the bottom (the dashboard's prompt bar, the Studio's composer)
   // get the closed launcher lifted clear of it, so neither covers the other's button.
-  const lift = open ? "bottom-6" : pathname === "/app" ? "bottom-24" : pathname === "/content" ? "bottom-[192px] sm:bottom-[244px]" : "bottom-6";
+  // On phones the tab bar adds its height (--tabbar, 0 elsewhere).
+  const lift = open
+    ? "bottom-[calc(var(--tabbar)+1.5rem)]"
+    : pathname === "/app"
+      ? "bottom-[calc(var(--tabbar)+6rem)]"
+      : pathname === "/content"
+        ? // On phones the Studio's composer (and its Send button) fills the bottom; the assistant stays in the menu.
+          "max-sm:hidden sm:bottom-[244px]"
+        : "bottom-[calc(var(--tabbar)+1.5rem)]";
 
   return (
     <>
@@ -58,7 +66,7 @@ export function FloatingAssistant(props: {
         inert={!open}
         className={`fixed z-40 flex flex-col overflow-hidden rounded-3xl border border-wash/[0.1] bg-surface shadow-2xl transition-all duration-200 ${
           open ? "pointer-events-auto translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0"
-        } inset-x-3 bottom-[84px] top-[76px] sm:inset-x-auto sm:bottom-24 sm:right-5 sm:top-auto sm:h-[min(660px,calc(100dvh-140px))] sm:w-[min(408px,calc(100vw-2.5rem))]`}
+        } inset-x-3 bottom-[calc(var(--tabbar)+84px)] top-[76px] sm:inset-x-auto sm:bottom-24 sm:right-5 sm:top-auto sm:h-[min(660px,calc(100dvh-140px))] sm:w-[min(408px,calc(100vw-2.5rem))]`}
       >
         <div className="flex shrink-0 items-center gap-2.5 border-b border-wash/[0.08] bg-gradient-to-r from-primary/[0.14] via-primary/[0.04] to-transparent px-4 py-3">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/20" aria-hidden>

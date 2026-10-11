@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { HeroCarousel, type HeroSlide } from "@/components/dashboard/hero-carousel";
 import { PromptBar } from "@/components/dashboard/prompt-bar";
 import { Hint } from "@/components/hints/hint";
+import { InstallAppCard } from "@/components/pwa/install-app";
 import { Notice, SectionTitle, StatCard, timeAgo } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
@@ -115,6 +116,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       <Hint id="home.welcome" title="Welcome. Here is how it fits together">
         Make an ad in the <strong>Studio</strong> (you see the credit cost before anything is made), keep it in the <strong>Library</strong>, post it from <strong>Social</strong>, and answer the replies in the <strong>Inbox</strong>. The bell at the top shows payments, reminders and alerts.
       </Hint>
+      <InstallAppCard />
       {setup && !setup.complete && !setup.dismissed && !setup.guideOff ? (
         <Link href="/setup" className="card flex flex-wrap items-center gap-4 p-5 hover:border-primary/40">
           <div className="min-w-0 flex-1">
