@@ -42,6 +42,7 @@ import { formatKES } from "@/lib/money";
 import { VIDEO_MAX_SECONDS, videoCreditsFor } from "@/lib/pricing";
 import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, HOW_IT_WORKS, SAMPLE_CLIPS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
 import { absoluteUrl, faqLd, organizationLd, pageMetadata, softwareApplicationLd, videoLd, websiteLd } from "@/lib/seo";
+import { getPublicPost } from "@/server/blog";
 import { getPricing } from "@/server/pricing-store";
 import { siteSeo } from "@/server/seo";
 
@@ -68,6 +69,9 @@ export async function generateMetadata(): Promise<Metadata> {
     ...(site.verification ? { verification: site.verification } : {}),
   };
 }
+
+/** The blog post introducing AK1 and AK2 (scripts/content/blog-posts.ts). */
+const AK_POST_SLUG = "meet-ak1-and-ak2-african-kontent-video-models";
 
 type Accent = "gold" | "clay" | "green" | "red";
 const ACCENT: Record<Accent, string> = {
@@ -181,6 +185,8 @@ function SectionHead({ eyebrow, title, children, center }: { eyebrow?: string; t
  */
 export default async function Home() {
   const pricing = await getPricing();
+  // The AK post is linked only once a platform admin has published it (a draft would be a 404).
+  const akPost = (await getPublicPost(AK_POST_SLUG).catch(() => ({ post: null }))).post;
   const pinned = await db.generatedAsset.findMany({
     where: { showcase: true, status: "READY", archivedAt: null, storageKey: { not: null } },
     orderBy: { showcasedAt: "desc" },
@@ -334,9 +340,11 @@ export default async function Home() {
                 ))}
               </div>
               <div className="mt-6 flex flex-wrap gap-4 text-sm">
-                <Link href="/blog/meet-ak1-and-ak2-african-kontent-video-models" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-                  Read: Meet AK1 and AK2 <ArrowUpRight className="h-4 w-4" />
-                </Link>
+                {akPost ? (
+                  <Link href={`/blog/${AK_POST_SLUG}`} className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                    Read: Meet AK1 and AK2 <ArrowUpRight className="h-4 w-4" />
+                  </Link>
+                ) : null}
                 <Link href="/docs/african-kontent-models" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
                   How to use them <ArrowUpRight className="h-4 w-4" />
                 </Link>
