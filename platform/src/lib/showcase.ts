@@ -73,12 +73,13 @@ export const CLIENT_CASE = {
  * The African Kontent models, as the landing page and docs describe them. The
  * catalogue rows (AiModel ak1, ak2) and the director's style blends
  * (src/lib/prompt-recipes.ts AFRICAN_MODELS) are the source of truth for what they do.
+ * Which provider model each runs on is for platform admins only (Platform admin ->
+ * AI & credits); it is never shown on public pages or to customers.
  */
 export const AFRICAN_MODEL_CARDS = [
   {
     key: "AK1",
     name: "African Kontent 1",
-    engine: "Wan 3.0",
     style: "Grounded documentary realism: real homes, shops and streets, natural daylight, candid people.",
     lengths: "2 to 30 seconds, with sound",
     bestFor: ["True-story ads and testimonials", "Before-and-after scenes", "Everyday shops, homes and offices"],
@@ -86,7 +87,6 @@ export const AFRICAN_MODEL_CARDS = [
   {
     key: "AK2",
     name: "African Kontent 2",
-    engine: "Seedance 2.5",
     style: "Vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing.",
     lengths: "4 to 30 seconds, with sound; edits and extends clips",
     bestFor: ["Launches and promotions", "TikTok and Reels that stop the scroll", "Hero product moments"],

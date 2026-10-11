@@ -37,7 +37,7 @@ export const BLOG_POSTS: SeedPost[] = [
 
 ## AK1: grounded and real
 
-AK1 runs on Wan 3.0. The director steers it towards documentary realism: real homes, shops, offices and streets, natural equatorial daylight, handheld or eye-level camera work and candid moments. Think painted walls, mabati roofs, busy counters and people who look like your customers.
+The director steers AK1 towards documentary realism: real homes, shops, offices and streets, natural equatorial daylight, handheld or eye-level camera work and candid moments. Think painted walls, mabati roofs, busy counters and people who look like your customers.
 
 Use AK1 when the ad should feel like a true story:
 
@@ -49,7 +49,7 @@ AK1 makes clips from 2 to 30 seconds, with sound. The launch ad for Tari's "Ondo
 
 ## AK2: bold and cinematic
 
-AK2 runs on Seedance 2.5. Here the director goes the other way: saturated colour built on your brand palette, confident people in modern African fashion with kitenge and Ankara accents, dynamic camera moves and music-driven pacing in the spirit of Afrobeats and Gengetone.
+With AK2 the director goes the other way: saturated colour built on your brand palette, confident people in modern African fashion with kitenge and Ankara accents, dynamic camera moves and music-driven pacing in the spirit of Afrobeats and Gengetone.
 
 Use AK2 for launches, promotions and anything that should stop the scroll on TikTok or Reels. It makes clips from 4 to 30 seconds, with sound, and can also change a clip you attach or continue a finished one.
 

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { AiPicturesPanel } from "@/components/ai-pictures-panel";
 import { callApi } from "@/components/landing/order-events";
+import { friendlyStatus } from "@/lib/friendly-errors";
 import { INPUT_IMAGE_HELP, INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
 
 export interface CharacterFormValues {
@@ -23,7 +24,7 @@ async function postFiles(url: string, files: File[]): Promise<string | null> {
   try {
     const res = await fetch(url, { method: "POST", body: form, credentials: "same-origin" });
     const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
-    return res.ok && json?.ok ? null : (json?.error?.message ?? "The upload did not go through.");
+    return res.ok && json?.ok ? null : (json?.error?.message ?? friendlyStatus(res.status));
   } catch {
     return "No connection. Check your internet and try again.";
   }
@@ -164,7 +165,7 @@ export function CharacterForm({ initial, brands }: { initial: CharacterFormValue
           {picked.length > 0 ? `${picked.length} image${picked.length === 1 ? "" : "s"} chosen` : "Choose images"}
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={(e) => setPicked(Array.from(e.target.files ?? []))} />
         </label>
-        <p className="mt-1 text-xs text-muted">{INPUT_IMAGE_HELP} At most {INPUT_IMAGE_LIMITS.perItem} per character. Front-on, well-lit photos work best.</p>
+        <p className="mt-1 text-xs text-muted">{INPUT_IMAGE_HELP} At most {INPUT_IMAGE_LIMITS.perItem} per character. Front-on, well-lit photos work best. Only use pictures of people who agreed to appear in your ads.</p>
         {!creating && (
           <div className="mt-3">
             <AiPicturesPanel

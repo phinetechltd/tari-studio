@@ -18,6 +18,8 @@ import { chromium } from "playwright";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(root, "public", "docs");
+// Admin screens are never public: they go to private-docs/, served only to platform admins (/api/docs/shots).
+const OUT_PRIVATE = path.join(root, "private-docs");
 const BASE = (process.env.SITE_URL || "http://localhost:3410").replace(/\/$/, "");
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
   console.error(`Refusing to run against ${BASE}: screenshots are taken from a local copy only.`);
@@ -54,11 +56,11 @@ async function signIn(page, email) {
   await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 60_000 });
 }
 
-async function shot(page, name, { scrollTo, fullPage = false } = {}) {
+async function shot(page, name, { scrollTo, fullPage = false, dir = OUT } = {}) {
   if (!want(name)) return;
   if (scrollTo) await page.locator(scrollTo).first().scrollIntoViewIfNeeded().catch(() => undefined);
   await page.waitForTimeout(800);
-  await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage });
+  await page.screenshot({ path: path.join(dir, `${name}.png`), fullPage });
   console.log(`✔ ${name}.png`);
 }
 
@@ -240,17 +242,21 @@ try {
   }
 
   // ── a platform admin ───────────────────────────────────────
-  if (want("platform-blog") || want("platform-ai")) {
+  if (want("platform-blog") || want("platform-ai") || want("platform-queue")) {
     const ctx = await context();
     const page = await ctx.newPage();
     await signIn(page, ADMIN);
     if (want("platform-blog")) {
       await open(page, "/platform/blog");
-      await shot(page, "platform-blog");
+      await shot(page, "platform-blog", { dir: OUT_PRIVATE });
     }
     if (want("platform-ai")) {
       await open(page, "/platform/ai");
-      await shot(page, "platform-ai");
+      await shot(page, "platform-ai", { dir: OUT_PRIVATE });
+    }
+    if (want("platform-queue")) {
+      await open(page, "/platform/queue");
+      await shot(page, "platform-queue", { dir: OUT_PRIVATE });
     }
     await ctx.close();
   }

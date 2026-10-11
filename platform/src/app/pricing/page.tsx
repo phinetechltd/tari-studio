@@ -38,7 +38,7 @@ export default async function PricingPage() {
   const smallest = pricing.packs[0];
   const COSTS = [
     { what: "Image", detail: "Soul 2, 1080p, any social shape", credits: pricing.imageCredits },
-    { what: "Video, 5 seconds", detail: "Seedance 2.5, 720p, with sound", credits: videoCreditsFor(pricing, 5) },
+    { what: "Video, 5 seconds", detail: "720p, with sound", credits: videoCreditsFor(pricing, 5) },
     { what: "Video, 10 seconds", detail: "A Reel or a Status", credits: videoCreditsFor(pricing, 10) },
     { what: "Video, 15 seconds", detail: "A TikTok or an Instagram ad", credits: videoCreditsFor(pricing, 15) },
     { what: "Video, 30 seconds", detail: "The longest clip, a TV-style spot", credits: videoCreditsFor(pricing, 30) },

@@ -12,7 +12,7 @@ export const POST = handler({ permission: "template:write" }, async ({ principal
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the pins as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return templateFromPins(principal, body, request);
 });

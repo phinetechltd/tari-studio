@@ -92,7 +92,7 @@ export function SiteFooter() {
       </div>
       <div className="mx-auto mt-12 flex max-w-[1400px] flex-col gap-6 border-t border-line pt-8 md:flex-row md:items-center md:justify-between">
         <p className="max-w-xl text-xs text-muted">
-          &copy; {new Date().getFullYear()} {PRODUCT_NAME}. Prices in Kenyan shillings. Stock sample clips from Pexels are labelled as such. Support:{" "}
+          &copy; {new Date().getFullYear()} {PRODUCT_NAME}. Prices in Kenyan shillings. Support:{" "}
           <a href={`mailto:${SUPPORT_EMAIL}`} className="text-primary hover:underline">
             {SUPPORT_EMAIL}
           </a>

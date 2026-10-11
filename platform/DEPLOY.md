@@ -171,6 +171,14 @@ What the site already does: every public page (home, pricing, sign-up, sign-in, 
 2. **AI pictures.** Characters, organisation templates and platform templates have *Make pictures with AI*: the person describes the picture, sees the credits and accepts or cancels. A character's current pictures are sent as references so the face stays the same. Finished pictures are added to the character (up to 6) or the template's pack (up to 24, captioned "Made with AI"); platform templates are paid from the platform admin's own organisation.
 3. Migration `20261010090000_attachments_african_models` adds the attachment table and the AK1, AK2, Ideogram 4 and Qwen Image 3 catalogue rows (existing rows are left alone), and gives Seedance 2.5 the reference and edit workflows; `20261010150000_african_models_order` lists AK1 and AK2 after Seedance, so a video default that is switched off passes back to Seedance; `20261010170000_african_kontent_labels` names them AK1 (African Kontent 1) and AK2 (African Kontent 2).
 
+## 9c. The work queue and generation limits
+
+1. **Worker concurrency.** The worker runs several tasks at once (`WORKER_CONCURRENCY`, default 4, at most 16) and always keeps one slot for quick tasks (progress checks, notifications, publishing), so slow AI work (the prompt director, scripts, brand memory) never blocks them. Set it in the worker's environment and restart `tari-worker`.
+2. **Generation limits.** How many generations render at once, across the platform and per model, is set in *Platform admin → Tasks & schedules* (defaults: `GENERATION_MAX_RUNNING`, else 12; `GENERATION_MAX_PER_MODEL`, else 4). Keep them at or below what the Higgsfield plan allows at once. A generation that finds its model full is never failed: it waits in the queue ("In the queue" for the person), tries again every 15 seconds, and is refunded only if it could not start within 2 hours. A slot older than 45 minutes stops counting, so a lost generation cannot block the queue.
+3. *Tasks & schedules* also shows running and scheduled tasks, generations by stage, the Autopilot schedule, and tasks that ran out of attempts (with Retry). Changing limits needs two-factor sign-in and is audited.
+4. **Admin docs.** The admin guide at `/docs/admin-guide` and its screenshots (in `private-docs/`, served by `/api/docs/shots/…`) are shown only to a signed-in platform admin; guests get a 404. Keep admin screenshots out of `public/`.
+5. **Blog drafts.** `npm run blog:seed -- --update-drafts` refreshes launch posts that are still unedited drafts with the current wording; published or edited posts are never touched.
+
 ## 10. Launch checklist
 
 The *Organisations* page shows a **Ready for customers?** card until each item is true: HTTPS `APP_BASE_URL`, `CREDENTIALS_KEY` set, live payments, live generation, live AI, SMTP email, Bonga SMS (or SMS off), a Higgsfield top-up recorded and a low-credit alert set. Before going live also:

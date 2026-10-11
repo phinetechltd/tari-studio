@@ -15,7 +15,7 @@ export const PUT = handler({ permission: "platform:manage", allowPlatform: true 
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the assistant settings as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return saveAssistantConfig(principal, (body as { config?: unknown } | null)?.config, request);
 });

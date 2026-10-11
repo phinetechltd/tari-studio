@@ -8,6 +8,8 @@ import type { StudioContext } from "@/lib/studio-context";
 export interface AssetView {
   id: string;
   status: "GENERATING" | "READY" | "FAILED" | string;
+  /** While generating: waiting for a free slot, starting, or rendering */
+  stage?: "queued" | "starting" | "rendering" | null;
   mediaType: "IMAGE" | "VIDEO" | string;
   mode: string;
   /** What was sent to the model */

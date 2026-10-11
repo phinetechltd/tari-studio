@@ -12,7 +12,8 @@ const PAGES: Array<{ path: string; priority: number; changeFrequency: "weekly" |
   { path: "/pricing", priority: 0.9, changeFrequency: "weekly", updated: "2026-10-04" },
   { path: "/blog", priority: 0.8, changeFrequency: "weekly", updated: "2026-10-05" },
   { path: "/docs", priority: 0.8, changeFrequency: "monthly", updated: "2026-10-10" },
-  ...DOC_GUIDES.map((g) => ({ path: `/docs/${g.slug}`, priority: 0.6, changeFrequency: "monthly" as const, updated: "2026-10-10" })),
+  // Guides for platform admins are never listed.
+  ...DOC_GUIDES.filter((g) => g.audience !== "admin").map((g) => ({ path: `/docs/${g.slug}`, priority: 0.6, changeFrequency: "monthly" as const, updated: "2026-10-11" })),
   { path: "/signup", priority: 0.7, changeFrequency: "monthly", updated: "2026-10-03" },
   { path: "/login", priority: 0.4, changeFrequency: "yearly", updated: "2026-10-03" },
   { path: "/privacy", priority: 0.3, changeFrequency: "yearly", updated: "2026-10-03" },

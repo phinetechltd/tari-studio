@@ -9,7 +9,7 @@ export const PATCH = handler({ authOnly: true, allowPlatform: true }, async ({ p
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the change as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return updateHints(principal.userId, body);
 });

@@ -133,7 +133,7 @@ describe("generation models", () => {
     });
     assert.throws(() => buildModelInput("kling", "video", { prompt: "x", seconds: 16, aspectRatio: "9:16" }), /3 to 15/);
     assert.throws(() => buildModelInput("kling", "video", { prompt: "x", seconds: 5, aspectRatio: "4:3" }), /16:9/);
-    assert.throws(() => buildModelInput("kling", "extend", { prompt: "x", seconds: 5, aspectRatio: "9:16", sourceUrl: "https://cdn/x.mp4" }), /cannot extend/);
+    assert.throws(() => buildModelInput("kling", "extend", { prompt: "x", seconds: 5, aspectRatio: "9:16", sourceUrl: "https://cdn/x.mp4" }), /cannot make "extend video"/);
   });
 
   it("builds Hailuo 2.3 requests: 6 or 10 seconds, no shape", () => {

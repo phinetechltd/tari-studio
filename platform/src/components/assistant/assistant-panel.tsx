@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyStatus } from "@/lib/friendly-errors";
 import {
   Building2,
   Check,
@@ -92,7 +93,7 @@ async function postForm<T>(url: string, form: FormData): Promise<{ ok: boolean; 
     const res = await fetch(url, { method: "POST", body: form, credentials: "same-origin" });
     const json = (await res.json().catch(() => null)) as { ok: boolean; data?: T; error?: { message: string } } | null;
     if (json && typeof json.ok === "boolean") return { ...json, status: res.status };
-    return { ok: false, status: res.status, error: { message: "The server sent an unexpected response." } };
+    return { ok: false, status: res.status, error: { message: friendlyStatus(res.status) } };
   } catch {
     return { ok: false, status: 0, error: { message: "Could not reach the server. Check your connection and try again." } };
   }

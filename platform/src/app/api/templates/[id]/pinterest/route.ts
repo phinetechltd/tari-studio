@@ -9,7 +9,7 @@ export const POST = handler<{ id: string }>({ permission: "template:write", allo
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the pins as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return importPins(principal, params.id, (body as { pins?: unknown } | null)?.pins, request);
 });

@@ -122,8 +122,34 @@ for (const file of walk(consoleDir, "page.tsx")) {
   }
 }
 
+// The menu and the pages must agree: a link a role can see must open for that role, and a
+// page must refuse everyone the menu hides it from. Each console menu entry's permission (or
+// platform scope) has to match its page's own guard: requirePermission("x"), a
+// can(principal, "x") redirect, or requirePlatform() for platform entries.
+const shell = fs.readFileSync(path.join(root, "src", "components", "console-shell.tsx"), "utf8");
+let navCount = 0;
+for (const entry of shell.match(/\{ href: "[^"]+"[^}]*\}/g) ?? []) {
+  const href = entry.match(/href: "([^"]+)"/)[1];
+  const permission = entry.match(/permission: "([^"]+)"/)?.[1] ?? null;
+  const scope = entry.match(/scope: "(\w+)"/)?.[1];
+  const page = [path.join(consoleDir, href, "page.tsx"), path.join(appDir, href, "page.tsx")].find((f) => fs.existsSync(f));
+  if (!page) {
+    problems.push(`console-shell.tsx: menu entry ${href} has no page`);
+    continue;
+  }
+  navCount++;
+  const text = fs.readFileSync(page, "utf8");
+  if (scope === "platform" && !/\brequirePlatform\s*\(/.test(text)) {
+    problems.push(`${rel(page)}: platform menu entry ${href} must call requirePlatform()`);
+  }
+  if (permission) {
+    const guarded = text.includes(`requirePermission("${permission}")`) || new RegExp(`can\\(\\s*principal,\\s*"${permission}"\\s*\\)\\)\\s*redirect`).test(text);
+    if (!guarded) problems.push(`${rel(page)}: the menu shows ${href} to roles with "${permission}", but the page does not require it`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(`✖ permission check failed:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`✔ permission check: ${routeCount} route handlers declare who may call them; ${pageCount} console pages guard themselves`);
+console.log(`✔ permission check: ${routeCount} route handlers declare who may call them; ${pageCount} console pages guard themselves; ${navCount} menu entries match their pages`);

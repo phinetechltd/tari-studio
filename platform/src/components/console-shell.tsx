@@ -82,6 +82,7 @@ export const NAV: NavItem[] = [
   { href: "/platform/templates", label: "Templates", icon: "templates", group: "Platform", scope: "platform" },
   { href: "/platform/pricing", label: "Pricing", icon: "catalogue", group: "Platform", scope: "platform" },
   { href: "/platform/ai", label: "AI & credits", icon: "ai", group: "Platform", scope: "platform" },
+  { href: "/platform/queue", label: "Tasks & schedules", icon: "automations", group: "Platform", scope: "platform" },
   { href: "/platform/assistant", label: "Assistant", icon: "ai", group: "Platform", scope: "platform" },
   { href: "/platform/notifications", label: "Notifications", icon: "bell", group: "Platform", scope: "platform" },
   { href: "/platform/blog", label: "Blog", icon: "blog", group: "Platform", scope: "platform" },

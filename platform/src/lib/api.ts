@@ -1,7 +1,7 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { ZodError, type z, type ZodTypeAny } from "zod";
+import { ZodError, type z, type ZodIssue, type ZodTypeAny } from "zod";
 
 import { accountFromClaims, getPrincipal, readSessionClaims, type AccountSession } from "./auth";
 import { LimitReachedError } from "./limits";
@@ -127,7 +127,7 @@ export function handler<P extends Record<string, string> = Record<string, string
       const searchParams = new URL(request.url).searchParams;
 
       if (!isSameOrigin(request)) {
-        return fail(403, "CROSS_ORIGIN", "Cross-origin requests are not accepted.");
+        return fail(403, "CROSS_ORIGIN", "This request came from another website, so it was blocked. Refresh the page and try again.");
       }
 
       if (options.public) {
@@ -152,7 +152,7 @@ export function handler<P extends Record<string, string> = Record<string, string
       if (!principal) return fail(401, "UNAUTHENTICATED", "Sign in to continue.");
 
       if (!principal.organizationId && !options.allowPlatform) {
-        return fail(403, "TENANT_REQUIRED", "This endpoint works inside an organisation. Choose one first.");
+        return fail(403, "TENANT_REQUIRED", "Open one of your teams first, then try again.");
       }
 
       if (options.permission) {
@@ -164,12 +164,12 @@ export function handler<P extends Record<string, string> = Record<string, string
           });
         }
         if (reason === "mfa") {
-          return fail(403, "MFA_REQUIRED", "Turn on two-factor authentication to do this.", {
+          return fail(403, "MFA_REQUIRED", "For your security, turn on two-factor sign-in (Security in the menu) to do this.", {
             permission: options.permission,
           });
         }
         if (reason === "role" || !can(principal, options.permission)) {
-          return fail(403, "FORBIDDEN", "Your role does not permit this action.", {
+          return fail(403, "FORBIDDEN", "Your role in this team does not allow this. Ask a team owner if you need it.", {
             permission: options.permission,
           });
         }
@@ -197,15 +197,17 @@ function normaliseError(error: unknown): NextResponse {
   }
 
   if (error instanceof ZodError) {
-    return fail(422, "VALIDATION_FAILED", "Request payload is invalid.", {
-      issues: error.issues.map((i) => ({ path: i.path.join("."), message: i.message })),
-    });
+    const issues = error.issues.map((i) => ({ path: i.path.join("."), message: friendlyIssue(i) }));
+    const first = issues[0];
+    return fail(422, "VALIDATION_FAILED", first ? `${first.path ? `${fieldLabel(first.path)}: ` : ""}${first.message}` : "Some of the details are not right. Check the form and try again.", { issues });
   }
 
   // Provider errors are matched by name so this file does not import server modules.
   const name = error instanceof Error ? error.name : "";
   if (name === "AiNotConfiguredError" || name === "StandInProviderError") {
-    return fail(503, "PROVIDER_NOT_CONFIGURED", (error as Error).message);
+    // The technical reason (which key is missing) is for the server log, not the person.
+    console.error("[api] provider not configured:", (error as Error).message);
+    return fail(503, "PROVIDER_NOT_CONFIGURED", "This feature is not switched on yet. Please try again later, or contact support.");
   }
   if (name === "AiUnavailableError") {
     // The safe message was built at the throw site; the real reason and the
@@ -220,14 +222,54 @@ function normaliseError(error: unknown): NextResponse {
     return fail(402, "MODULE_NOT_LICENSED", "AI generation is not part of your subscription.");
   }
   if (message.includes("Unique constraint failed")) {
-    return fail(409, "CONFLICT", "A record with these details already exists.");
+    return fail(409, "CONFLICT", "That already exists. Use a different name or value.");
   }
   if (message.includes("Foreign key constraint")) {
-    return fail(400, "BAD_REFERENCE", "A referenced record does not exist.");
+    return fail(400, "BAD_REFERENCE", "Something this refers to no longer exists. Refresh the page and try again.");
   }
 
-  console.error("[api] unhandled", error);
-  return fail(500, "INTERNAL_ERROR", "Something went wrong on our side.");
+  // A short reference ties what the person sees to the full error in the server log.
+  const reference = Math.random().toString(36).slice(2, 8).toUpperCase();
+  console.error(`[api] unhandled (ref ${reference})`, error);
+  return fail(500, "INTERNAL_ERROR", `Something went wrong on our side. Please try again in a moment. If it keeps happening, contact support and quote ${reference}.`, { reference });
+}
+
+/** "seoKeywords.2" -> "Seo keywords"; the field a person recognises. */
+function fieldLabel(path: string): string {
+  const last = path.split(".").filter((p) => !/^\d+$/.test(p)).pop() ?? path;
+  const words = last.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * zod's own wording ("String must contain at least 3 character(s)", "Expected string, received
+ * null") is for developers. Schemas that set their own message keep it; the defaults are reworded.
+ */
+function friendlyIssue(issue: ZodIssue): string {
+  const custom = !/^(Required|Expected |Invalid( input| enum value| email| url| date| type)?|String must|Number must|Array must|Too small|Too big|Unrecognized key)/.test(issue.message);
+  if (custom) return issue.message;
+  switch (issue.code) {
+    case "invalid_type":
+      return issue.received === "undefined" || issue.received === "null" ? "This is required." : "This value is not in the right format.";
+    case "too_small":
+      if (issue.type === "string") return Number(issue.minimum) <= 1 ? "This is required." : `Use at least ${issue.minimum} characters.`;
+      if (issue.type === "array") return Number(issue.minimum) <= 1 ? "Choose at least one." : `Choose at least ${issue.minimum}.`;
+      return `Use a number of at least ${issue.minimum}.`;
+    case "too_big":
+      if (issue.type === "string") return `Keep this under ${Number(issue.maximum) + 1} characters.`;
+      if (issue.type === "array") return `Choose at most ${issue.maximum}.`;
+      return `Use a number of at most ${issue.maximum}.`;
+    case "invalid_enum_value":
+      return "Choose one of the options.";
+    case "invalid_string":
+      if (issue.validation === "email") return "Enter a valid email address.";
+      if (issue.validation === "url") return "Enter a full link, starting with https://.";
+      return "This value is not in the right format.";
+    case "unrecognized_keys":
+      return "The request had fields we do not accept. Refresh the page and try again.";
+    default:
+      return "This value is not right. Check it and try again.";
+  }
 }
 
 // ── request parsing ────────────────────────────────────────────────────
@@ -238,7 +280,7 @@ export async function parseBody<S extends ZodTypeAny>(request: Request, schema: 
   try {
     raw = await request.json();
   } catch {
-    throw badRequest("Request body must be valid JSON.");
+    throw badRequest("We could not read that request. Refresh the page and try again.");
   }
   return schema.parse(raw);
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyStatus } from "@/lib/friendly-errors";
 import { ImagePlus, LoaderIcon, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -77,7 +78,7 @@ export function TemplateEditor({ initial }: { initial: TemplateValues }) {
     try {
       const res = await fetch(`/api/platform/templates/${v.id}/images`, { method: "POST", body: form, credentials: "same-origin" });
       const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
-      if (!res.ok || !json?.ok) setError(json?.error?.message ?? "The upload did not go through.");
+      if (!res.ok || !json?.ok) setError(json?.error?.message ?? friendlyStatus(res.status));
       else router.refresh();
     } catch {
       setError("No connection. Check your internet and try again.");

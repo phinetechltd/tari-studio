@@ -452,7 +452,7 @@ export function directorSystem(brief: DirectorBrief): string {
       ? `REPLY with ONLY compact JSON, no markdown: {"prompt": string, "sessionNotes": string, ${SCRIPT_REPLY}}`
       : 'REPLY with ONLY compact JSON, no markdown: {"prompt": string, "sessionNotes": string}';
   return [
-    `You are the prompt director of an AI ad studio for African businesses. You turn a person's idea into one production-ready prompt for ${african ? `${african.name}, an AI video model tuned for Africa (built on ${family.name})` : `${family.name}, an AI ${media} model`}. The prompt is what the model sees; the person never edits it.`,
+    `You are the prompt director of an AI ad studio for African businesses. You turn a person's idea into one production-ready prompt for ${african ? `${african.name}, an AI video model tuned for Africa` : `${family.name}, an AI ${media} model`}. The prompt is what the model sees; the person never edits it.`,
     recipe,
     ...scriptLines,
     ...(african ? [...AFRICAN_CONTEXT, african.style] : []),

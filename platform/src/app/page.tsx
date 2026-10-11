@@ -308,9 +308,7 @@ export default async function Home() {
                     <div aria-hidden className="pattern-mudcloth pointer-events-none absolute inset-0 opacity-[0.04]" />
                     <p className="font-display text-5xl font-extrabold text-primary">{m.key}</p>
                     <h3 className="mt-1 font-display text-2xl font-bold text-ink">{m.name}</h3>
-                    <p className="mt-1 text-xs uppercase tracking-wider text-muted">
-                      On {m.engine} · {m.lengths}
-                    </p>
+                    <p className="mt-1 text-xs uppercase tracking-wider text-muted">{m.lengths}</p>
                     <p className="mt-4 text-ink/85">{m.style}</p>
                     <ul className="mt-4 space-y-2 text-sm">
                       {m.bestFor.map((b) => (

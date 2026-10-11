@@ -25,10 +25,14 @@ export interface DocGuide {
   title: string;
   summary: string;
   group: "Start here" | "Make ads" | "Publish and sell" | "Your account" | "Platform admins";
+  /** "admin": only signed-in platform admins see it (src/server/docs-access.ts); never listed publicly */
+  audience?: "admin";
   sections: DocSection[];
 }
 
 const shot = (name: string, alt: string, caption?: string): DocShot => ({ src: `/docs/${name}.png`, alt, caption });
+/** Screenshots of admin screens live outside public/ and are served only to platform admins. */
+const adminShot = (name: string, alt: string, caption?: string): DocShot => ({ src: `/api/docs/shots/${name}.png`, alt, caption });
 
 export const DOC_GROUPS: DocGuide["group"][] = ["Start here", "Make ads", "Publish and sell", "Your account", "Platform admins"];
 
@@ -136,9 +140,9 @@ If a generation fails, its credits go back to your wallet automatically.`,
     sections: [
       {
         heading: "Two models, two styles",
-        body: `**AK1 (African Kontent 1)** runs on Wan 3.0 and makes grounded, documentary-style video: real homes, shops and streets, natural daylight, candid people. Use it for true-story ads, testimonials and before-and-after scenes. 2 to 30 seconds, with sound.
+        body: `**AK1 (African Kontent 1)** makes grounded, documentary-style video: real homes, shops and streets, natural daylight, candid people. Use it for true-story ads, testimonials and before-and-after scenes. 2 to 30 seconds, with sound.
 
-**AK2 (African Kontent 2)** runs on Seedance 2.5 and makes vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing. Use it for launches and scroll-stopping social spots. 4 to 30 seconds, with sound; it can also change a clip you attach or continue a finished one.
+**AK2 (African Kontent 2)** makes vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing. Use it for launches and scroll-stopping social spots. 4 to 30 seconds, with sound; it can also change a clip you attach or continue a finished one.
 
 For both, the AI director adds African scenes, people, language and accents to your request.`,
       },
@@ -340,6 +344,30 @@ The assistant never saves anything on its own: when it wants to change something
     ],
   },
   {
+    slug: "privacy-and-your-data",
+    title: "Privacy and your data",
+    summary: "Who can see your team's work, what goes to AI providers, and how to delete data.",
+    group: "Your account",
+    sections: [
+      {
+        heading: "Your team's data stays with your team",
+        body: `Projects, attachments, characters, templates, brands, leads and conversations belong to your team. Everything you open is checked against your team, and files are only served to its members. Roles decide who in the team may see or change what; see [Team](/app/team) for each person's role.`,
+      },
+      {
+        heading: "What goes to AI providers",
+        body: `When you generate, we send the request to an AI provider: your words or script, the brand, product and character details you picked, and the files you attached for that result. Open **Prompt we sent** on any result to see exactly what the model received. We do not use your content to train AI models of our own.`,
+      },
+      {
+        heading: "Pictures of people",
+        body: `Only upload or make pictures, clips and audio of people who agreed to appear in your ads, and of children only with a parent's or guardian's consent. Never imitate a real person without their permission.`,
+      },
+      {
+        heading: "Deleting and your rights",
+        body: `You can delete results in the library, attachments you have not sent, your templates, and what the Studio learned about a brand; projects and characters can be archived. To get a copy of your data, correct it, have something deleted for good or close your account, write to us from the email on your account. The full details, including your rights under the Kenya Data Protection Act, are in the [privacy policy](/privacy).`,
+      },
+    ],
+  },
+  {
     slug: "credits-and-billing",
     title: "Credits, plans and billing",
     summary: "One wallet pays for everything; see the cost before you spend.",
@@ -359,18 +387,26 @@ The assistant never saves anything on its own: when it wants to change something
   {
     slug: "admin-guide",
     title: "For platform admins",
-    summary: "Run the blog, the AI models and prices, and the platform's templates.",
+    summary: "Run the blog, the AI models and prices, the task queue, and the platform's templates.",
     group: "Platform admins",
+    audience: "admin",
     sections: [
       {
         heading: "The blog",
         body: `Only platform admins write the blog. Open **Platform admin → Blog** to write a post or draft one with AI, set its category and search details, and publish it to the public blog. Launch posts can be loaded as drafts on the server with \`npm run blog:seed\`.`,
-        shot: shot("platform-blog", "Platform admin blog list with draft posts"),
+        shot: adminShot("platform-blog", "Platform admin blog list with draft posts"),
       },
       {
         heading: "AI models and credits",
         body: `**Platform admin → AI & credits** lists every model (Soul 2, Seedance 2.5, AK1, AK2, Ideogram 4, Qwen Image 3, and more), their prices in credits and which is the default for each kind of generation. Record Higgsfield top-ups, set alerts and budgets, and enter text-AI prices for models without a list price.`,
-        shot: shot("platform-ai", "Platform admin AI models and credits page"),
+        shot: adminShot("platform-ai", "Platform admin AI models and credits page"),
+      },
+      {
+        heading: "Tasks & schedules",
+        body: `**Platform admin → Tasks & schedules** shows what the worker is running now, what is waiting and when it runs, every generation by stage (waiting for a slot, starting, rendering), how full each model's slots are, the Autopilot schedule, and tasks that ran out of attempts (with a Retry button).
+
+Set how many generations render at once across the platform and per model. Keep these at or below what your Higgsfield plan allows at once: a generation that finds its model full is not failed, it waits in the queue and starts when a slot frees up, and people see "In the queue". Each plan separately limits how many one organisation runs together. The worker runs several tasks at once (\`WORKER_CONCURRENCY\`, default 4) and always keeps one slot for quick tasks such as progress checks and notifications.`,
+        shot: adminShot("platform-queue", "Platform admin Tasks and schedules page with generations by stage and model slots"),
       },
       {
         heading: "Templates",
@@ -380,4 +416,3 @@ The assistant never saves anything on its own: when it wants to change something
   },
 ];
 
-export const docBySlug = (slug: string) => DOC_GUIDES.find((g) => g.slug === slug);

@@ -24,7 +24,8 @@ import type { StartImageRef } from "@/lib/studio-context";
 import { alertProviderOutOfCredits, claimAlert, recordUsage } from "./ai-credits";
 import { modelByKey, resolveModel } from "./ai-models";
 import { GenerationProviderError, generationProviderFor, providerForRequest } from "./higgsfield";
-import { enqueue } from "./jobs";
+import { reserveSlot } from "./generation-limits";
+import { DeferJob, enqueue } from "./jobs";
 import { notify } from "./notify";
 import { attachGeneratedPicture } from "./picture-attach";
 import { directAssetPrompt } from "./prompt-director";
@@ -50,6 +51,10 @@ import { getPricing } from "./pricing-store";
 
 /** Give up on a generation that has not finished in this long, and refund it. */
 const GIVE_UP_AFTER_MS = 30 * 60_000;
+/** How long a generation may wait in the queue for a free model slot before it is refunded. */
+const QUEUE_WAIT_MS = 2 * 60 * 60_000;
+/** How soon a waiting generation looks for a free slot again. */
+const SLOT_RETRY_MS = 15_000;
 
 export interface GenerationRequest {
   organizationId: string;
@@ -342,6 +347,21 @@ async function schedulePoll(asset: { id: string; organizationId: string }, n: nu
   });
 }
 
+/** A model's refusal of a request, as a clause for the person ("this model takes prompts up to …"). */
+function friendlyModelError(message: string): string {
+  const m = message.trim().replace(/[.\s]+$/, "");
+  return m.charAt(0).toLowerCase() + m.slice(1);
+}
+
+/** Keeps the provider's own failure text on the asset for support; people see a plain message. */
+async function keepProviderDetail(assetId: string, detail: string): Promise<void> {
+  await db.$executeRaw`
+    UPDATE "GeneratedAsset"
+       SET "metadata" = jsonb_set(COALESCE("metadata", '{}'::jsonb), '{providerError}', to_jsonb(${detail.slice(0, 500)}::text))
+     WHERE "id" = ${assetId}
+  `.catch((error) => console.error("[generation] provider detail not kept", assetId, error));
+}
+
 /** Worker step 1: send the request to the provider. */
 export async function submitGeneration(assetId: string, finalAttempt: boolean): Promise<void> {
   const asset = await db.generatedAsset.findUnique({
@@ -366,6 +386,20 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
 
   let billedTo: "platform" | "organization" = "platform";
   try {
+    // The prompt director rewrites the request once (or the composed prompt is kept); never blocks the generation.
+    const prompt = await directAssetPrompt(asset);
+
+    // A free slot for this model, and on the platform (src/server/generation-limits.ts). A busy model is
+    // not a failure: the job waits in the queue and tries again, for up to QUEUE_WAIT_MS.
+    const slot = await reserveSlot(asset.id, asset.modelKey);
+    if (!slot.ok) {
+      if (Date.now() - asset.createdAt.getTime() > QUEUE_WAIT_MS) {
+        await failGeneration(asset.id, "So many people are generating right now that this one could not start. Your credits were returned; please try again in a few minutes.");
+        return;
+      }
+      throw new DeferJob(SLOT_RETRY_MS, slot.reason === "model" ? `Waiting for a free slot on this model (${slot.inUse} of ${slot.cap} in use)` : `Waiting for a free slot (${slot.inUse} of ${slot.cap} in use across the platform)`);
+    }
+
     const provider = await generationProviderFor(asset.organizationId);
     billedTo = provider.billedTo;
     // A starting picture is sent to the provider first; a video is never started from a picture it never received.
@@ -381,14 +415,13 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
         refs = await providerUrlsFor(attached, provider);
       } catch (e) {
         if (e instanceof GenerationProviderError) throw e;
-        await failGeneration(asset.id, `An attached file could not be read (${(e as Error).message}).`);
+        console.error("[generation] attachment unreadable", asset.id, e);
+        await failGeneration(asset.id, "One of the files you attached could not be read. Attach it again and retry; your credits were returned.");
         return;
       }
       if (mode === "animate" && !sourceUrl) sourceUrl = refs.images.shift();
       if (mode === "edit") sourceUrl = refs.videos.shift();
     }
-    // The prompt director rewrites the request once (or the composed prompt is kept); never blocks the generation.
-    const prompt = await directAssetPrompt(asset);
     let input: Record<string, unknown>;
     try {
       input = buildModelInput(await familyOf(asset, mode), mode, {
@@ -402,7 +435,8 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
         audioUrls: refs.audios,
       });
     } catch (e) {
-      await failGeneration(asset.id, (e as Error).message);
+      console.error("[generation] request not accepted by the model", asset.id, e);
+      await failGeneration(asset.id, `This request does not suit the chosen model (${friendlyModelError((e as Error).message)}). Your credits were returned.`);
       return;
     }
     // What the platform will be charged, recorded as usage when the render completes.
@@ -415,12 +449,14 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
     await db.generatedAsset.update({ where: { id: asset.id }, data: { externalRequestId: requestId } });
     await schedulePoll(asset, 0);
   } catch (e) {
+    if (e instanceof DeferJob) throw e;
     if (e instanceof GenerationProviderError && e.outOfCredits && billedTo === "platform") {
       await alertProviderOutOfCredits(e.message).catch((error) => console.error("[generation] out-of-credits alert", error));
     }
     const retryable = e instanceof GenerationProviderError ? e.retryable : true;
     if (!retryable || finalAttempt) {
-      await failGeneration(asset.id, e instanceof Error ? e.message : String(e));
+      console.error("[generation] could not submit", asset.id, e);
+      await failGeneration(asset.id, e instanceof GenerationProviderError && e.outOfCredits ? "The video service is out of capacity right now. Your credits were returned; please try again later." : "The video service could not take this request. Your credits were returned; please try again in a few minutes.");
       return;
     }
     throw e; // the queue retries with backoff
@@ -432,7 +468,10 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
   const asset = await db.generatedAsset.findUnique({ where: { id: assetId } });
   if (!asset || asset.status !== "GENERATING" || !asset.externalRequestId) return;
 
-  if (Date.now() - asset.createdAt.getTime() > GIVE_UP_AFTER_MS) {
+  // Counted from when it was cleared to render, not from when it joined the queue.
+  const slotAt = (asset.metadata as { slotAt?: string } | null)?.slotAt;
+  const renderingSince = slotAt ? new Date(slotAt).getTime() : asset.createdAt.getTime();
+  if (Date.now() - renderingSince > GIVE_UP_AFTER_MS) {
     await failGeneration(asset.id, "The generation took too long and was stopped. Your credits were returned.");
     return;
   }
@@ -442,7 +481,8 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     state = await (await providerForRequest(asset.externalRequestId, asset.organizationId)).status(asset.externalRequestId);
   } catch (e) {
     if (e instanceof GenerationProviderError && !e.retryable) {
-      await failGeneration(asset.id, e.message);
+      console.error("[generation] status check refused", asset.id, e);
+      await failGeneration(asset.id, "The video service stopped this generation. Your credits were returned; please try again.");
       return;
     }
     await schedulePoll(asset, n + 1);
@@ -458,8 +498,10 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     return;
   }
   if (state.status === "failed" || state.status === "canceled") {
+    // The provider's own words are for support (kept on the asset), not for the person.
     const detail = (state.raw as { detail?: string; error?: string } | null)?.detail ?? (state.raw as { error?: string } | null)?.error;
-    await failGeneration(asset.id, `The generation failed${detail ? `: ${String(detail).slice(0, 200)}` : ""}. Your credits were returned.`);
+    if (detail) await keepProviderDetail(asset.id, String(detail));
+    await failGeneration(asset.id, "The model could not finish this one. Your credits were returned; try again, or reword the request.");
     return;
   }
 
@@ -481,7 +523,8 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
       await schedulePoll(asset, n + 1);
       return;
     }
-    await failGeneration(asset.id, `The finished file could not be downloaded (${(e as Error).message}).`);
+    console.error("[generation] finished file not downloaded", asset.id, e);
+    await failGeneration(asset.id, "The result was made but could not be saved. Your credits were returned; please try again.");
     return;
   }
 
@@ -522,11 +565,13 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
 
 /** A client-safe view of an asset: the file is always served through our route, never the provider URL. */
 export function assetView(a: GeneratedAsset) {
-  const md = (a.metadata ?? {}) as { mode?: string; userPrompt?: string; promptSource?: string; script?: unknown; attachments?: unknown[] };
+  const md = (a.metadata ?? {}) as { mode?: string; userPrompt?: string; promptSource?: string; script?: unknown; attachments?: unknown[]; slotAt?: string };
   const mode = md.mode ?? (a.mediaType === "IMAGE" ? "image" : "video");
   return {
     id: a.id,
     status: a.status,
+    /** While generating: waiting for a free slot, cleared and starting, or rendering at the provider */
+    stage: a.status !== "GENERATING" ? null : a.externalRequestId ? ("rendering" as const) : md.slotAt ? ("starting" as const) : ("queued" as const),
     mediaType: a.mediaType,
     mode,
     modelKey: a.modelKey,

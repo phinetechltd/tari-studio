@@ -21,7 +21,7 @@ const COOKIES = [
 
 export default function CookiesPage() {
   return (
-    <LegalPage title="Cookie policy" updated="4 October 2026">
+    <LegalPage title="Cookie policy" updated="11 October 2026">
       <p>
         Cookies are small files a website stores in your browser. {PRODUCT_NAME}, managed by {OPERATOR_NAME}, uses a very small number, all of them needed to run the service.
         We do not use advertising or cross-site tracking cookies, and we do not load third-party analytics.
@@ -61,7 +61,7 @@ export default function CookiesPage() {
 
       <Section title="Third parties">
         <p>
-          If you pay by card or M-Pesa on Paystack&apos;s page, or sign in with Google, those companies set their own cookies on their own pages under their own policies. We do not
+          If you pay by card or M-Pesa on Paystack&apos;s page, or sign in with Google or TikTok, those companies set their own cookies on their own pages under their own policies. We do not
           control them.
         </p>
       </Section>

@@ -84,6 +84,9 @@ export type AuditAction =
   | "AI_CREDITS_TOPUP"
   | "AI_CREDITS_ADJUST"
   | "AI_BUDGET_UPDATE"
+  // The work queue: generation limits and replaying a failed job
+  | "QUEUE_LIMITS_UPDATE"
+  | "JOB_RETRY"
   // Notifications, profile and onboarding
   | "NOTIFICATION_POLICY_UPDATE"
   | "NOTIFICATION_RETRY"

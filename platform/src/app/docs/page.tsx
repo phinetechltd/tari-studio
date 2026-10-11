@@ -5,8 +5,9 @@ import Link from "next/link";
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
 import { JsonLd } from "@/components/seo/json-ld";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { DOC_GROUPS, DOC_GUIDES } from "@/lib/docs";
+import { DOC_GROUPS } from "@/lib/docs";
 import { breadcrumbLd, pageMetadata } from "@/lib/seo";
+import { visibleGuides } from "@/server/docs-access";
 import { siteSeo } from "@/server/seo";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 /** The user guide's contents: every guide, grouped the way people use the product. */
 export default async function DocsIndexPage() {
-  const site = await siteSeo();
+  // Guides for platform admins are listed only for a signed-in platform admin.
+  const [site, guides] = await Promise.all([siteSeo(), visibleGuides()]);
   return (
     <div className="theme-afro theme-afro-night min-h-screen bg-bg text-ink">
       <JsonLd data={breadcrumbLd(site.base, [{ name: "Home", path: "/" }, { name: "Docs", path: "/docs" }])} />
@@ -41,13 +43,13 @@ export default async function DocsIndexPage() {
           </div>
         </section>
         <div className="mx-auto max-w-[1100px] space-y-12 px-4 pb-24 pt-8 sm:px-6">
-          {DOC_GROUPS.map((group) => (
+          {DOC_GROUPS.filter((group) => guides.some((g) => g.group === group)).map((group) => (
             <section key={group} aria-labelledby={`g-${group.replace(/\s+/g, "-")}`}>
               <h2 id={`g-${group.replace(/\s+/g, "-")}`} className="font-display text-2xl font-bold text-ink">
                 {group}
               </h2>
               <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {DOC_GUIDES.filter((g) => g.group === group).map((g) => {
+                {guides.filter((g) => g.group === group).map((g) => {
                   const cover = g.sections.find((s) => s.shot)?.shot;
                   return (
                     <li key={g.slug}>

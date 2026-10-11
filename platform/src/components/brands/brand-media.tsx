@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyStatus } from "@/lib/friendly-errors";
 import { FileText, ImagePlus, LoaderIcon, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -23,7 +24,7 @@ async function send(url: string, files: File[]): Promise<string | null> {
   try {
     const res = await fetch(url, { method: "POST", body: form, credentials: "same-origin" });
     const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
-    return res.ok && json?.ok ? null : (json?.error?.message ?? "The upload did not go through.");
+    return res.ok && json?.ok ? null : (json?.error?.message ?? friendlyStatus(res.status));
   } catch {
     return "No connection. Check your internet and try again.";
   }

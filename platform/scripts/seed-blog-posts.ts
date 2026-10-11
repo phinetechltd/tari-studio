@@ -8,11 +8,16 @@
  * Safe to run more than once: a post whose slug already exists is left exactly
  * as it is (it may have been edited or published since), and missing categories
  * are created. Run it on the server with the production .env loaded.
+ *
+ *   npm run blog:seed -- --update-drafts
+ *
+ * also refreshes posts that are still drafts and were never edited since they were
+ * loaded, with the current wording here. Published or edited posts are never touched.
  */
 
 import { db } from "@/lib/db";
 import type { Principal } from "@/lib/rbac";
-import { blogOrganizationId, createCategory, createPost } from "@/server/blog";
+import { blogOrganizationId, createCategory, createPost, updatePost } from "@/server/blog";
 
 import { BLOG_POSTS } from "./content/blog-posts";
 
@@ -30,11 +35,22 @@ async function main() {
   }
   const admin: Principal = { userId: author.id, organizationId: null, role: "SUPER_ADMIN", extraPermissions: [], enabledModules: new Set(), mfa: true };
 
+  const updateDrafts = process.argv.includes("--update-drafts");
   let created = 0;
+  let refreshed = 0;
   for (const post of BLOG_POSTS) {
-    const existing = await db.blogPost.findFirst({ where: { organizationId, slug: post.slug }, select: { status: true } });
+    const existing = await db.blogPost.findFirst({ where: { organizationId, slug: post.slug }, select: { id: true, status: true, createdAt: true, updatedAt: true } });
     if (existing) {
-      console.log(`- kept   ${post.slug} (${existing.status.toLowerCase()})`);
+      // "Never edited": updated within a few seconds of being created (the loader's own write).
+      const untouched = existing.status === "DRAFT" && existing.updatedAt.getTime() - existing.createdAt.getTime() < 10_000;
+      if (updateDrafts && untouched) {
+        await updatePost(admin, existing.id, { title: post.title, excerpt: post.excerpt, body: post.body, coverImageUrl: post.coverImageUrl, seoTitle: post.seoTitle, seoDescription: post.seoDescription, seoKeywords: post.seoKeywords });
+        await db.blogPost.update({ where: { id: existing.id }, data: { createdAt: new Date(), updatedAt: new Date() } });
+        refreshed++;
+        console.log(`~ fresh  ${post.slug}`);
+      } else {
+        console.log(`- kept   ${post.slug} (${existing.status.toLowerCase()}${existing.status === "DRAFT" && !untouched ? ", edited" : ""})`);
+      }
       continue;
     }
     let category = await db.blogCategory.findFirst({ where: { organizationId, name: post.category }, select: { id: true } });
@@ -54,7 +70,7 @@ async function main() {
     created++;
     console.log(`+ draft  ${post.slug}`);
   }
-  console.log(`✔ ${created} new draft${created === 1 ? "" : "s"}, ${BLOG_POSTS.length - created} already there. Publish them in Platform admin -> Blog.`);
+  console.log(`✔ ${created} new draft${created === 1 ? "" : "s"}, ${refreshed} refreshed, ${BLOG_POSTS.length - created - refreshed} kept. Publish them in Platform admin -> Blog.`);
 }
 
 main()

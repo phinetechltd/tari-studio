@@ -84,6 +84,10 @@ const env = {
   PINTEREST_APP_ID: "",
   PINTEREST_APP_SECRET: "",
   PINTEREST_PARTNER_SEARCH: "off",
+  // Generations left unfinished by earlier suites must not fill the queue's slots; the queue's own
+  // tests save tight limits explicitly (scripts/integration/queue-limits.test.ts).
+  GENERATION_MAX_RUNNING: "1000",
+  GENERATION_MAX_PER_MODEL: "1000",
 };
 
 function run(cmd, args, label) {

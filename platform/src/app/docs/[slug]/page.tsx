@@ -7,7 +7,7 @@ import { Markdown } from "@/components/blog/markdown";
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
 import { JsonLd } from "@/components/seo/json-ld";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { docBySlug, DOC_GUIDES } from "@/lib/docs";
+import { guideFor, visibleGuides } from "@/server/docs-access";
 import { breadcrumbLd, pageMetadata } from "@/lib/seo";
 import { siteSeo } from "@/server/seo";
 
@@ -17,7 +17,7 @@ type Params = { params: Promise<{ slug: string }> };
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
-  const guide = docBySlug(slug);
+  const guide = await guideFor(slug);
   if (!guide) return {};
   const site = await siteSeo();
   return pageMetadata({
@@ -26,19 +26,20 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     path: `/docs/${guide.slug}`,
     image: guide.sections.find((s) => s.shot)?.shot?.src,
     siteName: PRODUCT_NAME,
-    noindex: !site.indexable,
+    noindex: !site.indexable || guide.audience === "admin",
   });
 }
 
 /** One guide: its sections in order, each with a screenshot where it helps. */
 export default async function DocGuidePage({ params }: Params) {
   const { slug } = await params;
-  const guide = docBySlug(slug);
+  // An admin guide does not exist for anyone but a signed-in platform admin.
+  const guide = await guideFor(slug);
   if (!guide) notFound();
-  const site = await siteSeo();
-  const index = DOC_GUIDES.findIndex((g) => g.slug === guide.slug);
-  const prev = DOC_GUIDES[index - 1];
-  const next = DOC_GUIDES[index + 1];
+  const [site, guides] = await Promise.all([siteSeo(), visibleGuides()]);
+  const index = guides.findIndex((g) => g.slug === guide.slug);
+  const prev = guides[index - 1];
+  const next = guides[index + 1];
 
   return (
     <div className="theme-afro theme-afro-night min-h-screen bg-bg text-ink">
@@ -57,7 +58,7 @@ export default async function DocGuidePage({ params }: Params) {
               <Link href="/docs" className="mb-3 block text-xs font-semibold uppercase tracking-[0.2em] text-primary">
                 All guides
               </Link>
-              {DOC_GUIDES.map((g) => (
+              {guides.map((g) => (
                 <Link
                   key={g.slug}
                   href={`/docs/${g.slug}`}

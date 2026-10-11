@@ -13,6 +13,7 @@ import { ContextBar, type ContextOptions, type StudioContext } from "./context-b
 import { formatKES } from "@/lib/money";
 import type { CatalogueModel } from "@/lib/generation-models";
 import type { Pricing } from "@/lib/pricing";
+import { friendlyStatus } from "@/lib/friendly-errors";
 import { interpret } from "@/lib/studio-intent";
 import { ATTACHMENT_ACCEPT, countAttachments, MAX_ATTACHMENTS, routeMode } from "@/lib/studio-routing";
 import { cn } from "@/lib/utils";
@@ -225,7 +226,7 @@ export function StudioApp({
         const json = (await res.json().catch(() => null)) as { ok?: boolean; data?: { attachments?: AttachedFile[] }; error?: { message?: string } } | null;
         const added = json?.data?.attachments ?? [];
         if (res.ok && json?.ok && added.length) setFiles((f) => [...f, ...added]);
-        else setError(`${file.name}: ${json?.error?.message ?? "the upload did not go through."}`);
+        else setError(`${file.name}: ${json?.error?.message ?? friendlyStatus(res.status)}`);
       } catch {
         setError("No connection. Check your internet and try again.");
       } finally {
@@ -569,6 +570,10 @@ export function StudioApp({
               <div className="space-y-1">
                 <AttachmentChips files={files} onRemove={(id) => void detach(id)} />
                 {uploading > 0 && <p className="text-xs text-ink/50">Uploading {uploading} file{uploading === 1 ? "" : "s"}…</p>}
+                <p className="text-[11px] text-ink/40">
+                  Your files stay with this project and go to the AI provider only to make your result. Only attach people who agreed to appear in your ads.{" "}
+                  <a href="/privacy" target="_blank" className="underline hover:text-ink/70">Privacy</a>
+                </p>
               </div>
             ) : null
           }

@@ -799,8 +799,19 @@ export function GenerationCard({
         <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-primary/10 via-warning/5 to-danger/10">
           <div className="text-center" role="status">
             <LoaderIcon className="mx-auto h-6 w-6 animate-spin text-ink/70" />
-            <p className="mt-3 text-ink/80">Generating {isVideo ? `a ${asset.durationSeconds ?? ""}-second video` : "an image"}…</p>
-            <p className="mt-1 text-xs text-ink/40">{elapsed} so far. {isVideo ? "Videos take a few minutes." : ""} You can leave this page.</p>
+            <p className="mt-3 text-ink/80">
+              {asset.stage === "queued"
+                ? "In the queue"
+                : asset.stage === "starting"
+                  ? "Starting…"
+                  : `Generating ${isVideo ? `a ${asset.durationSeconds ?? ""}-second video` : "an image"}…`}
+            </p>
+            <p className="mt-1 text-xs text-ink/40">
+              {asset.stage === "queued"
+                ? `${elapsed} so far. It starts as soon as a slot is free; many people are generating right now.`
+                : `${elapsed} so far. ${isVideo ? "Videos take a few minutes." : ""}`}{" "}
+              You can leave this page.
+            </p>
           </div>
         </div>
       )}

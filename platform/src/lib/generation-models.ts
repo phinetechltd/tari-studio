@@ -392,14 +392,14 @@ export function buildModelInput(family: ModelFamily, mode: GenerationMode, args:
   const spec = FAMILIES[family];
   const prompt = args.prompt.trim();
   if (!prompt) throw new Error("A prompt is required");
-  if (!spec.modes.includes(mode)) throw new Error(`${spec.name} models cannot ${MODES[mode].label.toLowerCase()}`);
-  if (spec.maxPrompt && prompt.length > spec.maxPrompt) throw new Error(`${spec.name} takes prompts up to ${spec.maxPrompt.toLocaleString("en-KE")} characters`);
+  if (!spec.modes.includes(mode)) throw new Error(`This model cannot make "${MODES[mode].label.toLowerCase()}". Pick another model`);
+  if (spec.maxPrompt && prompt.length > spec.maxPrompt) throw new Error(`This model takes prompts up to ${spec.maxPrompt.toLocaleString("en-KE")} characters`);
   const images = (args.imageUrls ?? []).filter(Boolean);
   const videos = (args.videoUrls ?? []).filter(Boolean);
   const audios = (args.audioUrls ?? []).filter(Boolean);
   const limits = spec.refs ?? { images: 0, videos: 0, audios: 0 };
   if (images.length > limits.images || videos.length > limits.videos || audios.length > limits.audios) {
-    throw new Error(`${spec.name} takes up to ${limits.images} pictures, ${limits.videos} clips and ${limits.audios} audio files`);
+    throw new Error(`This model takes up to ${limits.images} pictures, ${limits.videos} clips and ${limits.audios} audio files`);
   }
 
   if (spec.media === "IMAGE") {
@@ -422,7 +422,7 @@ export function buildModelInput(family: ModelFamily, mode: GenerationMode, args:
   const seconds = mode === "edit" ? null : (args.seconds ?? fitSeconds(spec.seconds, 5));
   if (seconds !== null && !secondsAllowed(spec.seconds, seconds)) throw new Error(lengthError(spec.seconds));
   if ((mode === "video" || mode === "reference") && spec.aspects && !spec.aspects.includes(args.aspectRatio)) {
-    throw new Error(`${spec.name} makes ${spec.aspects.join(", ")} videos`);
+    throw new Error(`This model makes ${spec.aspects.join(", ")} videos`);
   }
   const refs = { ...(images.length ? { image_urls: images } : {}), ...(videos.length ? { video_urls: videos } : {}), ...(audios.length ? { audio_urls: audios } : {}) };
 

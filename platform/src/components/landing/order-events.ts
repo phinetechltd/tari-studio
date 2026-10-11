@@ -1,5 +1,7 @@
 "use client";
 
+import { friendlyStatus } from "@/lib/friendly-errors";
+
 /**
  * The pricing calculator and the Studio demo pre-fill the order form. They are
  * separate islands on a server-rendered page, so they talk through one DOM event.
@@ -45,7 +47,7 @@ export async function callApi<T>(url: string, init?: RequestInit): Promise<{ dat
     if (issue.path && !fields[issue.path]) fields[issue.path] = issue.message;
   }
   return {
-    error: body?.error?.message ?? `Something went wrong (${res.status}). Please try again.`,
+    error: body?.error?.message ?? friendlyStatus(res.status),
     fields: Object.keys(fields).length ? fields : undefined,
   };
 }
