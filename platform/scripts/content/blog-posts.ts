@@ -9,11 +9,13 @@
  * today's rates.
  */
 
+import { STORY_POSTS } from "./blog-posts-storytelling";
+
 export interface SeedPost {
   slug: string;
   title: string;
   excerpt: string;
-  category: "Product news" | "Guides" | "Case studies";
+  category: "Product news" | "Guides" | "Case studies" | "Storytelling" | "Future of work";
   coverImageUrl: string;
   seoTitle: string;
   seoDescription: string;
@@ -21,7 +23,8 @@ export interface SeedPost {
   body: string;
 }
 
-export const BLOG_POSTS: SeedPost[] = [
+/** The launch posts about the product (the storytelling and future-of-work posts follow; see STORY_POSTS). */
+export const LAUNCH_POSTS: SeedPost[] = [
   {
     slug: "meet-ak1-and-ak2-african-kontent-video-models",
     title: "Meet AK1 and AK2: video models tuned for African Kontent",
@@ -345,3 +348,6 @@ Plans add credits every month, and credits never expire, so unused credits stay 
 Make one short version first. A 5-second test on the model you like costs a fraction of a 30-second final, and tells you whether the look is right before you commit.`,
   },
 ];
+
+/** Every post the loader knows, launch posts first. */
+export const BLOG_POSTS: SeedPost[] = [...LAUNCH_POSTS, ...STORY_POSTS];

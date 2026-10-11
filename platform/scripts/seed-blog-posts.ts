@@ -13,11 +13,15 @@
  *
  * also refreshes posts that are still drafts and were never edited since they were
  * loaded, with the current wording here. Published or edited posts are never touched.
+ *
+ *   npm run blog:seed -- --publish=slug-one,slug-two
+ *
+ * publishes those posts (the platform admin's go-ahead, given on the command line).
  */
 
 import { db } from "@/lib/db";
 import type { Principal } from "@/lib/rbac";
-import { blogOrganizationId, createCategory, createPost, updatePost } from "@/server/blog";
+import { blogOrganizationId, createCategory, createPost, setPostStatus, updatePost } from "@/server/blog";
 
 import { BLOG_POSTS } from "./content/blog-posts";
 
@@ -70,7 +74,25 @@ async function main() {
     created++;
     console.log(`+ draft  ${post.slug}`);
   }
-  console.log(`✔ ${created} new draft${created === 1 ? "" : "s"}, ${refreshed} refreshed, ${BLOG_POSTS.length - created - refreshed} kept. Publish them in Platform admin -> Blog.`);
+  console.log(`✔ ${created} new draft${created === 1 ? "" : "s"}, ${refreshed} refreshed, ${BLOG_POSTS.length - created - refreshed} kept.`);
+
+  // Publishing is explicit: only the slugs named on the command line.
+  const publish = (process.argv.find((a) => a.startsWith("--publish="))?.slice("--publish=".length) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const slug of publish) {
+    const post = await db.blogPost.findFirst({ where: { organizationId, slug }, select: { id: true, status: true } });
+    if (!post) {
+      console.log(`? no post ${slug}`);
+      continue;
+    }
+    if (post.status === "PUBLISHED") {
+      console.log(`- live   ${slug}`);
+      continue;
+    }
+    await setPostStatus(admin, post.id, "PUBLISHED");
+    console.log(`▲ live   ${slug}`);
+  }
+  const counts = await db.blogPost.groupBy({ by: ["status"], where: { organizationId }, _count: true });
+  console.log(`  blog now: ${counts.map((c) => `${c._count} ${c.status.toLowerCase()}`).join(", ")}`);
 }
 
 main()
