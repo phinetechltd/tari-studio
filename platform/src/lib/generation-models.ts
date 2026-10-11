@@ -282,6 +282,45 @@ export interface CatalogueModel {
   sortOrder: number;
 }
 
+/**
+ * A model as a customer's browser gets it: what it makes (kinds, lengths, shapes) and
+ * what it costs. Never the provider's endpoints or the engine family behind it: those
+ * stay on the server and on platform-admin pages (AK1 and AK2 are names, not engines).
+ */
+export interface CustomerModel {
+  key: string;
+  label: string;
+  media: MediaType;
+  /** The kinds of generation it makes */
+  modes: GenerationMode[];
+  enabled: boolean;
+  defaultFor: GenerationMode[];
+  creditsPerImage: number | null;
+  creditsPerStep: number | null;
+  description: string | null;
+  sortOrder: number;
+  seconds: SecondsRule | null;
+  aspects: readonly AspectRatio[] | null;
+}
+
+export function toCustomerModel(m: CatalogueModel): CustomerModel {
+  const spec = FAMILIES[m.family];
+  return {
+    key: m.key,
+    label: m.label,
+    media: m.media,
+    modes: (Object.keys(m.endpoints) as GenerationMode[]).filter((mode) => Boolean(m.endpoints[mode])),
+    enabled: m.enabled,
+    defaultFor: m.defaultFor,
+    creditsPerImage: m.creditsPerImage,
+    creditsPerStep: m.creditsPerStep,
+    description: m.description,
+    sortOrder: m.sortOrder,
+    seconds: spec.seconds,
+    aspects: spec.aspects,
+  };
+}
+
 /** What the Studio used before the catalogue existed; also the answer when the table is empty. */
 export const BUILT_IN_MODELS: CatalogueModel[] = [
   {
@@ -464,7 +503,16 @@ export function modelCredits(
   model: Pick<CatalogueModel, "family" | "creditsPerImage" | "creditsPerStep">,
   seconds?: number,
 ): number {
-  const spec = FAMILIES[model.family];
+  return creditsFor(p, FAMILIES[model.family], model, seconds);
+}
+
+/** The same price from what a model makes (the browser's CustomerModel carries no family). */
+export function creditsFor(
+  p: Pricing,
+  spec: { media: MediaType; seconds: SecondsRule | null },
+  model: { creditsPerImage: number | null; creditsPerStep: number | null },
+  seconds?: number,
+): number {
   if (spec.media === "IMAGE") return model.creditsPerImage ?? p.imageCredits;
   const s = seconds ?? fitSeconds(spec.seconds, 5);
   if (!secondsAllowed(spec.seconds, s)) throw new PricingError(`${lengthError(spec.seconds)} on this model`);

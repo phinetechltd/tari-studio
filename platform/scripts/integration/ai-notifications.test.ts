@@ -134,14 +134,9 @@ describe("AI models, provider credits and notifications", () => {
     const seedance = await db.aiModel.findUniqueOrThrow({ where: { key: "seedance-2.5" } });
     assert.deepEqual(seedance.defaultFor.sort(), ["animate", "edit", "extend", "reference"]);
 
-    // With AK2 (also Seedance) off, Seedance is the only model that extends clips, so it cannot be switched off.
-    await saveModel(admin, "ak2", { enabled: false });
-    try {
-      const last = await rejection(() => saveModel(admin, "seedance-2.5", { enabled: false }));
-      assert.equal((last as ApiError).code, "LAST_MODEL");
-    } finally {
-      await saveModel(admin, "ak2", { enabled: true }); // the catalogue is shared by every test
-    }
+    // Seedance is the only model that changes and extends clips (AK1 and AK2 run on Wan), so it cannot be switched off.
+    const last = await rejection(() => saveModel(admin, "seedance-2.5", { enabled: false }));
+    assert.equal((last as ApiError).code, "LAST_MODEL");
 
     // Switching Kling off hands video back to the next enabled model.
     await saveModel(admin, "kling-3.0", { enabled: false });

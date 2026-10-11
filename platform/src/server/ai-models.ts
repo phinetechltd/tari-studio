@@ -14,6 +14,7 @@ import {
   type CatalogueModel,
   type GenerationMode,
 } from "@/lib/generation-models";
+import { AFRICAN_MODELS } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 
 /**
@@ -105,6 +106,19 @@ export async function resolveModel(mode: GenerationMode, key?: string | null): P
 export async function modelByKey(key: string | null | undefined): Promise<CatalogueModel | null> {
   if (!key) return null;
   return (await listModels()).find((m) => m.key === key) ?? null;
+}
+
+/**
+ * The name a customer sees for the model that made a result: the catalogue label
+ * (AK1, AK2, …), never the provider endpoint. Results made before the catalogue
+ * existed carry no key; they are named from a non-African model with that endpoint.
+ */
+export async function modelLabelFor(modelKey: string | null | undefined, endpoint: string | null | undefined): Promise<string> {
+  const all = await listModels();
+  const byKey = modelKey ? all.find((m) => m.key === modelKey) : undefined;
+  if (byKey) return byKey.label;
+  const byEndpoint = endpoint ? all.find((m) => !(m.key in AFRICAN_MODELS) && Object.values(m.endpoints).includes(endpoint)) : undefined;
+  return byEndpoint?.label ?? "Studio model";
 }
 
 // ── admin changes ────────────────────────────────────────────────────────

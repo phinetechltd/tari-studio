@@ -142,7 +142,7 @@ describe("languages, the African models and scripts", () => {
 
   it("tunes AK1 and AK2 for Africa, each with its own style", () => {
     const ak1 = directorSystem(brief({ mode: "video", family: "wan", seconds: 10, aspectRatio: "9:16", modelKey: "ak1" }));
-    const ak2 = directorSystem(brief({ mode: "video", family: "seedance", seconds: 10, aspectRatio: "9:16", modelKey: "ak2" }));
+    const ak2 = directorSystem(brief({ mode: "video", family: "wan", seconds: 10, aspectRatio: "9:16", modelKey: "ak2" }));
     assert.match(ak1, /AK1 \(African Kontent 1\), an AI video model tuned for Africa\./);
     assert.doesNotMatch(ak1, /Wan/, "the engine behind AK1 is for platform admins only");
     assert.match(ak1, /AFRICAN CONTEXT/);

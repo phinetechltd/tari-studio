@@ -88,7 +88,7 @@ export const AFRICAN_MODEL_CARDS = [
     key: "AK2",
     name: "African Kontent 2",
     style: "Vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing.",
-    lengths: "4 to 30 seconds, with sound; edits and extends clips",
+    lengths: "2 to 30 seconds, with sound",
     bestFor: ["Launches and promotions", "TikTok and Reels that stop the scroll", "Hero product moments"],
   },
 ] as const;

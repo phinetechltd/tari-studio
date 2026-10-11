@@ -4,7 +4,7 @@ import { CircleX, Clapperboard, Copy, Download, FastForward, FileText, Film, Hea
 import { useEffect, useState } from "react";
 
 import { formatKES } from "@/lib/money";
-import { ASPECT_RATIOS, FAMILIES, MODES, modelCredits, secondsLabel, type CatalogueModel, type GenerationMode } from "@/lib/generation-models";
+import { ASPECT_RATIOS, creditsFor, MODES, secondsLabel, type CustomerModel, type GenerationMode } from "@/lib/generation-models";
 import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS } from "@/lib/pricing";
 import type { Pricing } from "@/lib/pricing";
 import { CAMERA_MOVES, LANGUAGES, PLATFORM_PRESETS, SHOT_TYPES, STYLE_PRESETS, scriptText, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
@@ -62,19 +62,19 @@ export function AssistantText({ text }: { text: string }) {
 }
 
 /** The models a customer can pick for a mode, the default first. */
-export function modelsFor(models: CatalogueModel[], mode: GenerationMode): CatalogueModel[] {
+export function modelsFor(models: CustomerModel[], mode: GenerationMode): CustomerModel[] {
   return models
-    .filter((m) => m.enabled && m.endpoints[mode])
+    .filter((m) => m.enabled && m.modes.includes(mode))
     .sort((a, b) => Number(b.defaultFor.includes(mode)) - Number(a.defaultFor.includes(mode)) || a.sortOrder - b.sortOrder);
 }
 
 /** Credits and shilling value of a quote on its model, matching what the server will charge. */
-export function quoteCost(pricing: Pricing, models: CatalogueModel[], meta: Pick<QuoteMeta, "mode" | "seconds" | "modelKey">) {
+export function quoteCost(pricing: Pricing, models: CustomerModel[], meta: Pick<QuoteMeta, "mode" | "seconds" | "modelKey">) {
   const options = modelsFor(models, meta.mode);
   const model = options.find((m) => m.key === meta.modelKey) ?? options[0];
   if (!model) return { ...costOf(pricing, { mode: meta.mode, seconds: meta.seconds }), model: null };
   try {
-    const credits = modelCredits(pricing, model, MODES[meta.mode].media === "IMAGE" ? undefined : (meta.seconds ?? undefined));
+    const credits = creditsFor(pricing, model, model, MODES[meta.mode].media === "IMAGE" ? undefined : (meta.seconds ?? undefined));
     return { credits, cents: creditsToCents(pricing, credits), model };
   } catch {
     return { ...costOf(pricing, { mode: meta.mode, seconds: meta.seconds }), model };
@@ -199,7 +199,7 @@ export function QuoteCard({
 }: {
   pricing: Pricing;
   /** The enabled catalogue models (Platform admin → AI & credits) */
-  models: CatalogueModel[];
+  models: CustomerModel[];
   message: MessageView;
   balances: Balances | null;
   onPatch: (patch: QuotePatch) => Promise<void>;
@@ -218,7 +218,7 @@ export function QuoteCard({
   const isVideo = MODES[meta.mode].media === "VIDEO";
   const options = modelsFor(models, meta.mode);
   const cost = quoteCost(pricing, models, { mode: meta.mode, seconds: isVideo ? seconds : null, modelKey: meta.modelKey });
-  const family = cost.model ? FAMILIES[cost.model.family] : null;
+  const family = cost.model ? { seconds: cost.model.seconds, aspects: cost.model.aspects } : null;
   const rule = family?.seconds ?? { min: VIDEO_MIN_SECONDS, max: VIDEO_MAX_SECONDS };
   const range = "choices" in rule ? { min: VIDEO_MIN_SECONDS, max: VIDEO_MAX_SECONDS } : rule;
   const shapes = family?.aspects ?? (family ? null : ASPECT_RATIOS);

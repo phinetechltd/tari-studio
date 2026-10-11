@@ -13,6 +13,7 @@ import { resetEnvCache } from "@/lib/env";
 import { MODULE_KEYS } from "@/lib/modules";
 import { directorSystem, type VideoScript } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
+import { modelLabelFor, modelsForMode } from "@/server/ai-models";
 import { aiPictures, aiPictureSchema, aiPictureStatus } from "@/server/ai-pictures";
 import { addCharacterImages, createCharacter } from "@/server/characters";
 import { grantCredits, wallet } from "@/server/credits";
@@ -264,7 +265,7 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     assert.equal(Math.max(...script.scenes.map((x) => x.end)), 10);
   });
 
-  it("runs AK1 on Wan 3.0 and AK2 on Seedance, each with its own African blend", async () => {
+  it("runs AK1 and AK2 on Wan 3.0, each with its own African blend, and names neither engine to customers", async () => {
     const t = await tenant();
     const thread = await createThread(t.org.id, t.user.id);
     const [, q1] = await postMessage(t.org.id, thread.id, "/video a mama mboga greets customers at dawn, 6 seconds");
@@ -280,10 +281,15 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     const [, q2] = await postMessage(t.org.id, thread.id, "/video the same stall as a bold commercial, 6 seconds");
     await updateQuote(t.org.id, q2!.id, { modelKey: "ak2" });
     const a2 = await generate(t, q2!.id);
-    assert.equal(a2.model, "bytedance/seedance-2.5/text-to-video");
+    assert.equal(a2.model, "alibaba/wan-3.0/text-to-video");
     const s2 = directorSystem(await directorBrief(a2));
     assert.match(s2, /Afro-cinematic/);
     assert.doesNotMatch(s2, /grounded documentary realism/);
+
+    // The library names the model, not the engine; Wan neither changes nor extends clips.
+    assert.equal(await modelLabelFor(a2.modelKey, a2.model), "AK2 (African Kontent 2)");
+    assert.equal(await modelLabelFor(a1.modelKey, a1.model), "AK1 (African Kontent 1)");
+    assert.ok(!(await modelsForMode("extend")).some((m) => m.key === "ak2"), "an AK2 clip is extended by the default editing model");
   });
 
   it("shows a character's AI picture cost first, charges only on Accept, and adds the finished picture", async () => {

@@ -11,7 +11,7 @@ import { AnimatedAIChat, type AnimatedAIChatHandle } from "@/components/ui/anima
 
 import { ContextBar, type ContextOptions, type StudioContext } from "./context-bar";
 import { formatKES } from "@/lib/money";
-import type { CatalogueModel } from "@/lib/generation-models";
+import type { CustomerModel } from "@/lib/generation-models";
 import type { Pricing } from "@/lib/pricing";
 import { friendlyStatus } from "@/lib/friendly-errors";
 import { takeShared } from "@/lib/pwa-client";
@@ -62,7 +62,7 @@ export function StudioApp({
   /** The price list in force, so quotes here match what the server charges */
   pricing: Pricing;
   /** The enabled models customers can pick (Platform admin → AI & credits) */
-  models: CatalogueModel[];
+  models: CustomerModel[];
   canBuy: boolean;
   /** Text carried over from the dashboard's prompt bar, placed in the composer (not sent). */
   initialDraft?: string;

@@ -3,6 +3,7 @@ import type { ThreadDetail } from "@/components/studio/types";
 import { ApiError } from "@/lib/api";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
+import { toCustomerModel } from "@/lib/generation-models";
 import { listModels } from "@/server/ai-models";
 import { wallet } from "@/server/credits";
 import { getPricing } from "@/server/pricing-store";
@@ -56,7 +57,8 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
         initialDetail={detail}
         initialBalances={balance}
         pricing={pricing}
-        models={models}
+        // What each model makes and costs; never the engine behind it (src/lib/generation-models.ts).
+        models={models.map(toCustomerModel)}
         canBuy={can(principal, "token:buy")}
         canAutomate={can(principal, "autopilot:write")}
         shared={shared && /^(1|unavailable|failed)$/.test(shared) ? shared : undefined}

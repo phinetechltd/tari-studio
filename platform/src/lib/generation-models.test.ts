@@ -4,6 +4,9 @@ import { describe, it } from "node:test";
 import {
   BUILT_IN_MODELS,
   buildInput,
+  creditsFor,
+  toCustomerModel,
+  type CatalogueModel,
   buildModelInput,
   fitQuote,
   fitSeconds,
@@ -190,5 +193,31 @@ describe("input image rules", () => {
     assert.equal(supportsStartImage("kling"), true);
     assert.equal(supportsStartImage("hailuo"), true);
     assert.equal(supportsStartImage("soul"), false);
+  });
+});
+
+describe("models as customers' browsers get them", () => {
+  const pricing = resolvePricing(defaultPricingInput());
+  const ak2: CatalogueModel = {
+    key: "ak2",
+    label: "AK2 (African Kontent 2)",
+    family: "wan",
+    media: "VIDEO",
+    endpoints: { video: "alibaba/wan-3.0/text-to-video", animate: "alibaba/wan-3.0/image-to-video", reference: "alibaba/wan-3.0/reference-to-video" },
+    enabled: true,
+    defaultFor: ["animate"],
+    creditsPerImage: null,
+    creditsPerStep: 9,
+    providerMilliCreditsHint: 1234,
+    description: "Tuned for Africa: vivid Afro-cinematic commercials. 2 to 30 seconds, with sound.",
+    sortOrder: 22,
+  };
+
+  it("say what a model makes and costs, never the engine or the provider's cost", () => {
+    const c = toCustomerModel(ak2);
+    assert.doesNotMatch(JSON.stringify(c), /wan|alibaba|seedance|bytedance|1234/i);
+    assert.deepEqual(c.modes, ["video", "animate", "reference"]);
+    assert.deepEqual(c.seconds, { min: 2, max: 30 });
+    assert.equal(creditsFor(pricing, c, c, 12), modelCredits(pricing, ak2, 12), "the browser's quote matches the server's charge");
   });
 });

@@ -216,7 +216,7 @@ If a generation fails, its credits go back to your wallet automatically.`,
         heading: "Two models, two styles",
         body: `**AK1 (African Kontent 1)** makes grounded, documentary-style video: real homes, shops and streets, natural daylight, candid people. Use it for true-story ads, testimonials and before-and-after scenes. 2 to 30 seconds, with sound.
 
-**AK2 (African Kontent 2)** makes vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing. Use it for launches and scroll-stopping social spots. 4 to 30 seconds, with sound; it can also change a clip you attach or continue a finished one.
+**AK2 (African Kontent 2)** makes vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing. Use it for launches and scroll-stopping social spots. 2 to 30 seconds, with sound.
 
 For both, the AI director adds African scenes, people, language and accents to your request.`,
       },

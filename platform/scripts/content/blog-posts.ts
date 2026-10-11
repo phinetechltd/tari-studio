@@ -54,7 +54,7 @@ AK1 makes clips from 2 to 30 seconds, with sound. The launch ad for Tari's "Ondo
 
 With AK2 the director goes the other way: saturated colour built on your brand palette, confident people in modern African fashion with kitenge and Ankara accents, dynamic camera moves and music-driven pacing in the spirit of Afrobeats and Gengetone.
 
-Use AK2 for launches, promotions and anything that should stop the scroll on TikTok or Reels. It makes clips from 4 to 30 seconds, with sound, and can also change a clip you attach or continue a finished one.
+Use AK2 for launches, promotions and anything that should stop the scroll on TikTok or Reels. It makes clips from 2 to 30 seconds, with sound.
 
 ## Language and accent
 
