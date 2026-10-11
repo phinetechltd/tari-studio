@@ -147,7 +147,7 @@ The language you picked also shapes \`/script\`. Ask for a 30-second script afte
 
 ## Pictures too
 
-The same choice applies to words inside pictures: a poster headline in Kiswahili, a price tag in French. For posters with a lot of text, pick *Studio Poster (clear text)* as the model; it is built for sharp, correctly spelled lettering.
+The same choice applies to words inside pictures: a poster headline in Kiswahili, a price tag in French. For posters with a lot of text, pick *Ideogram 4 (clear text)* as the model; it is built for sharp, correctly spelled lettering.
 
 ## A tip on accents
 
@@ -238,7 +238,7 @@ Templates, the reusable looks your team starts from, also have **Make pictures w
     coverImageUrl: "/showcase/tari-poster.jpg",
     seoTitle: "Fixing AI hands and text in video and image ads",
     seoDescription: "How the Studio's prompt director, quality rules and model choice keep hands natural and on-screen words spelled correctly in AI ads.",
-    seoKeywords: ["AI hands fingers", "AI text spelling", "AI ad quality", "AI poster lettering", "AI poster text"],
+    seoKeywords: ["AI hands fingers", "AI text spelling", "AI ad quality", "Ideogram text", "AI poster text"],
     body: `Two mistakes give AI ads away at a glance: hands with the wrong number of fingers, and words that are almost, but not quite, spelled right. On a poster with your price and phone number, a single wrong letter can cost you the sale.
 
 ## Why it happens
@@ -257,7 +257,7 @@ Image and video models learn from pictures, not from rules. Hands appear in coun
 
 ## Pick the right model for text
 
-For posters and price cards, pick **Studio Poster (clear text)** on the quote. It is built for sharp, correctly spelled headlines, prices and contacts. For videos, keep on-screen text short: a headline, a price and a contact.
+For posters and price cards, pick **Ideogram 4 (clear text)** on the quote. It is built for sharp, correctly spelled headlines, prices and contacts. For videos, keep on-screen text short: a headline, a price and a contact.
 
 ## Check before you generate
 

@@ -92,7 +92,7 @@ const TOOL_GROUPS: Array<{ name: string; blurb: string; tools: Tool[] }> = [
       { title: "AK1 & AK2 video", body: `African Kontent video models, up to ${VIDEO_MAX_SECONDS} seconds, with sound`, icon: Clapperboard, accent: "gold", tag: "New" },
       { title: "Scripts by the AI director", body: "Type /script for timed scenes, lines and on-screen words you can edit", icon: ScrollText, accent: "clay", tag: "New" },
       { title: "Your photos, clips and audio", body: "Attach them; pictures, edits and references are routed for you", icon: Paperclip, accent: "green", tag: "New" },
-      { title: "Image ads with clear text", body: "Posters and product shots in every shape, with sharp, correctly spelled lettering", icon: ImageIcon, accent: "red" },
+      { title: "Image ads with clear text", body: "Posters and product shots in every shape; Ideogram 4 for sharp lettering", icon: ImageIcon, accent: "red" },
       { title: "Six languages", body: "Kiswahili, English (Kenyan), the mix, English, French and Chinese", icon: Languages, accent: "gold" },
       { title: "Characters & templates", body: "Keep a face or a look; make their pictures with AI, cost shown first", icon: UserRound, accent: "clay" },
     ],

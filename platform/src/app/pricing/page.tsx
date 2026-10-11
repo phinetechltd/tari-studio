@@ -37,7 +37,7 @@ export default async function PricingPage() {
   const PAID_PLANS = PAID_PLAN_KEYS.map((k) => pricing.plans[k]);
   const smallest = pricing.packs[0];
   const COSTS = [
-    { what: "Image", detail: "Photoreal, 1080p, any social shape", credits: pricing.imageCredits },
+    { what: "Image", detail: "Soul 2, 1080p, any social shape", credits: pricing.imageCredits },
     { what: "Video, 5 seconds", detail: "720p, with sound", credits: videoCreditsFor(pricing, 5) },
     { what: "Video, 10 seconds", detail: "A Reel or a Status", credits: videoCreditsFor(pricing, 10) },
     { what: "Video, 15 seconds", detail: "A TikTok or an Instagram ad", credits: videoCreditsFor(pricing, 15) },
