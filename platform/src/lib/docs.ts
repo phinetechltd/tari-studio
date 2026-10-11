@@ -472,7 +472,7 @@ The assistant never saves anything on its own: when it wants to change something
       },
       {
         heading: "AI models and credits",
-        body: `**Platform admin → AI & credits** lists every model (Soul 2, Seedance 2.5, AK1, AK2, Ideogram 4, Qwen Image 3, and more), their prices in credits and which is the default for each kind of generation. Record Higgsfield top-ups, set alerts and budgets, and enter text-AI prices for models without a list price.`,
+        body: `**Platform admin → AI & credits** lists every model with the engine behind it (customers see only the label, such as AK1, AK2 or Studio Poster), their prices in credits and which is the default for each kind of generation. Record Higgsfield top-ups, set alerts and budgets, and enter text-AI prices for models without a list price.`,
         shot: adminShot("platform-ai", "Platform admin AI models and credits page"),
       },
       {

@@ -321,11 +321,14 @@ export function toCustomerModel(m: CatalogueModel): CustomerModel {
   };
 }
 
-/** What the Studio used before the catalogue existed; also the answer when the table is empty. */
+/**
+ * What the Studio used before the catalogue existed; also the answer when the table is empty.
+ * Labels say what a model does (customers never see the provider's product names).
+ */
 export const BUILT_IN_MODELS: CatalogueModel[] = [
   {
     key: "soul-2",
-    label: "Soul 2",
+    label: "Studio Photo",
     family: "soul",
     media: "IMAGE",
     endpoints: { image: MODES.image.endpoint },
@@ -339,7 +342,7 @@ export const BUILT_IN_MODELS: CatalogueModel[] = [
   },
   {
     key: "seedance-2.5",
-    label: "Seedance 2.5",
+    label: "Studio Motion",
     family: "seedance",
     media: "VIDEO",
     endpoints: {
@@ -354,12 +357,12 @@ export const BUILT_IN_MODELS: CatalogueModel[] = [
     creditsPerImage: null,
     creditsPerStep: null,
     providerMilliCreditsHint: null,
-    description: "4 to 30 seconds at 720p, with sound.",
+    description: "4 to 30 seconds at 720p, with sound. Also changes and extends clips.",
     sortOrder: 20,
   },
   {
     key: "qwen-image-3",
-    label: "Qwen Image 3 (from your pictures)",
+    label: "Studio Remix (from your pictures)",
     family: "qwen",
     media: "IMAGE",
     endpoints: { "image-edit": MODES["image-edit"].endpoint },

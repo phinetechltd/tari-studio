@@ -125,7 +125,7 @@ describe("AI models, provider credits and notifications", () => {
     assert.equal(quote!.meta!.modelKey, "seedance-2.5");
     const moved = await updateQuote(orgId, quote!.id, { modelKey: "kling-3.0" });
     assert.equal(moved.meta!.seconds, 15);
-    assert.match(moved.body, /Kling 3\.0/);
+    assert.match(moved.body, /Studio Cinematic/, "the quote names the model by its label, not the engine");
     assert.match(moved.body, /90 credits/);
 
     // One default per mode: Kling takes video from Seedance.
