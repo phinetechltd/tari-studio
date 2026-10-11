@@ -1,16 +1,22 @@
 import {
   ArrowRight,
   ArrowUpRight,
-  Captions,
+  BookOpen,
+  Bot,
+  Brain,
+  CalendarClock,
   CircleCheck,
   Clapperboard,
-  Film,
+  Coins,
   ImageIcon,
+  Languages,
   Link2,
   MessageCircle,
+  Paperclip,
+  ScrollText,
   Send,
   Sparkles,
-  Wand2,
+  UserRound,
   type LucideIcon,
 } from "lucide-react";
 import type { Metadata } from "next";
@@ -19,8 +25,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { KenteDivider, Mandala, Savanna, SunDisc } from "@/components/landing/afro-art";
+import { AkHeroAd } from "@/components/landing/ak-hero-ad";
 import { CountUp } from "@/components/landing/count-up";
-import { Hero3D } from "@/components/landing/hero-3d";
 import { HeroParallax } from "@/components/landing/hero-parallax";
 import { LazyVideo } from "@/components/landing/lazy-video";
 import { OrderForm } from "@/components/landing/order-form";
@@ -34,7 +40,7 @@ import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, SUPPORT_EMAIL } from "@/lib/
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
 import { VIDEO_MAX_SECONDS, videoCreditsFor } from "@/lib/pricing";
-import { CLIENT_CASE, faqFor, HOW_IT_WORKS, SAMPLE_CLIPS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
+import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, HOW_IT_WORKS, SAMPLE_CLIPS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
 import { absoluteUrl, faqLd, organizationLd, pageMetadata, softwareApplicationLd, videoLd, websiteLd } from "@/lib/seo";
 import { getPricing } from "@/server/pricing-store";
 import { siteSeo } from "@/server/seo";
@@ -71,18 +77,45 @@ const ACCENT: Record<Accent, string> = {
   red: "bg-[#C8321E]/[0.2] text-[#FF8B77]",
 };
 
-const TOOLS: Array<{ title: string; body: string; icon: LucideIcon; accent: Accent; tag?: "Hot" | "New" }> = [
-  { title: "Video ads", body: `Seedance 2.5, up to ${VIDEO_MAX_SECONDS} seconds, with sound`, icon: Clapperboard, accent: "gold", tag: "Hot" },
-  { title: "Image ads", body: "Posters and product shots in every social shape", icon: ImageIcon, accent: "clay" },
-  { title: "Animate an image", body: "Bring a finished poster to life", icon: Wand2, accent: "green", tag: "New" },
-  { title: "Extend a clip", body: "Keep the story going from the last frame", icon: Film, accent: "red" },
-  { title: "Captions by Claude", body: "Hooks, captions and calls to action that fit the ad", icon: Captions, accent: "red" },
-  { title: "Facebook & Instagram", body: "Schedule posts from the same place you make them", icon: Send, accent: "green" },
-  { title: "WhatsApp auto-replies", body: "Answer every message in seconds, from your catalogue", icon: MessageCircle, accent: "gold", tag: "New" },
-  { title: "Tracked links", body: "Know which post brought the customer who paid", icon: Link2, accent: "clay" },
+type Tool = { title: string; body: string; icon: LucideIcon; accent: Accent; tag?: "Hot" | "New" };
+
+/** What the system does, in the order a campaign uses it. */
+const TOOL_GROUPS: Array<{ name: string; blurb: string; tools: Tool[] }> = [
+  {
+    name: "Create",
+    blurb: "Ads that look, sound and speak like your market.",
+    tools: [
+      { title: "AK1 & AK2 video", body: `African Kontent video models, up to ${VIDEO_MAX_SECONDS} seconds, with sound`, icon: Clapperboard, accent: "gold", tag: "New" },
+      { title: "Scripts by the AI director", body: "Type /script for timed scenes, lines and on-screen words you can edit", icon: ScrollText, accent: "clay", tag: "New" },
+      { title: "Your photos, clips and audio", body: "Attach them; pictures, edits and references are routed for you", icon: Paperclip, accent: "green", tag: "New" },
+      { title: "Image ads with clear text", body: "Posters and product shots in every shape; Ideogram 4 for sharp lettering", icon: ImageIcon, accent: "red" },
+      { title: "Six languages", body: "Kiswahili, English (Kenyan), the mix, English, French and Chinese", icon: Languages, accent: "gold" },
+      { title: "Characters & templates", body: "Keep a face or a look; make their pictures with AI, cost shown first", icon: UserRound, accent: "clay" },
+    ],
+  },
+  {
+    name: "Publish & sell",
+    blurb: "From the post to the WhatsApp chat that closes the sale.",
+    tools: [
+      { title: "Facebook, Instagram & TikTok", body: "Schedule posts from the same place you make them", icon: Send, accent: "green" },
+      { title: "WhatsApp auto-replies", body: "Answer every message in seconds, from your catalogue", icon: MessageCircle, accent: "gold", tag: "Hot" },
+      { title: "Tracked links", body: "Know which post brought the customer who paid", icon: Link2, accent: "clay" },
+      { title: "Autopilot", body: "A product post every week, approved by you before it goes out", icon: CalendarClock, accent: "red" },
+    ],
+  },
+  {
+    name: "Run it",
+    blurb: "A Studio that learns, and costs you nothing you did not see first.",
+    tools: [
+      { title: "Brand memory", body: "Thumbs up or down teaches the Studio your brand; read and edit what it learned", icon: Brain, accent: "green" },
+      { title: "AI assistant", body: "Fill in brands from a photo, set up products and prepare prompts", icon: Bot, accent: "gold" },
+      { title: "One credit wallet", body: "Quotes before every generation; pay by M-Pesa or card", icon: Coins, accent: "clay" },
+      { title: "Help & guides", body: "Step-by-step docs with screenshots, and a blog of tips", icon: BookOpen, accent: "red" },
+    ],
+  },
 ];
 
-function ClipCard({ clip, sample }: { clip: Clip; sample?: string }) {
+function ClipCard({ clip, sample, model }: { clip: Clip; sample?: string; model?: string }) {
   const portrait = clip.orientation === "portrait";
   return (
     <figure className={portrait ? "w-[200px] shrink-0 sm:w-[230px]" : "w-[340px] shrink-0 sm:w-[420px]"}>
@@ -91,6 +124,9 @@ function ClipCard({ clip, sample }: { clip: Clip; sample?: string }) {
         <span className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-white backdrop-blur">
           {clip.tag}
         </span>
+        {model ? (
+          <span className="absolute bottom-3 left-3 rounded-full bg-primary/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-onprimary">Made with {model}</span>
+        ) : null}
         {sample ? (
           <a
             href={sample}
@@ -199,8 +235,8 @@ export default async function Home() {
           <div className="mx-auto grid min-h-[88vh] w-full max-w-[1400px] items-center gap-6 px-4 pb-44 pt-28 sm:px-6 lg:grid-cols-[1.08fr_0.92fr] lg:pb-52">
             <div className="relative z-10">
               <p className="glass inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-white/90">
-                <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase text-onprimary">Karibu</span>
-                Seedance 2.5 video with sound, Soul 2 images, Claude captions
+                <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold uppercase text-onprimary">New</span>
+                AK1 &amp; AK2: video models tuned for African Kontent
               </p>
               <h1 className="mt-6 font-display text-[52px] font-extrabold leading-[0.95] tracking-tight text-white sm:text-7xl lg:text-[104px]">
                 AI ads that <span className="text-brand-gradient">sell</span>
@@ -210,7 +246,7 @@ export default async function Home() {
               </h1>
               <p className="mt-5 font-display text-xl font-semibold tracking-wide text-primary sm:text-2xl">Tengeneza. Tangaza. Uza.</p>
               <p className="mt-4 max-w-xl text-lg text-white/75 sm:text-xl">
-                Video and image ads for African brands, made in minutes. Publish to Facebook and Instagram, answer on WhatsApp, and see which ad brought the sale.
+                Video and image ads for African brands, made in minutes with <strong className="font-semibold text-white">AK1</strong> and <strong className="font-semibold text-white">AK2</strong>: local scenes, local faces, Kiswahili or English (Kenyan). Publish to Facebook, Instagram and TikTok, answer on WhatsApp, and see which ad brought the sale.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Link href="/signup" className="btn-primary shine relative min-h-[54px] overflow-hidden px-8 text-base font-semibold">
@@ -227,8 +263,8 @@ export default async function Home() {
               </ul>
             </div>
 
-            <div className="relative z-0 h-[360px] sm:h-[480px] lg:h-[640px] [transform:translateY(calc(var(--p)*-40px))]">
-              <Hero3D />
+            <div className="relative z-0 flex min-h-[300px] items-center pb-16 sm:min-h-[420px] lg:h-[640px] lg:pb-0 [transform:translateY(calc(var(--p)*-40px))]">
+              <AkHeroAd />
             </div>
           </div>
 
@@ -255,6 +291,60 @@ export default async function Home() {
               </Reveal>
             ))}
           </dl>
+        </section>
+
+        {/* ── African Kontent models ────────────────────────────────────── */}
+        <section id="ak" className="relative scroll-mt-20 px-4 py-16 sm:px-6">
+          <div className="mx-auto max-w-[1400px]">
+            <Reveal>
+              <SectionHead eyebrow="African Kontent" title={<>Meet <span className="text-brand-gradient">AK1</span> and <span className="text-brand-gradient">AK2</span></>}>
+                Two video models with an AI director that knows African scenes, people, languages and accents. Pick one on any video quote.
+              </SectionHead>
+            </Reveal>
+            <div className="mt-10 grid gap-5 lg:grid-cols-2">
+              {AFRICAN_MODEL_CARDS.map((m, i) => (
+                <Reveal key={m.key} delay={i * 120}>
+                  <article className="relative h-full overflow-hidden rounded-3xl border border-primary/25 bg-wash/[0.04] p-7">
+                    <div aria-hidden className="pattern-mudcloth pointer-events-none absolute inset-0 opacity-[0.04]" />
+                    <p className="font-display text-5xl font-extrabold text-primary">{m.key}</p>
+                    <h3 className="mt-1 font-display text-2xl font-bold text-ink">{m.name}</h3>
+                    <p className="mt-1 text-xs uppercase tracking-wider text-muted">
+                      On {m.engine} · {m.lengths}
+                    </p>
+                    <p className="mt-4 text-ink/85">{m.style}</p>
+                    <ul className="mt-4 space-y-2 text-sm">
+                      {m.bestFor.map((b) => (
+                        <li key={b} className="flex gap-2">
+                          <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-success" /> <span className="text-ink/85">{b}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    {m.key === "AK1" ? (
+                      <p className="mt-5 inline-flex rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs text-primary">
+                        The {CLIENT_CASE.client} launch ad at the top of this page was made with AK1
+                      </p>
+                    ) : null}
+                  </article>
+                </Reveal>
+              ))}
+            </div>
+            <Reveal>
+              <div className="mt-6 flex flex-wrap items-center gap-2 text-sm">
+                <span className="mr-1 text-muted">Speech and on-screen words in:</span>
+                {AD_LANGUAGES.map((l) => (
+                  <span key={l} className="rounded-full border border-primary/20 bg-wash/[0.04] px-3 py-1 text-ink/85">{l}</span>
+                ))}
+              </div>
+              <div className="mt-6 flex flex-wrap gap-4 text-sm">
+                <Link href="/blog/meet-ak1-and-ak2-african-kontent-video-models" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                  Read: Meet AK1 and AK2 <ArrowUpRight className="h-4 w-4" />
+                </Link>
+                <Link href="/docs/african-kontent-models" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                  How to use them <ArrowUpRight className="h-4 w-4" />
+                </Link>
+              </div>
+            </Reveal>
+          </div>
         </section>
 
         {/* ── Reel ─────────────────────────────────────────────────────── */}
@@ -290,23 +380,38 @@ export default async function Home() {
                 One workspace from the first idea to the WhatsApp message that closes the sale.
               </SectionHead>
             </Reveal>
-            <ul className="mt-12 grid gap-4 [perspective:1200px] sm:grid-cols-2 lg:grid-cols-4">
-              {TOOLS.map((t, i) => (
-                <TiltCard key={t.title} className="group relative overflow-hidden rounded-3xl border border-primary/15 bg-wash/[0.035] p-6 hover:border-primary/50 hover:bg-wash/[0.06]">
-                  <Reveal delay={(i % 4) * 80}>
-                    <div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-[radial-gradient(closest-side,rgba(245,166,35,0.25),transparent)] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
-                    <div className="flex items-start justify-between">
-                      <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ${ACCENT[t.accent]}`}>
-                        <t.icon className="h-5 w-5" strokeWidth={1.7} />
-                      </span>
-                      {t.tag ? <span className={t.tag === "Hot" ? "tag-hot" : "tag-new"}>{t.tag}</span> : null}
-                    </div>
-                    <h3 className="mt-5 font-display text-xl font-bold text-ink">{t.title}</h3>
-                    <p className="mt-1 text-sm text-muted">{t.body}</p>
-                  </Reveal>
-                </TiltCard>
+            <div className="mt-12 space-y-12">
+              {TOOL_GROUPS.map((g) => (
+                <div key={g.name}>
+                  <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                    <h3 className="font-display text-2xl font-bold text-ink">{g.name}</h3>
+                    <p className="text-sm text-muted">{g.blurb}</p>
+                  </div>
+                  <ul className="mt-5 grid gap-4 [perspective:1200px] sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {g.tools.map((t, i) => (
+                      <TiltCard key={t.title} className="group relative overflow-hidden rounded-3xl border border-primary/15 bg-wash/[0.035] p-6 hover:border-primary/50 hover:bg-wash/[0.06]">
+                        <Reveal delay={(i % 4) * 80}>
+                          <div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-[radial-gradient(closest-side,rgba(245,166,35,0.25),transparent)] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+                          <div className="flex items-start justify-between">
+                            <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ${ACCENT[t.accent]}`}>
+                              <t.icon className="h-5 w-5" strokeWidth={1.7} />
+                            </span>
+                            {t.tag ? <span className={t.tag === "Hot" ? "tag-hot" : "tag-new"}>{t.tag}</span> : null}
+                          </div>
+                          <h4 className="mt-5 font-display text-xl font-bold text-ink">{t.title}</h4>
+                          <p className="mt-1 text-sm text-muted">{t.body}</p>
+                        </Reveal>
+                      </TiltCard>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
+            <p className="mt-10 text-sm">
+              <Link href="/docs" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                See how each feature works, step by step <ArrowUpRight className="h-4 w-4" />
+              </Link>
+            </p>
           </div>
         </section>
 
@@ -316,13 +421,13 @@ export default async function Home() {
           <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
             <Reveal>
               <SectionHead eyebrow={`Made with ${PRODUCT_NAME}`} title="Real campaigns, real sales">
-                Scenes from {CLIENT_CASE.client}&apos;s “{CLIENT_CASE.campaign}” campaign for {CLIENT_CASE.product}, made in the Studio.
+                Scenes from {CLIENT_CASE.client}&apos;s “{CLIENT_CASE.campaign}” campaign for {CLIENT_CASE.product}, made in the Studio with {CLIENT_CASE.model}.
               </SectionHead>
             </Reveal>
           </div>
           <Marquee duration={70}>
             {[...portraitTari, ...wideTari].map((c) => (
-              <ClipCard key={c.src} clip={c} />
+              <ClipCard key={c.src} clip={c} model="AK1" />
             ))}
           </Marquee>
 
@@ -369,13 +474,16 @@ export default async function Home() {
             </Reveal>
             <Reveal from="right">
               <Image src={CLIENT_CASE.logo} alt={`${CLIENT_CASE.client} logo`} width={120} height={48} className="h-10 w-auto" />
-              <h2 className="mt-5 font-display text-4xl font-extrabold tracking-tight">A 24-second launch ad</h2>
+              <p className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
+                <Clapperboard className="h-3.5 w-3.5" /> Made with {CLIENT_CASE.model}
+              </p>
+              <h2 className="mt-3 font-display text-4xl font-extrabold tracking-tight">A 24-second launch ad</h2>
               <p className="mt-4 text-muted">{CLIENT_CASE.summary}</p>
               <dl className="mt-6 grid grid-cols-3 gap-3 text-center">
                 {[
                   { k: "Length", v: "24 s" },
                   { k: "Credits", v: String(videoCreditsFor(pricing, 24)) },
-                  { k: "Formats", v: "16:9 · 9:16" },
+                  { k: "Model", v: "AK1" },
                 ].map((s) => (
                   <div key={s.k} className="rounded-2xl border border-primary/15 bg-wash/[0.04] p-3">
                     <dt className="text-[11px] uppercase tracking-wider text-muted">{s.k}</dt>

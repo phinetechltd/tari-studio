@@ -30,7 +30,8 @@
     "test:links": "node scripts/check-links.mjs",
     "crawl": "node scripts/crawl.mjs",
     "check:providers": "tsx --tsconfig scripts/tsconfig.json scripts/check-providers.ts",
-    "verify": "npm run typecheck && npm run test:unit && npm run test:encoding && npm run test:brand && npm run test:permissions && npm run test:links && npm run test:integration"
+    "verify": "npm run typecheck && npm run test:unit && npm run test:encoding && npm run test:brand && npm run test:permissions && npm run test:links && npm run test:integration",
+    "blog:seed": "tsx --tsconfig scripts/tsconfig.json scripts/seed-blog-posts.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",

@@ -9,9 +9,10 @@ const LINKS = [
   { href: "/#tools", label: "Tools" },
   { href: "/#showcase", label: "Showcase" },
   { href: "/#studio", label: "Studio" },
+  { href: "/#ak", label: "AK1 & AK2" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/docs", label: "Docs" },
   { href: "/blog", label: "Blog" },
-  { href: "/#order", label: "Done for you" },
 ];
 
 /** The public pages' top bar: logo, sections, sign in, one call to action. */
@@ -73,12 +74,13 @@ export function SiteFooter() {
             <span className="rounded-full border border-wash/10 px-3 py-1">Paystack</span>
           </div>
         </div>
-        <FooterCol title="Create" links={[{ href: "/#tools", label: "Video ads" }, { href: "/#tools", label: "Image ads" }, { href: "/#studio", label: "The Studio" }, { href: "/#order", label: "Done for you" }]} />
+        <FooterCol title="Create" links={[{ href: "/#ak", label: "AK1 & AK2 video" }, { href: "/#tools", label: "Image ads" }, { href: "/#studio", label: "The Studio" }, { href: "/#order", label: "Done for you" }]} />
         <FooterCol title="Grow" links={[{ href: "/#tools", label: "WhatsApp auto-replies" }, { href: "/#tools", label: "Tracked links" }, { href: "/#tools", label: "Facebook & Instagram" }]} />
         <FooterCol
           title="Company"
           links={[
             { href: "/pricing", label: "Pricing" },
+            { href: "/docs", label: "Docs" },
             { href: "/blog", label: "Blog" },
             { href: "/login", label: "Sign in" },
             { href: "/signup", label: "Create an account" },

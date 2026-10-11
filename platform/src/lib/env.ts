@@ -52,6 +52,12 @@ const schema = z.object({
   AI_MODEL: z.string().optional(),
   /** Model for quick, simple tasks: one-line copy, classification (default claude-haiku-4-5). */
   AI_CHEAP_MODEL: z.string().optional(),
+  /** NVIDIA chat model for the assistant's standard tier and general text (default the code's Nano Omni). */
+  NVIDIA_MODEL: z.string().optional(),
+  /** NVIDIA model for quick tasks and image understanding (default the code's Nano Omni). */
+  NVIDIA_QUICK_MODEL: z.string().optional(),
+  /** NVIDIA NIM endpoint override; a self-hosted NIM can point here. Default the hosted trial API. */
+  NVIDIA_BASE_URL: z.string().url().optional(),
   /** Seconds to wait before treating a provider as timed out and trying the next. */
   AI_TIMEOUT_SEC: z.coerce.number().int().positive().default(45),
   /** Meta app (Facebook Login, Pages, Instagram, WhatsApp Cloud API). Required when META_PROVIDER=graph. */

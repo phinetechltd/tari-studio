@@ -3,7 +3,7 @@ import "server-only";
 import crypto from "node:crypto";
 
 import { env } from "@/lib/env";
-import { normaliseStatus, outputUrl, type GenerationMode, type RemoteStatus } from "@/lib/generation-models";
+import { MODES, normaliseStatus, outputUrl, type GenerationMode, type RemoteStatus } from "@/lib/generation-models";
 import { providerName } from "@/lib/providers";
 
 /**
@@ -118,14 +118,15 @@ function higgsfield(credentials: string, billedTo: GenerationProvider["billedTo"
       } catch (e) {
         throw new GenerationProviderError(`Could not reach the generation service (${(e as Error).message}).`, true);
       }
-      const body = (await res.json().catch(() => null)) as { upload_url?: string; public_url?: string; headers?: Record<string, string> } | null;
+      // The docs name the PUT's required headers `upload_headers` (Content-Type, x-amz-tagging, …).
+      const body = (await res.json().catch(() => null)) as { upload_url?: string; public_url?: string; upload_headers?: Record<string, string>; headers?: Record<string, string> } | null;
       if (!res.ok) throw describeHttpError(res.status, body);
       if (!body?.upload_url || !body.public_url) throw new GenerationProviderError("The generation service did not return an upload link.", true);
       try {
         // The presigned link is not ours to sign: never send the API key to it.
         const put = await fetch(body.upload_url, {
           method: "PUT",
-          headers: { "Content-Type": mimeType, ...(body.headers ?? {}) },
+          headers: { "Content-Type": mimeType, ...(body.upload_headers ?? body.headers ?? {}) },
           body: new Uint8Array(bytes),
           signal: AbortSignal.timeout(60_000),
         });
@@ -185,7 +186,7 @@ function simulator(delayMs = Number(process.env.SIMULATOR_GEN_MS ?? 8000)): Gene
     billedTo: "platform",
     // Plausible, fixed figures so the admin's AI page has numbers in development.
     async estimate(_endpoint, input, mode) {
-      if (mode === "image") return { milliCredits: 1500, usdMicros: 94_000 };
+      if (MODES[mode].media === "IMAGE") return { milliCredits: 1500, usdMicros: 94_000 };
       const seconds = Number(input.duration) || 5;
       return { milliCredits: seconds * 1250, usdMicros: seconds * 78_000 };
     },
@@ -195,7 +196,7 @@ function simulator(delayMs = Number(process.env.SIMULATOR_GEN_MS ?? 8000)): Gene
     },
     async submit(_endpoint, input, mode) {
       const fails = typeof input.prompt === "string" && input.prompt.includes("[fail]");
-      const media = mode === "image" ? "IMAGE" : "VIDEO";
+      const media = MODES[mode].media;
       return `sim_${media}_${fails ? "F" : "S"}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
     },
     async status(requestId) {

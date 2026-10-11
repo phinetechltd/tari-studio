@@ -43,6 +43,7 @@ import type { Principal } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
 import { BrandLogo } from "./brand-logo";
+import { FloatingAssistant } from "./assistant/floating-assistant";
 import type { NavIcon, NavItem } from "./console-shell";
 import { callApi } from "./json-form";
 import { OrgSwitcher, SignOutButton, ThemeToggle } from "./shell-controls";
@@ -90,6 +91,15 @@ export interface SidebarProps {
   unread: number;
   canCreate: boolean;
   canBuy: boolean;
+  /** The floating assistant's settings; null hides it (platform mode, or no assistant licence). */
+  assistant?: {
+    name: string;
+    welcome: string;
+    tier: "free" | "paid";
+    vision: boolean;
+    maxInputChars: number;
+  } | null;
+  assistantThreads?: Array<{ id: string; title: string }>;
 }
 
 /** The nav item a path belongs to: the longest href that matches, so /app does not light up on /app/orders. */
@@ -111,6 +121,8 @@ export function ConsoleFrame(props: SidebarProps & { children: ReactNode }) {
   const pathname = usePathname();
   // The Studio fills the screen with the side menu folded away. Opening the menu there is a visit, not a saved choice.
   const immersive = pathname === "/content";
+  // Full-height screens own their scrolling (the chat scrolls, the composer stays in view).
+  const fullHeight = immersive || pathname === "/app/assistant";
   const [openHere, setOpenHere] = useState(false);
 
   useEffect(() => {
@@ -208,12 +220,23 @@ export function ConsoleFrame(props: SidebarProps & { children: ReactNode }) {
       </header>
 
       <main className={cn("transition-[padding] duration-200", railWidth)}>
-        {immersive ? (
+        {fullHeight ? (
           <div className="h-[calc(100dvh-60px)] min-h-[420px] w-full overflow-hidden">{props.children}</div>
         ) : (
           <div className="mx-auto max-w-[1320px] px-4 pb-28 pt-4 sm:px-6 lg:pt-6">{props.children}</div>
         )}
       </main>
+
+      {props.assistant ? (
+        <FloatingAssistant
+          assistantName={props.assistant.name}
+          welcome={props.assistant.welcome}
+          tier={props.assistant.tier}
+          vision={props.assistant.vision}
+          maxInputChars={props.assistant.maxInputChars}
+          initialThreads={props.assistantThreads ?? []}
+        />
+      ) : null}
     </div>
   );
 }
@@ -231,7 +254,12 @@ function TokenPill({ tokens, canBuy }: { tokens: NonNullable<SidebarProps["token
       }
     >
       <Sparkles className="h-3.5 w-3.5" aria-hidden />
-      <span className="whitespace-nowrap">{label}</span>
+      {/* Phones get the short form so the top bar never runs out of room. */}
+      <span className="hidden whitespace-nowrap sm:inline">{label}</span>
+      <span className="whitespace-nowrap sm:hidden" aria-hidden>
+        {tokens.unmetered ? "∞" : tokens.credits.toLocaleString("en-KE")}
+      </span>
+      <span className="sr-only sm:hidden">{label}</span>
     </Link>
   );
 }

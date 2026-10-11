@@ -7,16 +7,16 @@ import { env } from "@/lib/env";
 import { slugify } from "@/lib/identity";
 import type { Principal } from "@/lib/rbac";
 import type { Prisma } from "@prisma/client";
-import { generateAi } from "@/server/ai";
+import { generateInternal } from "@/server/ai";
 
 /**
  * The blog.
  *
- * Every organisation keeps its own posts and categories (console -> Blog); a
- * post moves DRAFT -> PUBLISHED -> ARCHIVED. Only PUBLISHED posts belonging to
- * the operator's organisation (BLOG_ORGANIZATION_SLUG, falling back to
- * ORDERS_ORGANIZATION_SLUG — the same org that owns public orders) appear on
- * the public site, so an agency's drafts never leak onto another tenant.
+ * Platform admins write it (Platform admin -> Blog) for the operator's
+ * organisation (BLOG_ORGANIZATION_SLUG, falling back to ORDERS_ORGANIZATION_SLUG,
+ * the same org that owns public orders); agencies do not keep blogs. A post
+ * moves DRAFT -> PUBLISHED -> ARCHIVED, and only PUBLISHED posts appear on the
+ * public site.
  */
 
 // ── shared ───────────────────────────────────────────────────────────────
@@ -25,6 +25,22 @@ const POST_INCLUDE = {
   category: { select: { id: true, name: true, slug: true } },
   author: { select: { id: true, name: true } },
 } as const;
+
+/**
+ * The blog is written by platform admins only, for the operator's organisation (the one whose
+ * published posts the public site shows). Agencies do not keep blogs.
+ */
+async function adminBlogOrg(principal: Principal): Promise<string> {
+  if (principal.role !== "SUPER_ADMIN") throw new ApiError(403, "FORBIDDEN", "Only platform admins write the blog.");
+  const org = await blogOrganization();
+  if (!org) throw new ApiError(409, "BLOG_NOT_SET_UP", "Set BLOG_ORGANIZATION_SLUG (or ORDERS_ORGANIZATION_SLUG) to the operator's organisation to write the blog.");
+  return org.id;
+}
+
+/** The operator organisation's id, for the platform blog pages (null when it is not set up). */
+export async function blogOrganizationId(): Promise<string | null> {
+  return (await blogOrganization())?.id ?? null;
+}
 
 /** The organisation whose published posts the public blog shows. */
 async function blogOrganization() {
@@ -86,9 +102,10 @@ export interface PostFilters {
 }
 
 export async function listPosts(principal: Principal, filters: PostFilters = {}) {
+  const organizationId = await adminBlogOrg(principal);
   return db.blogPost.findMany({
     where: {
-      organizationId: principal.organizationId!,
+      organizationId,
       ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
       ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
       ...(filters.q
@@ -107,8 +124,9 @@ export async function listPosts(principal: Principal, filters: PostFilters = {})
 }
 
 export async function getPost(principal: Principal, id: string) {
+  const organizationId = await adminBlogOrg(principal);
   const post = await db.blogPost.findUnique({ where: { id }, include: POST_INCLUDE });
-  if (!post || post.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
+  if (!post || post.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
   return post;
 }
 
@@ -164,7 +182,7 @@ async function postData(organizationId: string, input: PostInput, existingId?: s
 }
 
 export async function createPost(principal: Principal, input: PostInput, request?: Request) {
-  const organizationId = principal.organizationId!;
+  const organizationId = await adminBlogOrg(principal);
   const data = await postData(organizationId, input);
   const publish = input.status === "PUBLISHED";
   const post = await db.blogPost.create({
@@ -180,7 +198,7 @@ export async function createPost(principal: Principal, input: PostInput, request
     include: POST_INCLUDE,
   });
   await audit({
-    organizationId: principal.organizationId,
+    organizationId,
     userId: principal.userId,
     action: "CREATE",
     entity: "BlogPost",
@@ -192,23 +210,24 @@ export async function createPost(principal: Principal, input: PostInput, request
 }
 
 export async function updatePost(principal: Principal, id: string, input: PostInput, request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const existing = await db.blogPost.findUnique({ where: { id }, select: { id: true, organizationId: true, status: true, publishedAt: true } });
-  if (!existing || existing.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
+  if (!existing || existing.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
 
-  const data = await postData(principal.organizationId!, input, id);
+  const data = await postData(organizationId, input, id);
   const status = input.status && ["DRAFT", "PUBLISHED", "ARCHIVED"].includes(input.status) ? input.status : existing.status;
   const post = await db.blogPost.update({
     where: { id },
     data: {
       ...data,
-      slug: input.slug?.trim() ? await uniquePostSlug(principal.organizationId!, input.slug, id) : undefined,
+      slug: input.slug?.trim() ? await uniquePostSlug(organizationId, input.slug, id) : undefined,
       status,
       publishedAt: status === "PUBLISHED" ? (existing.publishedAt ?? new Date()) : status === "DRAFT" ? null : existing.publishedAt,
     },
     include: POST_INCLUDE,
   });
   await audit({
-    organizationId: principal.organizationId,
+    organizationId,
     userId: principal.userId,
     action: "UPDATE",
     entity: "BlogPost",
@@ -221,8 +240,9 @@ export async function updatePost(principal: Principal, id: string, input: PostIn
 
 /** Publish / unpublish / archive with one call from the list. */
 export async function setPostStatus(principal: Principal, id: string, status: "DRAFT" | "PUBLISHED" | "ARCHIVED", request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const existing = await db.blogPost.findUnique({ where: { id }, select: { id: true, organizationId: true, status: true, publishedAt: true } });
-  if (!existing || existing.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
+  if (!existing || existing.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
   const post = await db.blogPost.update({
     where: { id },
     data: {
@@ -232,7 +252,7 @@ export async function setPostStatus(principal: Principal, id: string, status: "D
     include: POST_INCLUDE,
   });
   await audit({
-    organizationId: principal.organizationId,
+    organizationId,
     userId: principal.userId,
     action: "UPDATE",
     entity: "BlogPost",
@@ -244,14 +264,15 @@ export async function setPostStatus(principal: Principal, id: string, status: "D
 }
 
 export async function deletePost(principal: Principal, id: string, request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const existing = await db.blogPost.findUnique({ where: { id }, select: { id: true, organizationId: true, title: true, status: true } });
-  if (!existing || existing.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
+  if (!existing || existing.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Post not found.");
   if (existing.status === "PUBLISHED") {
     throw new ApiError(409, "CONFLICT", "Unpublish the post first, so it leaves the public site before it is deleted.");
   }
   await db.blogPost.delete({ where: { id } });
   await audit({
-    organizationId: principal.organizationId,
+    organizationId,
     userId: principal.userId,
     action: "DELETE",
     entity: "BlogPost",
@@ -264,53 +285,57 @@ export async function deletePost(principal: Principal, id: string, request?: Req
 // ── console: categories ──────────────────────────────────────────────────
 
 export async function listCategories(principal: Principal) {
+  const organizationId = await adminBlogOrg(principal);
   return db.blogCategory.findMany({
-    where: { organizationId: principal.organizationId! },
+    where: { organizationId: organizationId },
     orderBy: { name: "asc" },
     include: { _count: { select: { posts: true } } },
   });
 }
 
 export async function createCategory(principal: Principal, input: { name: string; description?: string }, request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const name = input.name.trim();
   if (name.length < 2) throw new ApiError(422, "VALIDATION_FAILED", "Enter the category name.");
   const category = await db.blogCategory.create({
     data: {
-      organizationId: principal.organizationId!,
+      organizationId,
       name: name.slice(0, 80),
-      slug: await uniqueCategorySlug(principal.organizationId!, name),
+      slug: await uniqueCategorySlug(organizationId, name),
       description: cleanText(input.description, 300),
     },
     include: { _count: { select: { posts: true } } },
   });
-  await audit({ organizationId: principal.organizationId, userId: principal.userId, action: "CREATE", entity: "BlogCategory", entityId: category.id, changes: { name }, request });
+  await audit({ organizationId, userId: principal.userId, action: "CREATE", entity: "BlogCategory", entityId: category.id, changes: { name }, request });
   return category;
 }
 
 export async function updateCategory(principal: Principal, id: string, input: { name: string; description?: string }, request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const existing = await db.blogCategory.findUnique({ where: { id }, select: { id: true, organizationId: true, name: true } });
-  if (!existing || existing.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Category not found.");
+  if (!existing || existing.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Category not found.");
   const name = input.name.trim();
   if (name.length < 2) throw new ApiError(422, "VALIDATION_FAILED", "Enter the category name.");
   const category = await db.blogCategory.update({
     where: { id },
     data: {
       name: name.slice(0, 80),
-      slug: name === existing.name ? undefined : await uniqueCategorySlug(principal.organizationId!, name, id),
+      slug: name === existing.name ? undefined : await uniqueCategorySlug(organizationId, name, id),
       description: cleanText(input.description, 300),
     },
     include: { _count: { select: { posts: true } } },
   });
-  await audit({ organizationId: principal.organizationId, userId: principal.userId, action: "UPDATE", entity: "BlogCategory", entityId: id, changes: { from: existing.name, to: name }, request });
+  await audit({ organizationId, userId: principal.userId, action: "UPDATE", entity: "BlogCategory", entityId: id, changes: { from: existing.name, to: name }, request });
   return category;
 }
 
 export async function deleteCategory(principal: Principal, id: string, request?: Request) {
+  const organizationId = await adminBlogOrg(principal);
   const existing = await db.blogCategory.findUnique({ where: { id }, select: { id: true, organizationId: true, name: true } });
-  if (!existing || existing.organizationId !== principal.organizationId) throw new ApiError(404, "NOT_FOUND", "Category not found.");
+  if (!existing || existing.organizationId !== organizationId) throw new ApiError(404, "NOT_FOUND", "Category not found.");
   // Posts keep going, simply without the category (the FK is ON DELETE SET NULL).
   await db.blogCategory.delete({ where: { id } });
-  await audit({ organizationId: principal.organizationId, userId: principal.userId, action: "DELETE", entity: "BlogCategory", entityId: id, changes: { name: existing.name }, request });
+  await audit({ organizationId, userId: principal.userId, action: "DELETE", entity: "BlogCategory", entityId: id, changes: { name: existing.name }, request });
 }
 
 // ── AI drafting ─────────────────────────────────────────────────────────
@@ -327,9 +352,9 @@ export interface BlogDraft {
 }
 
 /**
- * Drafts a whole post with the organisation's configured AI (the same metered
- * path as captions and the assistant). The model answers with JSON; anything
- * unusable is a 422, never a half-saved post.
+ * Drafts a whole post with the platform's AI for the operator's blog (metered as
+ * `blog_post`, not counted against an allowance). The model answers with JSON;
+ * anything unusable is a 422, never a half-saved post.
  */
 export async function generateBlogDraft(
   principal: Principal,
@@ -337,7 +362,9 @@ export async function generateBlogDraft(
 ): Promise<BlogDraft> {
   const topic = input.topic.trim();
   if (topic.length < 4) throw new ApiError(422, "VALIDATION_FAILED", "Describe the post in a few words first.");
-  const result = await generateAi(
+  const organizationId = await adminBlogOrg(principal);
+  const result = await generateInternal(
+    organizationId,
     [
       `Write a blog post for${input.brandName ? ` ${input.brandName}` : " our agency's"} blog.`,
       `Topic: ${topic}`,
@@ -349,14 +376,16 @@ export async function generateBlogDraft(
       '{ "title": "...", "excerpt": "1-2 sentence standfirst, under 160 characters", "body": "the article in Markdown, 600-900 words, with ## section headings and short paragraphs", "seoTitle": "under 60 characters", "seoDescription": "under 160 characters", "seoKeywords": ["3 to 6 short phrases"] }',
       "The post must teach something concrete. No clickbait, no filler, no placeholders.",
     ].join("\n"),
-    { maxTokens: 6000, feature: "blog_post" },
-    principal,
+    { maxTokens: 6000, feature: "blog_post", tier: "standard" },
   );
 
-  const json = result.text.replace(/^```(?:json)?|```$/g, "").trim();
+  // Models sometimes wrap the object in fences or a line of prose: read the object itself.
+  const text = result.text.replace(/^```(?:json)?|```$/g, "").trim();
+  const json = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(json) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not an object");
   } catch {
     throw new ApiError(422, "AI_REFUSED", "The model did not return a usable draft. Try a more specific topic.");
   }

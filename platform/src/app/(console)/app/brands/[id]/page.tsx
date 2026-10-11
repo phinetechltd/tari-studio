@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { BrandMemoryPanel } from "@/components/brands/brand-memory-panel";
 import { PageHeader, Badge, EmptyState, TableWrap } from "@/components/ui";
+import { can } from "@/lib/rbac";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/session";
 import { brandAnalytics } from "@/server/brands";
@@ -38,6 +40,7 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
   });
 
   const analytics = await brandAnalytics(id);
+  const memory = await db.brandMemoryNote.findMany({ where: { organizationId, brandId: id }, orderBy: [{ source: "desc" }, { createdAt: "asc" }] });
 
   return (
     <>
@@ -106,6 +109,12 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
           </div>
         ))}
       </div>
+
+      <BrandMemoryPanel
+        brandId={brand.id}
+        canEdit={can(principal, "brand:write")}
+        initial={memory.map((n) => ({ id: n.id, text: n.text, source: n.source === "LEARNED" ? "LEARNED" : "MANUAL", updatedAt: n.updatedAt.toISOString() }))}
+      />
 
       {/* Brand settings summary */}
       {(brand.timezone || brand.defaultCurrency) && (

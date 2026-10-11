@@ -273,8 +273,15 @@ export function crossed(percent: number | null): number[] {
   return THRESHOLDS.filter((t) => percent >= t);
 }
 
-export async function textUsageMicros(since: Date, organizationId?: string): Promise<number> {
-  const agg = await db.aiUsage.aggregate({ where: { createdAt: { gte: since }, ...(organizationId ? { organizationId } : {}) }, _sum: { costMicros: true } });
+export async function textUsageMicros(since: Date, organizationId?: string, opts: { excludeFeatures?: readonly string[] } = {}): Promise<number> {
+  const agg = await db.aiUsage.aggregate({
+    where: {
+      createdAt: { gte: since },
+      ...(organizationId ? { organizationId } : {}),
+      ...(opts.excludeFeatures?.length ? { feature: { notIn: [...opts.excludeFeatures] } } : {}),
+    },
+    _sum: { costMicros: true },
+  });
   return agg._sum.costMicros ?? 0;
 }
 

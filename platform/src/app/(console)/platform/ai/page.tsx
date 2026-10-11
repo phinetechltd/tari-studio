@@ -8,12 +8,14 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { FAMILIES, secondsLabel } from "@/lib/generation-models";
 import { requirePlatform } from "@/lib/session";
+import { hasPrice } from "@/lib/ai-models";
 import { budgetPercent, getBudget, providerBalance } from "@/server/ai-credits";
+import { textPricesRaw } from "@/server/ai-prices";
 import { listModels } from "@/server/ai-models";
 import { recentLedgerMoves, usageReport } from "@/server/ai-usage";
 import { getPricing } from "@/server/pricing-store";
 
-import { BudgetForm, CreditMoves, ModelRow, type ModelRowView } from "./ai-controls";
+import { BudgetForm, CreditMoves, ModelRow, TextPricesForm, type ModelRowView } from "./ai-controls";
 
 export const metadata: Metadata = { title: "AI & credits" };
 export const dynamic = "force-dynamic";
@@ -43,6 +45,11 @@ export default async function AiCreditsPage() {
       _count: { _all: true },
     }),
   ]);
+  const prices = await textPricesRaw();
+  // Every text model seen in the last 30 days, and any the admin priced before.
+  const priceRows = Array.from(new Set([...report.text.map((t) => t.model), ...Object.keys(prices)]))
+    .filter((m) => m && !m.startsWith("fixtures"))
+    .map((model) => ({ model, listed: hasPrice(model), inputUsdPerMTok: prices[model]?.inputUsdPerMTok ?? null, outputUsdPerMTok: prices[model]?.outputUsdPerMTok ?? null }));
   const e = env();
   const live = e.GENERATION_PROVIDER === "higgsfield";
   const usdToKes = pricing.conversion?.usdToKes ?? 130;
@@ -204,6 +211,7 @@ export default async function AiCreditsPage() {
       <section className="mt-10" aria-labelledby="alerts">
         <SectionTitle id="alerts">Alerts</SectionTitle>
         <BudgetForm budget={budget} />
+        <TextPricesForm rows={priceRows} />
         <p className="mt-2 text-xs text-muted">
           Who gets alerted and how is set in{" "}
           <Link href="/platform/notifications" className="underline">

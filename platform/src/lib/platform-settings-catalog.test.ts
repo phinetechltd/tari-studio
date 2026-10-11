@@ -12,6 +12,7 @@ const SAMPLES: Record<string, string> = {
   EMAIL_REPLY_TO: "support@example.com",
   BONGA_SMS_ENDPOINT: "https://sms.example.com/v1/send-sms",
   SMS_DAILY_CAP: "300",
+  NVIDIA_BASE_URL: "https://integrate.api.nvidia.com/v1",
 };
 
 /** Identifiers that are public by design: they appear in every sign-in URL. */

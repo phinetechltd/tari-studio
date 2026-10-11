@@ -1,15 +1,18 @@
 import type { MetadataRoute } from "next";
 
 import { env } from "@/lib/env";
+import { DOC_GUIDES } from "@/lib/docs";
 import { sitemapPosts } from "@/server/blog";
 
 export const dynamic = "force-dynamic";
 
 /** When each page's content last changed in a way worth re-crawling for. Bump on real edits. */
 const PAGES: Array<{ path: string; priority: number; changeFrequency: "weekly" | "monthly" | "yearly"; updated: string; images?: string[] }> = [
-  { path: "", priority: 1, changeFrequency: "weekly", updated: "2026-10-04", images: ["/showcase/showreel.jpg", "/showcase/tari-poster.jpg"] },
+  { path: "", priority: 1, changeFrequency: "weekly", updated: "2026-10-10", images: ["/showcase/showreel.jpg", "/showcase/tari-poster.jpg", "/showcase/tari-ad-24s.jpg"] },
   { path: "/pricing", priority: 0.9, changeFrequency: "weekly", updated: "2026-10-04" },
   { path: "/blog", priority: 0.8, changeFrequency: "weekly", updated: "2026-10-05" },
+  { path: "/docs", priority: 0.8, changeFrequency: "monthly", updated: "2026-10-10" },
+  ...DOC_GUIDES.map((g) => ({ path: `/docs/${g.slug}`, priority: 0.6, changeFrequency: "monthly" as const, updated: "2026-10-10" })),
   { path: "/signup", priority: 0.7, changeFrequency: "monthly", updated: "2026-10-03" },
   { path: "/login", priority: 0.4, changeFrequency: "yearly", updated: "2026-10-03" },
   { path: "/privacy", priority: 0.3, changeFrequency: "yearly", updated: "2026-10-03" },

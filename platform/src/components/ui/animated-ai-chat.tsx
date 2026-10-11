@@ -89,6 +89,10 @@ export interface AnimatedAIChatProps {
   className?: string;
   /** Called on every keystroke, for live previews. */
   onDraftChange?: (text: string) => void;
+  /** Shown inside the composer above the text box (attached files). */
+  attachments?: React.ReactNode;
+  /** Extra buttons beside the commands button (an attach button). */
+  tools?: React.ReactNode;
 }
 
 export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatProps>(function AnimatedAIChat(
@@ -107,6 +111,8 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
     hideChips = false,
     className,
     onDraftChange,
+    attachments,
+    tools,
   },
   ref,
 ) {
@@ -117,7 +123,16 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
   const [recentCommand, setRecentCommand] = useState<string | null>(null);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
   const [inputFocused, setInputFocused] = useState(false);
-  const { textareaRef, adjustHeight } = useAutoResizeTextarea({ minHeight: 60, maxHeight: 200 });
+  // Phones get a shorter box, so the conversation keeps the room.
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const update = () => setCompact(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  const { textareaRef, adjustHeight } = useAutoResizeTextarea({ minHeight: compact ? 44 : 60, maxHeight: compact ? 140 : 200 });
   const rootRef = useRef<HTMLDivElement>(null);
   const commandPaletteRef = useRef<HTMLDivElement>(null);
   const commandButtonRef = useRef<HTMLButtonElement>(null);
@@ -252,7 +267,7 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
         <div className="absolute right-1/3 top-1/4 h-64 w-64 animate-pulse rounded-full bg-success/10 blur-[96px] [animation-delay:1000ms]" />
       </div>
 
-      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-4">
+      <div className="relative z-10 mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2 sm:gap-4">
         {(headline || subline) && (
           <motion.div
             className="space-y-3 text-center"
@@ -321,7 +336,8 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
             )}
           </AnimatePresence>
 
-          <div className="p-4">
+          {attachments ? <div className="px-3 pt-2 sm:px-4 sm:pt-3">{attachments}</div> : null}
+          <div className="p-1.5 sm:p-4">
             <label className="sr-only" htmlFor="ai-chat-input">
               Message
             </label>
@@ -339,14 +355,14 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
               placeholder={placeholder}
               disabled={disabled}
               className={cn(
-                "min-h-[60px] w-full resize-none border-none bg-transparent px-4 py-3 text-sm text-ink/90",
+                "min-h-[44px] w-full resize-none border-none bg-transparent px-3 py-2.5 text-sm text-ink/90 sm:min-h-[60px] sm:px-4 sm:py-3",
                 "placeholder:text-wash/30 focus:outline-none focus-visible:outline-none disabled:opacity-50",
               )}
               style={{ overflow: "hidden" }}
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 border-t border-wash/[0.06] p-4">
+          <div className="flex items-center justify-between gap-4 border-t border-wash/[0.06] px-3 py-2 sm:p-4">
             <div className="flex items-center gap-3">
               <motion.button
                 ref={commandButtonRef}
@@ -365,6 +381,7 @@ export const AnimatedAIChat = forwardRef<AnimatedAIChatHandle, AnimatedAIChatPro
               >
                 <Command className="h-4 w-4" />
               </motion.button>
+              {tools}
               <AnimatePresence>
                 {recentCommand && (
                   <motion.span

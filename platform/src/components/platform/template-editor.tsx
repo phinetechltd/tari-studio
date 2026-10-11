@@ -2,10 +2,12 @@
 
 import { ImagePlus, LoaderIcon, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { AiPicturesPanel } from "@/components/ai-pictures-panel";
 import { callApi } from "@/components/landing/order-events";
-import { INPUT_IMAGE_HELP } from "@/lib/generation-models";
+import { RecipeField } from "@/components/templates/recipe-field";
+import { INPUT_IMAGE_HELP, INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
 
 export interface TemplateValues {
   id?: string;
@@ -27,6 +29,10 @@ export function TemplateEditor({ initial }: { initial: TemplateValues }) {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const creating = !v.id;
+  // The pack comes from the server: follow it when the page refreshes (an AI picture landing).
+  useEffect(() => {
+    setV((s) => ({ ...s, images: initial.images }));
+  }, [initial.images]);
 
   const set = <K extends keyof TemplateValues>(k: K, val: TemplateValues[K]) => setV((s) => ({ ...s, [k]: val }));
   const err = (k: string) => (fields[k] ? <p className="mt-1 text-xs text-danger" role="alert">{fields[k]}</p> : null);
@@ -119,14 +125,14 @@ export function TemplateEditor({ initial }: { initial: TemplateValues }) {
             <label className="label" htmlFor="t-cat">Category <span className="font-normal text-muted">(optional)</span></label>
             <input id="t-cat" className="input" value={v.category} onChange={(e) => set("category", e.target.value)} placeholder="Food, Fashion, Real estate…" />
           </div>
-          <div>
-            <label className="label" htmlFor="t-hint">Prompt hint <span className="font-normal text-muted">(optional)</span></label>
-            <input id="t-hint" className="input" value={v.promptHint} onChange={(e) => set("promptHint", e.target.value)} placeholder="Warm golden light, bustling market, candid" />
-            {err("promptHint")}
-          </div>
+        </div>
+        <div>
+          <label className="label" htmlFor="t-hint">Prompt recipe <span className="font-normal text-muted">(optional)</span></label>
+          <RecipeField id="t-hint" value={v.promptHint} onChange={(text) => set("promptHint", text)} />
+          {err("promptHint")}
         </div>
         <p className="text-xs text-muted">
-          When an agency uses this template, the prompt hint (or the description if there is no hint) goes in front of what they type.
+          When someone uses this template, the recipe (or the description if there is none) shapes their prompt; the AI director builds the final prompt around it.
         </p>
 
         {error && <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">{error}</p>}
@@ -190,6 +196,15 @@ export function TemplateEditor({ initial }: { initial: TemplateValues }) {
               ))}
             </ul>
           )}
+          <div className="mt-4">
+            <AiPicturesPanel
+              endpoint={`/api/platform/templates/${v.id}/ai-pictures`}
+              kind="template"
+              hasPictures={v.images.length > 0}
+              room={INPUT_IMAGE_LIMITS.perPack - v.images.length}
+              placeholder={`An example ad for "${v.title || "this template"}": a smiling shopkeeper holding the product, warm light, space at the top for a headline`}
+            />
+          </div>
         </section>
       )}
     </div>

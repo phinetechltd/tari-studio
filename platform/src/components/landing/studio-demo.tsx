@@ -1,6 +1,6 @@
 "use client";
 
-import { Clapperboard, FastForward, ImageIcon, MessageSquare, Wand2 } from "lucide-react";
+import { Clapperboard, FastForward, ImageIcon, MessageSquare, ScrollText, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -29,6 +29,7 @@ export const STUDIO_COMMANDS: CommandSuggestion[] = [
   { icon: <ImageIcon className="h-4 w-4" />, label: "Image", description: "A still image", prefix: "/image" },
   { icon: <Wand2 className="h-4 w-4" />, label: "Animate", description: "Bring an image to life", prefix: "/animate" },
   { icon: <FastForward className="h-4 w-4" />, label: "Extend", description: "Continue the last clip", prefix: "/extend" },
+  { icon: <ScrollText className="h-4 w-4" />, label: "Script", description: "A timed ad script to read first (free)", prefix: "/script" },
   { icon: <MessageSquare className="h-4 w-4" />, label: "Quote", description: "Voice-over, music, captions", prefix: "/quote" },
 ];
 
@@ -61,7 +62,7 @@ export function StudioDemo({ pricing }: { pricing: Pricing }) {
   const live = useMemo(() => {
     if (!draft.trim()) return null;
     const { command, meta } = interpret(draft);
-    if (command === "quote" || command === "help") return null;
+    if (command === "quote" || command === "help" || command === "script") return null;
     try {
       return { meta, cost: costOf(pricing, meta) };
     } catch {
@@ -76,6 +77,8 @@ export function StudioDemo({ pricing }: { pricing: Pricing }) {
         ? { kind: "text", text: "Voice-over, music, captions, subtitles and resizes are priced on request. Use the quote form below and we will reply with a price." }
         : command === "help"
           ? { kind: "text", text: "Try /video or /image followed by what you want. Add a length (“15 seconds”) or a shape (“vertical”)." }
+          : command === "script"
+            ? { kind: "text", text: "In the Studio, /script writes a timed ad script (scenes, lines, voice-over, on-screen words) for you to read before any video is made. Scripts are free." }
           : meta.prompt.length < 3
             ? { kind: "text", text: "Describe what you want after the command." }
             : { kind: "quote", intent: meta };

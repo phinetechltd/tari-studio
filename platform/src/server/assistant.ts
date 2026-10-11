@@ -13,6 +13,7 @@ import { orgIdOf } from "@/lib/tenant";
 
 import { assertAiAllowance, chatAi, AiRefusedError, type ChatImage, type ChatMessage } from "./ai";
 import { forgetAssistantConfig, getAssistantConfig, tierFor } from "./assistant-config";
+import { conversationMemory, withSummary } from "./assistant-memory";
 import { applyProposal as applyToolProposal, runToolCall, toolsAvailable, type Proposal, type ToolContext } from "./assistant-tools";
 import { resolveKey, saveUpload } from "./storage";
 
@@ -26,11 +27,18 @@ import { resolveKey, saveUpload } from "./storage";
  * when the person presses Apply on a stored proposal.
  */
 
-const HISTORY_LIMIT = 24;
+const HISTORY_LIMIT = 40;
 const MAX_ATTACHMENTS_PER_MESSAGE = 3;
 const MAX_PICTURES_IN_CONTEXT = 5;
 const PROPOSAL_EXPIRY_HOURS = 48;
 const MAX_PROPOSALS_PER_TURN = 5;
+
+/** What the client tells the server about where the person is in the app. */
+export interface PageContext {
+  path: string;
+  name?: string;
+  detail?: string;
+}
 
 interface AttachmentRef {
   key: string;
@@ -173,6 +181,7 @@ export async function sendMessage(
   rawText: string,
   files: File[],
   request?: Request,
+  page?: PageContext,
 ): Promise<{ thread: ThreadView; messages: MessageView[] }> {
   const organizationId = orgIdOf(principal);
   const config = await getAssistantConfig();
@@ -240,9 +249,11 @@ export async function sendMessage(
     tools: tools.map((t) => ({ key: t.key, description: t.description, args: t.argsHint })),
     tier,
     canSeePictures: tierCfg.vision,
+    page: page?.path ? { path: page.path.slice(0, 120), name: page.name?.slice(0, 80), detail: page.detail?.slice(0, 300) } : undefined,
   });
 
-  const historyRows = await db.assistantMessage.findMany({ where: { threadId }, orderBy: { createdAt: "asc" }, take: HISTORY_LIMIT });
+  // The newest messages (not the oldest), and a summary of what came before them.
+  const { rows: historyRows, summary } = await conversationMemory(organizationId, threadId, HISTORY_LIMIT);
   const pictures = await threadPictures(threadId);
   const imagesByMessage = new Map<string, ChatImage[]>();
   if (tierCfg.vision && pictures.length > 0) {
@@ -266,7 +277,7 @@ export async function sendMessage(
     await assertAiAllowance(organizationId);
     for (;;) {
       const result = await chatAi({
-        system,
+        system: withSummary(system, summary),
         messages,
         provider: tierCfg.provider,
         model: tierCfg.model,
@@ -332,6 +343,52 @@ export async function sendMessage(
   ];
   const title = (await db.assistantThread.findUniqueOrThrow({ where: { id: threadId }, select: { title: true } })).title;
   return { thread: { id: threadId, title, updatedAt: new Date().toISOString() }, messages: [userView, assistantView] };
+}
+
+/**
+ * Edits one of the person's (or the assistant's) messages in their own thread.
+ * The text is re-screened for a user message; proposals are left as they are.
+ */
+export async function editMessage(
+  principal: Principal,
+  messageId: string,
+  rawText: string,
+  request?: Request,
+): Promise<{ message: MessageView }> {
+  const organizationId = orgIdOf(principal);
+  await expireStale(organizationId, principal.userId);
+  const m = await db.assistantMessage.findFirst({
+    where: { id: messageId, organizationId, thread: { userId: principal.userId } },
+    include: { proposals: { orderBy: { createdAt: "asc" } } },
+  });
+  if (!m) throw notFound("Message not found.");
+  if (m.role !== "USER" && m.role !== "ASSISTANT") throw new ApiError(422, "VALIDATION_FAILED", "That message cannot be edited.");
+  const text = rawText.trim();
+  if (!text) throw new ApiError(422, "VALIDATION_FAILED", "The message cannot be empty.");
+  if (m.role === "USER") {
+    const config = await getAssistantConfig();
+    if (text.length > config.maxInputChars) throw new ApiError(422, "VALIDATION_FAILED", `Keep a message under ${config.maxInputChars} characters.`);
+    const why = screenInput(text);
+    if (why) throw new ApiError(422, "VALIDATION_FAILED", "That message breaks the assistant's rules.");
+  }
+  const updated = await db.assistantMessage.update({ where: { id: m.id }, data: { text: text.slice(0, 6000) } });
+  await audit({ organizationId, userId: principal.userId, action: "ASSISTANT_MESSAGE_EDIT", entity: "AssistantMessage", entityId: m.id, changes: { role: m.role }, request });
+  return { message: messageView({ ...updated, proposals: m.proposals }) };
+}
+
+/** Removes one message (and its proposals) from the person's own thread. */
+export async function deleteMessage(principal: Principal, messageId: string, request?: Request): Promise<{ removed: boolean }> {
+  const organizationId = orgIdOf(principal);
+  await expireStale(organizationId, principal.userId);
+  const m = await db.assistantMessage.findFirst({
+    where: { id: messageId, organizationId, thread: { userId: principal.userId } },
+    select: { id: true, role: true },
+  });
+  if (!m) throw notFound("Message not found.");
+  await db.assistantProposal.deleteMany({ where: { messageId: m.id } });
+  await db.assistantMessage.delete({ where: { id: m.id } });
+  await audit({ organizationId, userId: principal.userId, action: "ASSISTANT_MESSAGE_DELETE", entity: "AssistantMessage", entityId: m.id, changes: { role: m.role }, request });
+  return { removed: true };
 }
 
 /** Apply or dismiss a proposal under the person's own permissions; everything is re-validated. */

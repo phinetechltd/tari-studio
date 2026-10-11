@@ -17,6 +17,7 @@ import {
   listCharacters,
   setCampaignCharacter,
 } from "@/server/characters";
+import { QUALITY_CLAUSE } from "@/server/prompt-context";
 import { composePrompt, type QuoteMeta } from "@/server/studio";
 import { sniffImage } from "@/server/storage";
 import {
@@ -134,7 +135,7 @@ describe("templates and characters", () => {
       assert.equal(await templateContext(t.id), null, "drafts add nothing");
       await updateTemplate(admin, t.id, { status: "PUBLISHED" });
       const meta = { mode: "image", prompt: "A smiling shopkeeper", templateId: t.id, characterIds: [], aspectRatio: "1:1", seconds: null, parentAssetId: null } as unknown as QuoteMeta;
-      assert.equal(await composePrompt(org.id, meta), "Golden hour, candid, warm tones. A smiling shopkeeper");
+      assert.equal(await composePrompt(org.id, meta), `Golden hour, candid, warm tones. A smiling shopkeeper. ${QUALITY_CLAUSE}`);
       const long = { ...meta, prompt: "x".repeat(1990) } as QuoteMeta;
       const composed = await composePrompt(org.id, long);
       assert.ok(composed.length <= 2000);
@@ -178,11 +179,11 @@ describe("templates and characters", () => {
       assert.equal(await db.campaignCharacter.count({ where: { campaignId: campaign.id } }), 1);
 
       const meta = { mode: "image", prompt: "She sells tomatoes", characterIds: [c.id], aspectRatio: "1:1", seconds: null, parentAssetId: null } as unknown as QuoteMeta;
-      assert.equal(await composePrompt(a.org.id, meta), "Character Mama Wanjiru: A warm woman with a yellow headwrap. She sells tomatoes");
+      assert.equal(await composePrompt(a.org.id, meta), `Character Mama Wanjiru: A warm woman with a yellow headwrap. She sells tomatoes. ${QUALITY_CLAUSE}`);
 
       // Another agency's character id adds nothing.
       const other = await agency();
-      assert.equal(await composePrompt(other.org.id, meta), "She sells tomatoes");
+      assert.equal(await composePrompt(other.org.id, meta), `She sells tomatoes. ${QUALITY_CLAUSE}`);
       const err = await rejection(() => setCampaignCharacter(other.p, campaign.id, c.id, true));
       assert.ok(err instanceof ApiError);
 

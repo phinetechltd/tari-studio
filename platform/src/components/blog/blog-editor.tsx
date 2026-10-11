@@ -110,7 +110,7 @@ export function BlogEditor({
       setFields(res.fields ?? {});
       return;
     }
-    if (creating) router.push(`/app/blog/${res.data!.post.id}`);
+    if (creating) router.push(`/platform/blog/${res.data!.post.id}`);
     router.refresh();
   }
 

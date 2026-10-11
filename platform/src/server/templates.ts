@@ -8,6 +8,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
+import { INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
 import { isPinterestImageUrl, pinPromptHint, type PinResult } from "@/lib/pinterest";
 import type { Principal } from "@/lib/rbac";
 
@@ -30,15 +31,18 @@ import { bytesForProvider, removeStored, saveUpload, UploadError } from "./stora
  * template private, so other people's pictures are never shared platform-wide.
  */
 
-export const MAX_TEMPLATE_IMAGES = 24;
+export const MAX_TEMPLATE_IMAGES = INPUT_IMAGE_LIMITS.perPack;
 const MAX_PIN_IMPORT = 12;
 
 export const templateSchema = z.object({
   title: z.string().trim().min(3, "Give the template a title").max(120),
   description: z.string().trim().min(10, "Describe what the template is for").max(4000),
   category: z.string().trim().max(60).nullable().optional(),
-  /** Put in front of the prompt when an agency uses the template */
-  promptHint: z.string().trim().max(600).nullable().optional(),
+  /**
+   * Put in front of the prompt when someone uses the template. It may be a recipe with slots
+   * ({{idea}}, {{brand}}, {{product}} … see src/lib/prompt-recipes.ts) filled from what they picked.
+   */
+  promptHint: z.string().trim().max(1500).nullable().optional(),
   status: z.enum(["DRAFT", "PUBLISHED"]).default("DRAFT"),
 });
 
@@ -204,6 +208,9 @@ export async function getTemplateFor(organizationId: string, id: string) {
 }
 
 /** Who may change a template: platform admins change platform templates; an organisation changes its own. */
+/** A template this person may edit (with its images), for other modules: the editor's own rule. */
+export const editableTemplate = (principal: Principal, id: string) => editable(principal, id);
+
 async function editable(principal: Principal, id: string) {
   const t = await db.template.findUnique({ where: { id }, include: { images: { select: { id: true, sourceOwned: true, storageKey: true } } } });
   if (!t) throw new ApiError(404, "NOT_FOUND", "Template not found.");
@@ -393,6 +400,16 @@ export async function templateContext(templateId: string, organizationId?: strin
   });
   if (!t) return null;
   return { id: t.id, title: t.title, text: (t.promptHint?.trim() || t.description.trim()).slice(0, 600) };
+}
+
+/** A usable template's whole prompt text (a recipe may run to 1,500 characters), for composing and the prompt director. */
+export async function templateText(templateId: string, organizationId: string): Promise<{ id: string; title: string; text: string } | null> {
+  const t = await db.template.findFirst({
+    where: { id: templateId, ...visibleWhere(organizationId, { usable: true }) },
+    select: { id: true, title: true, description: true, promptHint: true },
+  });
+  if (!t) return null;
+  return { id: t.id, title: t.title, text: (t.promptHint?.trim() || t.description.trim()).slice(0, 1500) };
 }
 
 // ── Pinterest ───────────────────────────────────────────────────────────

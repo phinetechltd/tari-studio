@@ -153,7 +153,8 @@ export const MFA_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   "member:write",
 ]);
 
-const READ_BASICS: Permission[] = ["org:read", "brand:read", "product:read", "blog:read"];
+// The blog is written by platform admins only (src/server/blog.ts), so no organisation role has blog:*.
+const READ_BASICS: Permission[] = ["org:read", "brand:read", "product:read"];
 
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   SUPER_ADMIN: ["platform:manage"], // expanded to everything below
@@ -170,7 +171,6 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "autopilot:read",
     "autopilot:write",
     "assistant:use",
-    "blog:write",
     "content:read",
     "task:write",
     "content:approve",
@@ -201,7 +201,6 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   BRAND_MANAGER: [
     ...READ_BASICS,
     "member:read",
-    "blog:write",
     "brand:write",
     "product:write",
     "product:stock",
@@ -255,7 +254,6 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
 
   MARKETER: [
     ...READ_BASICS,
-    "blog:write",
     "product:write",
     "autopilot:read",
     "autopilot:write",

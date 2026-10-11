@@ -42,6 +42,20 @@ async function tenant(plan = "TRIAL") {
   return { orgId: org.id, userId: user.id, owner };
 }
 
+/** The catalogue as the migrations leave it (other suites rely on these defaults). */
+async function restoreCatalogue() {
+  const set = (key: string, data: { enabled: boolean; defaultFor: string[]; creditsPerStep?: null; creditsPerImage?: null }) => db.aiModel.updateMany({ where: { key }, data });
+  await set("kling-3.0", { enabled: false, defaultFor: [], creditsPerStep: null });
+  await set("hailuo-2.3", { enabled: false, defaultFor: [], creditsPerStep: null });
+  await set("seedance-2.5", { enabled: true, defaultFor: ["video", "animate", "extend", "reference", "edit"], creditsPerStep: null });
+  await set("soul-2", { enabled: true, defaultFor: ["image"], creditsPerImage: null });
+  await set("ak1", { enabled: true, defaultFor: [], creditsPerStep: null });
+  await set("ak2", { enabled: true, defaultFor: [], creditsPerStep: null });
+  await set("ideogram-4", { enabled: true, defaultFor: [], creditsPerImage: null });
+  await set("qwen-image-3", { enabled: true, defaultFor: ["image-edit"], creditsPerImage: null });
+  forgetModelCache();
+}
+
 const image = (orgId: string, userId: string, modelKey?: string) =>
   requestGeneration({ organizationId: orgId, userId, mode: "image", prompt: "A launch poster for a meter offer", aspectRatio: "1:1", modelKey });
 
@@ -59,16 +73,15 @@ describe("AI models, provider credits and notifications", () => {
     adminId = user.id;
     admin = { userId: user.id, organizationId: null, role: "SUPER_ADMIN", extraPermissions: [], enabledModules: new Set(), mfa: true };
     // This suite owns these platform-wide rows while it runs; earlier runs may have left them.
+    await restoreCatalogue();
     await db.platformSetting.deleteMany({ where: { key: { in: ["aiBudget", "notificationPolicy"] } } });
     await db.alertMark.deleteMany({ where: { OR: [{ key: { startsWith: "ai-low:" } }, { key: { startsWith: "ai-budget:" } }, { key: { startsWith: "ai-out:" } }] } });
     forgetNotificationPolicy();
   });
 
   after(async () => {
-    // Put the catalogue and settings back the way the migration left them, for the other suites.
-    await db.aiModel.update({ where: { key: "kling-3.0" }, data: { enabled: false, defaultFor: [], creditsPerStep: null } });
-    await db.aiModel.update({ where: { key: "seedance-2.5" }, data: { enabled: true, defaultFor: ["video", "animate", "extend"], creditsPerStep: null } });
-    await db.aiModel.update({ where: { key: "soul-2" }, data: { enabled: true, defaultFor: ["image"], creditsPerImage: null } });
+    // Put the catalogue and settings back the way the migrations left them, for the other suites.
+    await restoreCatalogue();
     await db.platformSetting.deleteMany({ where: { key: { in: ["aiBudget", "notificationPolicy"] } } });
     forgetModelCache();
     forgetNotificationPolicy();
@@ -119,11 +132,16 @@ describe("AI models, provider credits and notifications", () => {
     await saveModel(admin, "kling-3.0", { defaultFor: ["video"] });
     assert.equal((await resolveModel("video")).key, "kling-3.0");
     const seedance = await db.aiModel.findUniqueOrThrow({ where: { key: "seedance-2.5" } });
-    assert.deepEqual(seedance.defaultFor.sort(), ["animate", "extend"]);
+    assert.deepEqual(seedance.defaultFor.sort(), ["animate", "edit", "extend", "reference"]);
 
-    // Seedance is the only model that extends clips, so it cannot be switched off.
-    const last = await rejection(() => saveModel(admin, "seedance-2.5", { enabled: false }));
-    assert.equal((last as ApiError).code, "LAST_MODEL");
+    // With AK2 (also Seedance) off, Seedance is the only model that extends clips, so it cannot be switched off.
+    await saveModel(admin, "ak2", { enabled: false });
+    try {
+      const last = await rejection(() => saveModel(admin, "seedance-2.5", { enabled: false }));
+      assert.equal((last as ApiError).code, "LAST_MODEL");
+    } finally {
+      await saveModel(admin, "ak2", { enabled: true }); // the catalogue is shared by every test
+    }
 
     // Switching Kling off hands video back to the next enabled model.
     await saveModel(admin, "kling-3.0", { enabled: false });

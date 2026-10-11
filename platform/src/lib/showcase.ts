@@ -34,6 +34,8 @@ export const CLIENT_CASE = {
   logo: "/showcase/tari-logo.png",
   product: "Tari prepaid meters",
   campaign: "Ondokea meter sharing",
+  /** The model the campaign's videos were made with (the owner's account of the campaign, 10 Oct 2026) */
+  model: "AK1 (African Kontent 1)",
   summary:
     "Tari sells prepaid electricity meters to landlords with shared-meter rentals. For the " +
     "“Ondokea meter sharing” campaign they made a launch poster and two video ads in the Studio, " +
@@ -66,6 +68,33 @@ export const CLIENT_CASE = {
     },
   ] satisfies ShowcaseMedia[],
 } as const;
+
+/**
+ * The African Kontent models, as the landing page and docs describe them. The
+ * catalogue rows (AiModel ak1, ak2) and the director's style blends
+ * (src/lib/prompt-recipes.ts AFRICAN_MODELS) are the source of truth for what they do.
+ */
+export const AFRICAN_MODEL_CARDS = [
+  {
+    key: "AK1",
+    name: "African Kontent 1",
+    engine: "Wan 3.0",
+    style: "Grounded documentary realism: real homes, shops and streets, natural daylight, candid people.",
+    lengths: "2 to 30 seconds, with sound",
+    bestFor: ["True-story ads and testimonials", "Before-and-after scenes", "Everyday shops, homes and offices"],
+  },
+  {
+    key: "AK2",
+    name: "African Kontent 2",
+    engine: "Seedance 2.5",
+    style: "Vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing.",
+    lengths: "4 to 30 seconds, with sound; edits and extends clips",
+    bestFor: ["Launches and promotions", "TikTok and Reels that stop the scroll", "Hero product moments"],
+  },
+] as const;
+
+/** Languages the director writes speech and on-screen words in (src/lib/prompt-recipes.ts LANGUAGES). */
+export const AD_LANGUAGES = ["English (Kenyan)", "Kiswahili", "Kiswahili and English mix", "English (international)", "French", "Chinese (Mandarin)"] as const;
 
 /** The hero's background reel: Nairobi, then scenes from the Tari campaign. */
 export const SHOWREEL = { src: "/showcase/showreel.mp4", poster: "/showcase/showreel.jpg" } as const;
@@ -108,12 +137,12 @@ export const SAMPLE_CLIPS: readonly SampleClip[] = [
 
 export const HOW_IT_WORKS = [
   {
-    title: "Describe it",
-    body: "A sentence or two: the product, the offer, where it will run. The Studio works out the length, the shape and the credits before anything is made.",
+    title: "Describe it, or script it",
+    body: "A sentence or two, or type /script for a timed ad script you can edit. Attach photos, a clip or audio if you have them. The quote shows the length, shape and credits before anything is made.",
   },
   {
     title: "Generate",
-    body: "Seedance video up to 30 seconds with sound, and Soul images in every social shape. Animate an image or extend a clip in one tap.",
+    body: "AK1 and AK2 video up to 30 seconds with sound, in Kiswahili, English (Kenyan) or the mix. Images in every social shape, with clear text. The AI director writes the production prompt for free.",
   },
   {
     title: "Publish and sell",

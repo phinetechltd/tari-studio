@@ -25,9 +25,59 @@ describe("generation models", () => {
       prompt: "A meter on a wall",
       aspect_ratio: "1:1",
       resolution: "1080p",
-      enhance_prompt: true,
+      enhance_prompt: false,
       batch_size: 1,
     });
+  });
+
+  it("sends output_format only where Seedance's schema has it (text-to-video)", () => {
+    assert.equal(buildModelInput("seedance", "video", { prompt: "x", seconds: 5, aspectRatio: "9:16" }).output_format, "mp4");
+    for (const mode of ["animate", "extend"] as const) {
+      const body = buildModelInput("seedance", mode, { prompt: "x", seconds: 5, aspectRatio: "9:16", sourceUrl: "https://cdn/x" });
+      assert.equal("output_format" in body, false, mode);
+    }
+  });
+
+  it("builds the Wan 3.0 workflows (AK1)", () => {
+    assert.deepEqual(buildModelInput("wan", "video", { prompt: "a market", seconds: 12, aspectRatio: "9:16" }), {
+      prompt: "a market",
+      duration: 12,
+      resolution: "720p",
+      generate_audio: true,
+      aspect_ratio: "9:16",
+    });
+    const i2v = buildModelInput("wan", "animate", { prompt: "move", seconds: 5, aspectRatio: "9:16", sourceUrl: "https://cdn/a.png", endImageUrl: "https://cdn/b.png" });
+    assert.equal(i2v.image_url, "https://cdn/a.png");
+    assert.equal(i2v.end_image_url, "https://cdn/b.png");
+    const ref = buildModelInput("wan", "reference", { prompt: "same people", seconds: 8, aspectRatio: "16:9", imageUrls: ["https://cdn/1.png", "https://cdn/2.png"], videoUrls: ["https://cdn/v.mp4"] });
+    assert.deepEqual(ref.image_urls, ["https://cdn/1.png", "https://cdn/2.png"]);
+    assert.deepEqual(ref.video_urls, ["https://cdn/v.mp4"]);
+    assert.equal("audio_urls" in ref, false, "empty reference lists are left out");
+    assert.throws(() => buildModelInput("wan", "video", { prompt: "x", seconds: 31, aspectRatio: "9:16" }), /2 to 30/);
+    assert.throws(() => buildModelInput("wan", "reference", { prompt: "x", seconds: 5, aspectRatio: "9:16" }), /at least one/);
+    assert.throws(() => buildModelInput("wan", "reference", { prompt: "x", seconds: 5, aspectRatio: "9:16", imageUrls: Array(11).fill("https://cdn/i.png") }), /up to 10 pictures/);
+  });
+
+  it("builds Seedance reference-to-video and video edit (length follows the source clip)", () => {
+    const ref = buildModelInput("seedance", "reference", { prompt: "x", seconds: 10, aspectRatio: "9:16", audioUrls: ["https://cdn/a.wav"] });
+    assert.deepEqual(ref.audio_urls, ["https://cdn/a.wav"]);
+    assert.equal(ref.duration, 10);
+    const edit = buildModelInput("seedance", "edit", { prompt: "night time", aspectRatio: "9:16", sourceUrl: "https://cdn/v.mp4", imageUrls: ["https://cdn/logo.png"] });
+    assert.equal(edit.video_url, "https://cdn/v.mp4");
+    assert.deepEqual(edit.image_urls, ["https://cdn/logo.png"]);
+    assert.equal("duration" in edit, false, "video edit derives its length from the source");
+    assert.throws(() => buildModelInput("seedance", "edit", { prompt: "x", aspectRatio: "9:16" }), /needs the video/);
+  });
+
+  it("builds picture requests from attached pictures (Qwen edit, Ideogram)", () => {
+    const q = buildModelInput("qwen", "image-edit", { prompt: "same face, office", aspectRatio: "3:4", imageUrls: ["https://cdn/face.png"] });
+    assert.deepEqual(q.image_urls, ["https://cdn/face.png"]);
+    assert.match(String(q.negative_prompt), /extra fingers/);
+    assert.throws(() => buildModelInput("qwen", "image-edit", { prompt: "x", aspectRatio: "1:1" }), /at least one picture/);
+    assert.throws(() => buildModelInput("qwen", "image-edit", { prompt: "x", aspectRatio: "1:1", imageUrls: ["a", "b", "c", "d"] }), /up to 3 pictures/);
+    assert.deepEqual(buildModelInput("ideogram", "image", { prompt: "poster", aspectRatio: "9:16" }), { prompt: "poster", aspect_ratio: "9:16", rendering_speed: "QUALITY" });
+    assert.equal(buildModelInput("ideogram", "image-edit", { prompt: "poster", aspectRatio: "1:1", imageUrls: ["https://cdn/p.png"] }).image_url, "https://cdn/p.png");
+    assert.throws(() => buildModelInput("ideogram", "image", { prompt: "x".repeat(2049), aspectRatio: "1:1" }), /2,048/);
   });
 
   it("builds a Seedance text-to-video request with duration and aspect", () => {

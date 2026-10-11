@@ -1,21 +1,28 @@
 import "server-only";
 
-import type { GeneratedAsset, Prisma, StudioMessage } from "@prisma/client";
+import { Prisma, type GeneratedAsset, type StudioMessage } from "@prisma/client";
 
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
-import { ASPECT_RATIOS, fitQuote, isAspectRatio, MODES, secondsAllowed, secondsLabel, FAMILIES, type CatalogueModel } from "@/lib/generation-models";
+import { ASPECT_RATIOS, fitQuote, isAspectRatio, MODES, secondsAllowed, secondsLabel, FAMILIES, type AspectRatio, type CatalogueModel, type GenerationMode } from "@/lib/generation-models";
 import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS, type Pricing } from "@/lib/pricing";
+import { cleanScript, platformAspect, scriptSeconds, scriptText, studioChoicesSchema, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
 import { startImageThumb, type QuoteUsing, type StartImageRef } from "@/lib/studio-context";
-import { DEFAULT_VIDEO_SECONDS, interpret, type Intent } from "@/lib/studio-intent";
+import { DEFAULT_SCRIPT_SECONDS, DEFAULT_VIDEO_SECONDS, interpret, type Intent } from "@/lib/studio-intent";
+import { countAttachments, filesForMode, routeMode, type AttachmentKind } from "@/lib/studio-routing";
 
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
+import { feedbackFor, type FeedbackView } from "./brand-memory";
 import { assetView, creditsFor, requestGeneration, type AssetView } from "./generation";
 import { promptCharacters } from "./characters";
 import { promptProduct } from "./products";
+import { composePrompt } from "./prompt-context";
+import { promptMetaOf, writeScript } from "./prompt-director";
 import { defaultStartImage, storageKeyFor } from "./reference-images";
+import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
+import { attachmentsFor, storedAttachment, type StoredAttachment } from "./studio-attachments";
 import { templateContext } from "./templates";
 
 /**
@@ -26,7 +33,9 @@ import { templateContext } from "./templates";
  * nothing is generated or charged until the user presses Generate on it.
  * Slash commands pick the mode; plain words like "15 seconds" or "vertical"
  * fill in the settings. No language model is needed for any of this, so the
- * Studio works the same whichever AI provider is configured.
+ * Studio works the same whichever AI provider is configured. Once Generate is
+ * pressed, the worker's prompt director (prompt-director.ts) rewrites the
+ * request for the model, when text AI is available.
  */
 
 export interface QuoteMeta extends Intent {
@@ -47,6 +56,38 @@ export interface QuoteMeta extends Intent {
   startImage?: StartImageRef | null;
   /** Names and picture shown on the quote card; written when the quote is made */
   using?: QuoteUsing;
+  /** Style, shot, camera, platform, things to avoid, "my exact words" */
+  choices?: StudioChoices | null;
+  /** "Improve": the result being improved and what to change */
+  revision?: { fromAssetId: string; change: string } | null;
+  /** Files attached to the message: shown on the quote, sent to the model at Generate */
+  attachments?: QuoteAttachment[];
+  /** How the attachments changed the kind of generation, in a sentence */
+  routeNote?: string | null;
+  /** When the model takes fewer files than were attached, which are sent */
+  fitNote?: string | null;
+  /** The script the person approved (from /script): the video follows it */
+  script?: VideoScript | null;
+}
+
+/** An attached file as a quote keeps it (src/server/studio-attachments.ts holds the file). */
+export interface QuoteAttachment {
+  id: string;
+  kind: AttachmentKind;
+  name: string;
+  durationSeconds: number | null;
+}
+
+/** A SCRIPT message's meta: the script, and what the video made from it will use. */
+export interface ScriptMeta extends Pick<QuoteMeta, "templateId" | "characterIds" | "campaignId" | "brandId" | "productId" | "choices"> {
+  /** The person's brief */
+  prompt: string;
+  seconds: number;
+  aspectRatio: AspectRatio;
+  /** Set while the worker writes it */
+  pending?: boolean;
+  /** Absent while pending */
+  script?: VideoScript;
 }
 
 export { interpret };
@@ -105,42 +146,44 @@ async function describeContext(organizationId: string, meta: QuoteMeta): Promise
   return { labels, start: thumb ? { thumb, label: sourceLabel ?? "your picture" } : null };
 }
 
-/** One line each for the brand and the product; names, words and details only (no prices or stock). */
-async function brandAndProductText(organizationId: string, meta: QuoteMeta): Promise<string[]> {
-  const out: string[] = [];
-  if (meta.brandId) {
-    const b = await db.brand.findFirst({ where: { id: meta.brandId, organizationId }, select: { name: true, slogan: true, guidelines: true } });
-    if (b) {
-      const g = (b.guidelines ?? {}) as Record<string, unknown>;
-      const voice = typeof g.voice === "string" ? g.voice.trim() : "";
-      const colors = typeof g.colors === "string" ? g.colors.trim() : "";
-      out.push(`Brand ${b.name}${b.slogan ? `, “${b.slogan}”` : ""}${voice ? `. Tone: ${voice.replace(/[.\s]+$/, "")}` : ""}${colors ? `. Brand colours: ${colors.replace(/[.\s]+$/, "")}` : ""}.`);
-    }
-  }
-  if (meta.productId) {
-    const p = await promptProduct(organizationId, meta.productId);
-    if (p) {
-      const details = Object.entries(p.attributes).slice(0, 6).map(([k, v]) => `${k} ${v}`).join(", ");
-      out.push(`Product ${p.name}${p.description ? `: ${p.description.replace(/[.\s]+$/, "").slice(0, 300)}` : ""}${details ? ` (${details})` : ""}.`);
-    }
-  }
-  return out;
+/**
+ * The deterministic prompt (template, brand, product, characters, Studio choices, then the person's words).
+ * It is stored on the asset at request time; the prompt director (prompt-director.ts) replaces it in the
+ * worker with a rewrite, and it is what is sent whenever the director is off or unavailable.
+ */
+export { composePrompt };
+
+/** What a project remembers between visits: the last pickers and Studio choices. */
+export interface ThreadContext extends PromptContext {
+  choices?: StudioChoices | null;
 }
 
-/** The prompt that is sent to the model: template text, brand, product, each character, then what the user wrote. */
-export async function composePrompt(organizationId: string, meta: QuoteMeta): Promise<string> {
-  const parts: string[] = [];
-  const template = meta.templateId ? await templateContext(meta.templateId, organizationId) : null;
-  if (template) parts.push(template.text);
-  parts.push(...(await brandAndProductText(organizationId, meta)));
-  const characters = meta.characterIds?.length ? await promptCharacters(organizationId, meta.characterIds) : [];
-  for (const c of characters) parts.push(`Character ${c.name}${c.description ? `: ${c.description.replace(/[.\s]+$/, "")}` : ""}.`);
-  const own = meta.prompt.trim();
-  if (parts.length === 0) return own;
-  // The user's own words always survive; the added context is trimmed to fit the 2,000-character limit.
-  const room = Math.max(0, 2000 - own.length - 1);
-  const context = parts.join(" ").slice(0, room).trim();
-  return context ? `${context} ${own}` : own;
+function threadContextOf(raw: Prisma.JsonValue | null | undefined): ThreadContext | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = (v: unknown) => (typeof v === "string" && v.length <= 64 ? v : null);
+  const choices = studioChoicesSchema.safeParse(r.choices ?? {});
+  const start = r.startImage as { source?: unknown; id?: unknown } | null | undefined;
+  return {
+    templateId: id(r.templateId),
+    brandId: id(r.brandId),
+    productId: id(r.productId),
+    campaignId: id(r.campaignId),
+    characterIds: Array.isArray(r.characterIds) ? r.characterIds.filter((x): x is string => typeof x === "string").slice(0, 3) : [],
+    ...(start === null
+      ? { startImage: null }
+      : start && typeof start.source === "string" && typeof start.id === "string"
+        ? { startImage: { source: start.source as StartImageRef["source"], id: start.id } }
+        : {}),
+    choices: choices.success ? choices.data : null,
+  };
+}
+
+async function rememberContext(organizationId: string, threadId: string, patch: Partial<ThreadContext>): Promise<void> {
+  const thread = await db.studioThread.findFirst({ where: { id: threadId, organizationId }, select: { context: true } });
+  if (!thread) return;
+  const next = { ...(threadContextOf(thread.context) ?? {}), ...patch };
+  await db.studioThread.update({ where: { id: threadId }, data: { context: JSON.parse(JSON.stringify(next)) as Prisma.InputJsonValue } });
 }
 const DEFAULT_SECONDS = DEFAULT_VIDEO_SECONDS;
 
@@ -159,14 +202,16 @@ function onModel(meta: QuoteMeta, model: CatalogueModel | null): QuoteMeta {
 export async function quoteSummary(p: Pricing, meta: QuoteMeta): Promise<string> {
   const model = (await modelByKey(meta.modelKey)) ?? (await quoteModel(meta));
   const credits = creditsFor(p, meta.mode, meta.seconds ?? undefined, model);
-  const what =
-    meta.mode === "image"
-      ? `a ${meta.aspectRatio} image`
-      : meta.mode === "animate"
-        ? `a ${meta.seconds}-second animation of your image`
-        : meta.mode === "extend"
-          ? `a ${meta.seconds}-second continuation of your clip`
-          : `a ${meta.seconds}-second ${meta.aspectRatio} video`;
+  const whatByMode: Record<GenerationMode, string> = {
+    image: `a ${meta.aspectRatio} image`,
+    "image-edit": `a ${meta.aspectRatio} image from your pictures`,
+    video: `a ${meta.seconds}-second ${meta.aspectRatio} video${meta.script ? " from your script" : ""}`,
+    animate: `a ${meta.seconds}-second animation of your image`,
+    reference: `a ${meta.seconds}-second ${meta.aspectRatio} video from your files`,
+    edit: `a ${meta.seconds}-second edit of your clip`,
+    extend: `a ${meta.seconds}-second continuation of your clip`,
+  };
+  const what = whatByMode[meta.mode];
   const on = model ? ` with ${model.label}` : "";
   return `Ready to make ${what}${on}. This uses ${credits} credits (${formatKES(creditsToCents(p, credits))} at the pay-as-you-go rate).`;
 }
@@ -177,8 +222,11 @@ const helpText = (p: Pricing) => [
   `/image: a still image (${p.imageCredits} credits).`,
   "/animate: bring a finished image from this project to life.",
   "/extend: continue the last finished clip.",
+  "/script: a timed ad script (scenes, lines, voice-over, on-screen words) to read before the video is made. Free.",
   "/quote: captions, voice-over, music and other services, priced on request.",
   'Mention a length ("15 seconds") or a shape ("vertical", "16:9") and I will use it.',
+  "Attach pictures, an MP4 clip or WAV audio with the paperclip: pictures make a new picture or start a video, a clip is edited, and audio guides the sound.",
+  "Pick the language of speech and on-screen words under Choices on a quote.",
 ].join("\n");
 
 const QUOTE_TEXT =
@@ -238,10 +286,12 @@ export interface MessageView {
   body: string;
   meta: QuoteMeta | null;
   asset: AssetView | null;
+  /** The signed-in person's thumbs, reasons and favourite on the result */
+  feedback?: FeedbackView | null;
   createdAt: string;
 }
 
-function messageView(m: StudioMessage, assets: Map<string, GeneratedAsset>): MessageView {
+function messageView(m: StudioMessage, assets: Map<string, GeneratedAsset>, feedback?: Map<string, FeedbackView>): MessageView {
   const asset = m.assetId ? assets.get(m.assetId) : undefined;
   return {
     id: m.id,
@@ -250,11 +300,12 @@ function messageView(m: StudioMessage, assets: Map<string, GeneratedAsset>): Mes
     body: m.body,
     meta: (m.meta as QuoteMeta | null) ?? null,
     asset: asset ? assetView(asset) : null,
+    feedback: asset ? (feedback?.get(asset.id) ?? null) : null,
     createdAt: m.createdAt.toISOString(),
   };
 }
 
-export async function threadDetail(organizationId: string, threadId: string) {
+export async function threadDetail(organizationId: string, threadId: string, userId?: string) {
   const thread = await ownedThread(organizationId, threadId);
   const order = thread.orderId
     ? await db.order.findFirst({
@@ -267,14 +318,17 @@ export async function threadDetail(organizationId: string, threadId: string) {
   const assets = new Map(
     (await db.generatedAsset.findMany({ where: { id: { in: assetIds }, organizationId } })).map((a) => [a.id, a]),
   );
+  const feedback = userId ? await feedbackFor(organizationId, userId, [...assets.keys()]) : undefined;
   return {
-    thread: { id: thread.id, title: thread.title, archived: thread.archivedAt !== null },
+    thread: { id: thread.id, title: thread.title, archived: thread.archivedAt !== null, memory: thread.memory ?? null },
+    /** The pickers and choices this project used last, to restore the Studio's context bar */
+    context: threadContextOf(thread.context),
     order,
-    messages: messages.map((m) => messageView(m, assets)),
+    messages: messages.map((m) => messageView(m, assets, feedback)),
   };
 }
 
-export async function messageDetail(organizationId: string, messageId: string): Promise<MessageView> {
+export async function messageDetail(organizationId: string, messageId: string, userId?: string): Promise<MessageView> {
   const m = await db.studioMessage.findFirst({ where: { id: messageId, organizationId } });
   if (!m) throw new ApiError(404, "NOT_FOUND", "Message not found.");
   const assets = new Map<string, GeneratedAsset>();
@@ -282,7 +336,8 @@ export async function messageDetail(organizationId: string, messageId: string): 
     const a = await db.generatedAsset.findFirst({ where: { id: m.assetId, organizationId } });
     if (a) assets.set(a.id, a);
   }
-  return messageView(m, assets);
+  const feedback = userId && m.assetId ? await feedbackFor(organizationId, userId, [m.assetId]) : undefined;
+  return messageView(m, assets, feedback);
 }
 
 /** The most recent finished asset of a kind in a thread that can seed animate or extend. */
@@ -294,22 +349,137 @@ async function lastDerivable(organizationId: string, threadId: string, media: "I
   });
 }
 
-/** A user turn: store it, then answer with a quote (or help). Nothing is charged here. */
+/**
+ * The kind of generation a request runs as once its attachments are counted (src/lib/studio-routing.ts),
+ * falling back when no switched-on model works from those files.
+ */
+async function routeFor(requested: GenerationMode, attachments: QuoteAttachment[]): Promise<{ mode: GenerationMode; reason: string | null }> {
+  const routed = routeMode(requested, countAttachments(attachments));
+  if (routed.mode === requested || (await modelsForMode(routed.mode)).length > 0) return routed;
+  if (MODES[routed.mode].media === "VIDEO" && routed.mode !== "animate" && attachments.some((a) => a.kind === "IMAGE") && (await modelsForMode("animate")).length > 0) {
+    return { mode: "animate", reason: "No model that takes several files is switched on, so your first picture starts the video." };
+  }
+  const base: GenerationMode = MODES[requested].media === "IMAGE" ? "image" : requested === "animate" ? "video" : requested;
+  return { mode: base, reason: "No model that works from attached files is switched on, so they are not used." };
+}
+
+/** Which attached files the quote's model will get, when it takes fewer than were attached. */
+function fitNoteFor(meta: QuoteMeta, model: CatalogueModel | null): string | null {
+  if (!meta.attachments?.length || !model) return null;
+  const all = filesForMode(meta.mode, meta.attachments);
+  const sent = filesForMode(meta.mode, meta.attachments, FAMILIES[model.family].refs ?? null);
+  return sent.length < all.length ? `${model.label} uses the first ${sent.length} of the ${all.length} files that fit this request.` : null;
+}
+
+/**
+ * /script: the director writes a timed ad script from the brief, with the picked brand, product,
+ * characters, template and language. Free; nothing is made until the person turns it into a video.
+ * A reasoning model takes a minute or more, so the reply is a SCRIPT message marked pending and the
+ * worker writes it (studio.script → writeScriptForMessage); the Studio polls it like a generation.
+ */
+async function scriptReply(
+  organizationId: string,
+  thread: { id: string; context: Prisma.JsonValue | null },
+  intent: Intent,
+  context: PromptContext | undefined,
+): Promise<Prisma.StudioMessageUncheckedCreateInput> {
+  const msg = { threadId: thread.id, organizationId, role: "ASSISTANT" } as const;
+  if (!intent.prompt || intent.prompt.length < 3) {
+    return {
+      ...msg,
+      kind: "TEXT",
+      body: 'Describe the ad after /script, e.g. "/script 30 seconds: a landlord struggles with one shared meter, then sub-meters give every tenant their own units".',
+    };
+  }
+  const resolved = await resolveContext(organizationId, context);
+  const choices = threadContextOf(thread.context)?.choices ?? null;
+  if (context) {
+    await rememberContext(organizationId, thread.id, {
+      templateId: resolved.templateId ?? null,
+      brandId: resolved.brandId ?? null,
+      productId: resolved.productId ?? null,
+      campaignId: resolved.campaignId ?? null,
+      characterIds: resolved.characterIds ?? [],
+    });
+  }
+  const meta: ScriptMeta = {
+    prompt: intent.prompt,
+    seconds: Math.min(VIDEO_MAX_SECONDS, intent.seconds ?? DEFAULT_SCRIPT_SECONDS),
+    aspectRatio: intent.aspectRatio,
+    pending: true,
+    templateId: resolved.templateId ?? null,
+    characterIds: resolved.characterIds ?? [],
+    campaignId: resolved.campaignId ?? null,
+    brandId: resolved.brandId ?? null,
+    productId: resolved.productId ?? null,
+    choices,
+  };
+  return { ...msg, kind: "SCRIPT", body: "Writing the script…", meta: meta as unknown as Prisma.InputJsonValue };
+}
+
+/**
+ * Worker step for /script: writes the pending script into its message. A slow or missing AI is
+ * retried once; after that the message says what went wrong, so the card never waits forever.
+ */
+export async function writeScriptForMessage(messageId: string, finalAttempt: boolean): Promise<void> {
+  const m = await db.studioMessage.findFirst({ where: { id: messageId, kind: "SCRIPT" } });
+  const meta = m?.meta as unknown as ScriptMeta | null;
+  if (!m || !meta?.pending) return;
+  try {
+    const script = await writeScript(m.organizationId, {
+      brief: meta.prompt,
+      seconds: meta.seconds,
+      choices: meta.choices ?? null,
+      brandId: meta.brandId,
+      productId: meta.productId,
+      templateId: meta.templateId,
+      characterIds: meta.characterIds,
+      threadId: m.threadId,
+    });
+    const { pending: _pending, ...rest } = meta;
+    const done: ScriptMeta = { ...rest, script, seconds: Math.min(VIDEO_MAX_SECONDS, scriptSeconds(script)) };
+    await db.studioMessage.update({ where: { id: m.id }, data: { body: scriptText(script), meta: done as unknown as Prisma.InputJsonValue } });
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 503 && !finalAttempt) throw error; // the queue tries once more
+    await db.studioMessage.update({ where: { id: m.id }, data: { kind: "TEXT", body: error.message, meta: Prisma.DbNull } });
+  }
+}
+
+/** Seconds of an edit: the attached clip's own length, within what video models make. */
+function editSeconds(attachments: QuoteAttachment[]): number {
+  const clip = attachments.find((a) => a.kind === "VIDEO");
+  return Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Math.ceil(clip?.durationSeconds ?? DEFAULT_SECONDS)));
+}
+
+/** A user turn: store it, then answer with a quote (or help, or a script). Nothing is charged here. */
 export async function postMessage(
   organizationId: string,
   threadId: string,
   text: string,
-  opts: { parentAssetId?: string | null; context?: PromptContext } = {},
+  opts: { parentAssetId?: string | null; context?: PromptContext; attachmentIds?: string[] } = {},
 ): Promise<MessageView[]> {
   const thread = await ownedThread(organizationId, threadId);
   if (thread.archivedAt) throw new ApiError(409, "CONFLICT", "This project is archived. Restore it to keep working.");
   const trimmed = text.trim();
   if (!trimmed) throw new ApiError(422, "VALIDATION_FAILED", "Type what you want to make.");
+  // The same limit as a generation's prompt, so a quote can never be made that would fail at Generate.
+  if (trimmed.length > 2000) throw new ApiError(422, "VALIDATION_FAILED", "Keep the description under 2,000 characters.");
 
   const { command, meta } = interpret(trimmed);
+  // Attached files are checked before anything is stored, so a missing one is an error the person can fix.
+  const files = opts.attachmentIds?.length ? await attachmentsFor(organizationId, threadId, opts.attachmentIds) : [];
+  const attachments: QuoteAttachment[] = files.map((f) => ({ id: f.id, kind: f.kind as AttachmentKind, name: f.name, durationSeconds: f.durationSeconds }));
 
   const user = await db.studioMessage.create({
-    data: { threadId, organizationId, role: "USER", kind: "TEXT", body: trimmed.slice(0, 4000) },
+    data: {
+      threadId,
+      organizationId,
+      role: "USER",
+      kind: "TEXT",
+      body: trimmed.slice(0, 4000),
+      ...(attachments.length ? { meta: { attachments } as unknown as Prisma.InputJsonValue } : {}),
+    },
   });
 
   // First real message names an untitled project.
@@ -324,6 +494,8 @@ export async function postMessage(
     reply = { threadId, organizationId, role: "ASSISTANT", kind: "TEXT", body: helpText(await getPricing()) };
   } else if (command === "quote") {
     reply = { threadId, organizationId, role: "ASSISTANT", kind: "TEXT", body: QUOTE_TEXT };
+  } else if (command === "script") {
+    reply = await scriptReply(organizationId, thread, meta, opts.context);
   } else if (!meta.prompt || meta.prompt.length < 3) {
     reply = {
       threadId,
@@ -335,8 +507,15 @@ export async function postMessage(
       }".`,
     };
   } else {
+    // Attached files decide the kind of generation: a picture from pictures, a clip edited, a picture animated…
+    const routed = await routeFor(meta.mode, attachments);
+    meta.mode = routed.mode;
+    if (meta.mode === "edit") meta.seconds = editSeconds(attachments);
+    else if (MODES[meta.mode].media === "IMAGE") meta.seconds = null;
+    else meta.seconds ??= DEFAULT_SECONDS;
+    const fromFiles = filesForMode(meta.mode, attachments).length > 0;
     let parentAssetId: string | null = null;
-    const source = MODES[meta.mode].source;
+    const source = fromFiles ? null : MODES[meta.mode].source;
     if (source) {
       const parent = opts.parentAssetId
         ? await db.generatedAsset.findFirst({
@@ -360,9 +539,38 @@ export async function postMessage(
       }
       parentAssetId = parent.id;
     }
-    const base: QuoteMeta = { ...meta, parentAssetId, ...(await resolveContext(organizationId, opts.context)) };
+    const resolved = await resolveContext(organizationId, opts.context);
+    // The project's Studio choices (style, camera, platform…) carry on to each new quote.
+    const choices = threadContextOf(thread.context)?.choices ?? null;
+    const base: QuoteMeta = {
+      ...meta,
+      parentAssetId,
+      ...resolved,
+      // Attached files take the place of a starting picture.
+      ...(fromFiles ? { startImage: null } : {}),
+      ...(choices ? { choices } : {}),
+      ...(attachments.length ? { attachments, routeNote: routed.reason } : {}),
+    };
     base.using = await describeContext(organizationId, base);
-    const quote = onModel(base, await quoteModel(base));
+    const model = await quoteModel(base);
+    let quote = onModel(base, model);
+    if (attachments.length) quote.fitNote = fitNoteFor(quote, model);
+    // A platform picked earlier sets the shape, unless this message names one itself.
+    if (choices?.platform && !/\b\d{1,2}:\d{1,2}\b|vertical|portrait|landscape|horizontal|square|widescreen|reels?|tiktok|stories|status|youtube/i.test(trimmed)) {
+      const family = quote.modelKey ? (await modelByKey(quote.modelKey))?.family : null;
+      const shape = platformAspect(choices.platform, family ? FAMILIES[family].aspects : ASPECT_RATIOS);
+      if (shape) quote = { ...quote, aspectRatio: shape };
+    }
+    if (opts.context) {
+      await rememberContext(organizationId, threadId, {
+        templateId: resolved.templateId ?? null,
+        brandId: resolved.brandId ?? null,
+        productId: resolved.productId ?? null,
+        campaignId: resolved.campaignId ?? null,
+        characterIds: resolved.characterIds ?? [],
+        ...(opts.context.startImage === null ? { startImage: null } : opts.context.startImage ? { startImage: opts.context.startImage } : {}),
+      });
+    }
     reply = {
       threadId,
       organizationId,
@@ -374,6 +582,9 @@ export async function postMessage(
   }
 
   const created = await db.studioMessage.create({ data: reply });
+  if (created.kind === "SCRIPT") {
+    await enqueue("studio.script", { messageId: created.id }, { dedupeKey: `studio.script:${created.id}`, organizationId, maxAttempts: 2 });
+  }
   return [messageView(user, new Map()), messageView(created, new Map())];
 }
 
@@ -381,50 +592,81 @@ export async function postMessage(
 export async function updateQuote(
   organizationId: string,
   messageId: string,
-  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string },
+  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string; choices?: StudioChoices },
 ): Promise<MessageView> {
-  const m = await db.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "QUOTE", assetId: null } });
-  if (!m) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
-  let meta = { ...(m.meta as unknown as QuoteMeta) };
+  // One edit at a time per quote: two quick changes (a style, then a platform) must both survive.
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM "StudioMessage" WHERE "id" = ${messageId} FOR UPDATE`;
+    const m = await tx.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "QUOTE", assetId: null } });
+    if (!m) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
+    let meta = { ...(m.meta as unknown as QuoteMeta) };
 
-  if (patch.mode && !MODES[meta.mode].source && patch.mode !== meta.mode) {
-    meta.mode = patch.mode;
-    meta.aspectRatio = isAspectRatio(meta.aspectRatio) ? meta.aspectRatio : MODES[patch.mode].defaultAspect;
-    meta.seconds = MODES[patch.mode].media === "VIDEO" ? (meta.seconds ?? DEFAULT_SECONDS) : null;
-    meta.modelKey = null; // an image model cannot make the video: back to the mode's default
-  }
-  if (patch.modelKey !== undefined) {
-    meta = onModel(meta, await resolveModel(meta.mode, patch.modelKey));
-  } else {
-    meta = onModel(meta, await quoteModel(meta));
-  }
-  const family = meta.modelKey ? ((await modelByKey(meta.modelKey))?.family ?? null) : null;
-  const spec = family ? FAMILIES[family] : null;
-  if (patch.seconds !== undefined && MODES[meta.mode].media === "VIDEO") {
-    const rule = spec?.seconds ?? { min: VIDEO_MIN_SECONDS, max: VIDEO_MAX_SECONDS };
-    if (!secondsAllowed(rule, patch.seconds)) {
-      throw new ApiError(422, "VALIDATION_FAILED", `Length must be ${secondsLabel(rule).replace(/ s$/, " seconds")} on this model.`);
+    if (patch.mode && meta.attachments?.length && MODES[patch.mode].media !== MODES[meta.mode].media) {
+      // With files attached, Image or Video picks the kind of generation the files call for.
+      const routed = await routeFor(patch.mode, meta.attachments);
+      meta.mode = routed.mode;
+      meta.routeNote = routed.reason;
+      meta.aspectRatio = isAspectRatio(meta.aspectRatio) ? meta.aspectRatio : MODES[routed.mode].defaultAspect;
+      meta.seconds = routed.mode === "edit" ? editSeconds(meta.attachments) : MODES[routed.mode].media === "VIDEO" ? (meta.seconds ?? DEFAULT_SECONDS) : null;
+      meta.modelKey = null;
+      if (filesForMode(routed.mode, meta.attachments).length) meta.startImage = null;
+    } else if (patch.mode && !MODES[meta.mode].source && patch.mode !== meta.mode) {
+      meta.mode = patch.mode;
+      meta.aspectRatio = isAspectRatio(meta.aspectRatio) ? meta.aspectRatio : MODES[patch.mode].defaultAspect;
+      meta.seconds = MODES[patch.mode].media === "VIDEO" ? (meta.seconds ?? DEFAULT_SECONDS) : null;
+      meta.modelKey = null; // an image model cannot make the video: back to the mode's default
     }
-    meta.seconds = patch.seconds;
-  }
-  if (patch.aspectRatio !== undefined) {
-    const allowed = spec?.aspects ?? ASPECT_RATIOS;
-    if (!isAspectRatio(patch.aspectRatio) || !allowed.includes(patch.aspectRatio)) {
-      throw new ApiError(422, "VALIDATION_FAILED", `Pick one of ${allowed.join(", ")}.`);
+    const chosen = patch.modelKey !== undefined ? await resolveModel(meta.mode, patch.modelKey) : await quoteModel(meta);
+    meta = onModel(meta, chosen);
+    if (meta.attachments?.length) meta.fitNote = fitNoteFor(meta, chosen);
+    const family = meta.modelKey ? ((await modelByKey(meta.modelKey))?.family ?? null) : null;
+    const spec = family ? FAMILIES[family] : null;
+    if (patch.seconds !== undefined && meta.mode === "edit") {
+      throw new ApiError(422, "VALIDATION_FAILED", "An edit keeps your clip's length. Trim the clip and attach it again to change it.");
     }
-    meta.aspectRatio = patch.aspectRatio;
-  }
-  if (patch.prompt !== undefined) {
-    const p = patch.prompt.trim();
-    if (p.length < 3 || p.length > 2000) throw new ApiError(422, "VALIDATION_FAILED", "Keep the prompt between 3 and 2,000 characters.");
-    meta.prompt = p;
-  }
+    if (patch.seconds !== undefined && MODES[meta.mode].media === "VIDEO") {
+      const rule = spec?.seconds ?? { min: VIDEO_MIN_SECONDS, max: VIDEO_MAX_SECONDS };
+      if (!secondsAllowed(rule, patch.seconds)) {
+        throw new ApiError(422, "VALIDATION_FAILED", `Length must be ${secondsLabel(rule).replace(/ s$/, " seconds")} on this model.`);
+      }
+      meta.seconds = patch.seconds;
+    }
+    if (patch.aspectRatio !== undefined) {
+      const allowed = spec?.aspects ?? ASPECT_RATIOS;
+      if (!isAspectRatio(patch.aspectRatio) || !allowed.includes(patch.aspectRatio)) {
+        throw new ApiError(422, "VALIDATION_FAILED", `Pick one of ${allowed.join(", ")}.`);
+      }
+      meta.aspectRatio = patch.aspectRatio;
+    }
+    if (patch.prompt !== undefined) {
+      const p = patch.prompt.trim();
+      if (p.length < 3 || p.length > 2000) throw new ApiError(422, "VALIDATION_FAILED", "Keep the prompt between 3 and 2,000 characters.");
+      meta.prompt = p;
+    }
+    if (patch.choices !== undefined) {
+      const before = meta.choices ?? {};
+      const choices = studioChoicesSchema.parse({ ...before, ...patch.choices });
+      meta.choices = choices;
+      // Picking a platform sets the shape it needs (the nearest this model takes), unless a shape was set in the same change.
+      if (patch.choices.platform && patch.choices.platform !== before.platform && patch.aspectRatio === undefined) {
+        const shape = platformAspect(patch.choices.platform, spec?.aspects ?? (family ? null : ASPECT_RATIOS));
+        if (shape) meta.aspectRatio = shape;
+      }
+      // The project remembers the choices for its next quotes ("my exact words" is per quote).
+      const { exact: _exact, ...keep } = choices;
+      await rememberContext(organizationId, m.threadId, { choices: keep });
+    }
+    if (meta.script) {
+      const want = Math.min(VIDEO_MAX_SECONDS, scriptSeconds(meta.script));
+      meta.routeNote = meta.seconds !== null && meta.seconds < want ? `The script runs ${want} seconds; at ${meta.seconds} seconds its last scenes are cut.` : null;
+    }
 
-  const updated = await db.studioMessage.update({
-    where: { id: m.id },
-    data: { meta: meta as unknown as Prisma.InputJsonValue, body: await quoteSummary(await getPricing(), meta) },
-  });
-  return messageView(updated, new Map());
+    const updated = await tx.studioMessage.update({
+      where: { id: m.id },
+      data: { meta: meta as unknown as Prisma.InputJsonValue, body: await quoteSummary(await getPricing(), meta) },
+    });
+    return messageView(updated, new Map());
+  }, { timeout: 20_000 });
 }
 
 /**
@@ -457,6 +699,17 @@ export async function generateFromQuote(
     orderId = order.id;
   }
 
+  // The attached files this mode and model use, read again in case one was removed since the quote.
+  let attachments: StoredAttachment[] = [];
+  if (meta.attachments?.length) {
+    const model = await resolveModel(meta.mode, meta.modelKey);
+    const wanted = filesForMode(meta.mode, meta.attachments, FAMILIES[model.family].refs ?? null);
+    if (wanted.length) {
+      const rows = await attachmentsFor(organizationId, m.threadId, wanted.map((a) => a.id));
+      attachments = rows.map(storedAttachment);
+    }
+  }
+
   await requestGeneration(
     {
       organizationId,
@@ -478,6 +731,11 @@ export async function generateFromQuote(
       parentAssetId: meta.parentAssetId,
       orderId,
       modelKey: meta.modelKey ?? null,
+      userPrompt: meta.prompt,
+      choices: meta.choices ?? null,
+      revision: meta.revision ?? null,
+      attachments,
+      script: meta.script ?? null,
     },
     async (tx, asset) => {
       const claimed = await tx.studioMessage.updateMany({
@@ -527,13 +785,27 @@ export async function deriveQuote(
   if (!asset.url) {
     throw new ApiError(422, "VALIDATION_FAILED", "This file can be downloaded but not used as a source for new generations.");
   }
+  // Start from the person's words for the parent (not the long prompt that was sent), and keep what shaped it.
+  const pm = promptMetaOf(asset);
+  const lead = mode === "animate" ? "Bring this image to life: " : "Continue the scene: ";
+  const words = (pm.userPrompt ?? asset.prompt).replace(/\s*Changes requested:.*$/s, "").trim();
   const base: QuoteMeta = {
     mode,
-    prompt: mode === "animate" ? `Bring this image to life: ${asset.prompt}` : `Continue the scene: ${asset.prompt}`,
+    prompt: `${lead}${words}`.slice(0, 2000),
     seconds: 5,
     aspectRatio: isAspectRatio(asset.aspectRatio) ? asset.aspectRatio : MODES[mode].defaultAspect,
     parentAssetId: asset.id,
+    ...(await resolveContext(organizationId, {
+      templateId: pm.templateId ?? null,
+      brandId: pm.brandId ?? asset.brandId ?? null,
+      productId: pm.productId ?? null,
+      characterIds: pm.characterIds ?? [],
+      campaignId: asset.campaignId ?? null,
+      startImage: null, // the parent itself is the source
+    })),
+    ...(pm.choices ? { choices: { ...pm.choices, exact: false } } : {}),
   };
+  base.using = await describeContext(organizationId, base);
   const meta = onModel(base, await quoteModel(base));
   const created = await db.studioMessage.create({
     data: {
@@ -566,7 +838,9 @@ export async function reviseQuote(organizationId: string, assetId: string, sugge
   if (!old) throw new ApiError(422, "VALIDATION_FAILED", "This one cannot be improved because its original request was not kept. Describe it again.");
 
   const stem = old.prompt.replace(/\s*Changes requested:.*$/s, "").trim();
-  const meta: QuoteMeta = { ...old, prompt: `${stem}. Changes requested: ${text}.`.slice(0, 1800) };
+  // The words keep the change (shown on the quote, and used if the director is unavailable); the director
+  // gets it on its own, with the prompt that made the result, and changes only what was asked.
+  const meta: QuoteMeta = { ...old, prompt: `${stem}. Changes requested: ${text}.`.slice(0, 1800), revision: { fromAssetId: asset.id, change: text } };
   const quote = onModel(meta, await quoteModel(meta));
   const created = await db.studioMessage.create({
     data: {
@@ -579,5 +853,67 @@ export async function reviseQuote(organizationId: string, assetId: string, sugge
     },
   });
   await db.studioThread.update({ where: { id: asset.threadId }, data: { updatedAt: new Date() } });
+  return messageView(created, new Map());
+}
+
+/**
+ * "Make this video" on a script: a video quote that follows the script scene by scene, with the
+ * brand, product, characters, template and language it was written with. The person may send the
+ * script back edited (a word on screen, a line of dialogue); the script card then keeps the edit.
+ * Nothing is charged until the quote is generated.
+ */
+export async function quoteFromScript(organizationId: string, messageId: string, edited?: unknown): Promise<MessageView> {
+  const m = await db.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "SCRIPT" } });
+  if (!m?.meta) throw new ApiError(404, "NOT_FOUND", "Script not found.");
+  const thread = await ownedThread(organizationId, m.threadId);
+  if (thread.archivedAt) throw new ApiError(409, "CONFLICT", "This project is archived. Restore it to keep working.");
+  const sm = m.meta as unknown as ScriptMeta;
+  if (sm.pending) throw new ApiError(409, "CONFLICT", "The script is still being written. It is ready in about a minute.");
+  let script = cleanScript(sm.script, VIDEO_MAX_SECONDS);
+  if (edited !== undefined) {
+    script = cleanScript(edited, VIDEO_MAX_SECONDS);
+    if (!script) throw new ApiError(422, "VALIDATION_FAILED", "Each scene needs something to see, and scenes must fit in 30 seconds.");
+    const next: ScriptMeta = { ...sm, script, seconds: scriptSeconds(script) };
+    await db.studioMessage.update({ where: { id: m.id }, data: { body: scriptText(script), meta: next as unknown as Prisma.InputJsonValue } });
+  }
+  if (!script) throw new ApiError(422, "VALIDATION_FAILED", "This script cannot be used. Write a new one with /script.");
+
+  const length = Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, scriptSeconds(script)));
+  const base: QuoteMeta = {
+    mode: "video",
+    prompt: sm.prompt,
+    seconds: length,
+    aspectRatio: isAspectRatio(sm.aspectRatio) ? sm.aspectRatio : MODES.video.defaultAspect,
+    parentAssetId: null,
+    ...(await resolveContext(organizationId, {
+      templateId: sm.templateId ?? null,
+      brandId: sm.brandId ?? null,
+      productId: sm.productId ?? null,
+      characterIds: sm.characterIds ?? [],
+      campaignId: sm.campaignId ?? null,
+      startImage: null, // a script opens on its first scene, not on a picture
+    })),
+    choices: sm.choices ?? threadContextOf(thread.context)?.choices ?? null,
+    script,
+  };
+  base.using = await describeContext(organizationId, base);
+  // The first model that makes the whole script; otherwise the mode's default, and the note says what is cut.
+  const options = await modelsForMode("video");
+  const fits = options.find((o) => secondsAllowed(FAMILIES[o.family].seconds, length));
+  const quote = onModel(base, fits ?? options[0] ?? null);
+  if (quote.seconds !== null && quote.seconds < length) {
+    quote.routeNote = `This model makes up to ${quote.seconds} seconds, so the script's last scenes are cut. Pick a model that makes ${length} seconds to keep them.`;
+  }
+  const created = await db.studioMessage.create({
+    data: {
+      threadId: m.threadId,
+      organizationId,
+      role: "ASSISTANT",
+      kind: "QUOTE",
+      body: await quoteSummary(await getPricing(), quote),
+      meta: quote as unknown as Prisma.InputJsonValue,
+    },
+  });
+  await db.studioThread.update({ where: { id: m.threadId }, data: { updatedAt: new Date() } });
   return messageView(created, new Map());
 }

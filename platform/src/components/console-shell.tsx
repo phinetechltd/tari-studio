@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 import { activeMemberships } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can, type Permission, type Principal } from "@/lib/rbac";
+import { getAssistantConfig, tierFor } from "@/server/assistant-config";
+import { listThreads } from "@/server/assistant";
 import { wallet } from "@/server/credits";
 
 import { HintProvider } from "./hints/hint";
@@ -66,7 +68,6 @@ export const NAV: NavItem[] = [
   { href: "/app/campaigns", label: "Campaigns", icon: "campaigns", group: "Publish", permission: "campaign:read", scope: "tenant" },
   { href: "/app/leads", label: "Leads", icon: "leads", group: "Publish", permission: "lead:read", scope: "tenant" },
   // The business objects, alpha inside the group.
-  { href: "/app/blog", label: "Blog", icon: "blog", group: "Manage", permission: "blog:read", scope: "tenant", tag: "NEW" },
   { href: "/app/brands", label: "Brands", icon: "brands", group: "Manage", permission: "brand:read", scope: "tenant" },
   { href: "/app/characters", label: "Characters", icon: "characters", group: "Manage", permission: "character:read", scope: "tenant" },
   { href: "/app/content", label: "Content tasks", icon: "tasks", group: "Manage", permission: "content:read", scope: "tenant" },
@@ -83,6 +84,7 @@ export const NAV: NavItem[] = [
   { href: "/platform/ai", label: "AI & credits", icon: "ai", group: "Platform", scope: "platform" },
   { href: "/platform/assistant", label: "Assistant", icon: "ai", group: "Platform", scope: "platform" },
   { href: "/platform/notifications", label: "Notifications", icon: "bell", group: "Platform", scope: "platform" },
+  { href: "/platform/blog", label: "Blog", icon: "blog", group: "Platform", scope: "platform" },
   // The person's own account.
   { href: "/app/teams", label: "My teams", icon: "teams", group: "Account", scope: "tenant" },
   { href: "/app/team", label: "Team", icon: "team", group: "Account", permission: "member:read", scope: "tenant" },
@@ -113,6 +115,13 @@ export async function ConsoleShell(props: { principal: Principal; userName: stri
     return !n.permission || can(principal, n.permission);
   });
 
+  // The floating assistant rides every screen for people who may use it. Its
+  // settings and the person's threads load here, cached like every read.
+  const canAssistant = !platformMode && can(principal, "assistant:use");
+  const [assistantConfig, assistantTier, assistantThreads] = canAssistant && principal.organizationId
+    ? await Promise.all([getAssistantConfig(), tierFor(principal.organizationId), listThreads(principal.organizationId, principal.userId)])
+    : [null, null, []];
+
   return (
     <ConsoleFrame
       items={items}
@@ -126,6 +135,18 @@ export async function ConsoleShell(props: { principal: Principal; userName: stri
       unread={unread}
       canCreate={can(principal, "ai:generate")}
       canBuy={can(principal, "token:buy")}
+      assistant={
+        assistantConfig
+          ? {
+              name: assistantConfig.name,
+              welcome: assistantConfig.welcome,
+              tier: assistantTier?.tier === "paid" ? ("paid" as const) : ("free" as const),
+              vision: assistantConfig[assistantTier?.tier === "paid" ? "paid" : "free"].vision,
+              maxInputChars: assistantConfig.maxInputChars,
+            }
+          : null
+      }
+      assistantThreads={assistantThreads}
     >
       <HintProvider enabled={me?.hintsEnabled ?? true} dismissed={me?.dismissedHints ?? []}>
         {children}

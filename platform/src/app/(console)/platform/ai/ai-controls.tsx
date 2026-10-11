@@ -170,6 +170,59 @@ export function BudgetForm({ budget }: { budget: { lowBalanceCredits: number | n
   );
 }
 
+/**
+ * Prices for text models with no list price (NVIDIA-hosted ones, for example). Without one their calls
+ * count as US$0, so the AI writing allowance and the text budget never see them.
+ */
+export function TextPricesForm({ rows }: { rows: Array<{ model: string; listed: boolean; inputUsdPerMTok: number | null; outputUsdPerMTok: number | null }> }) {
+  const { busy, message, save } = useSave();
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const d = new FormData(e.currentTarget);
+    const prices: Record<string, { inputUsdPerMTok: number; outputUsdPerMTok: number }> = {};
+    for (const [i, r] of rows.entries()) {
+      const input = num(d.get(`in-${i}`));
+      const output = num(d.get(`out-${i}`));
+      if (Number.isNaN(input) || Number.isNaN(output)) return;
+      if (input === null && output === null) continue;
+      prices[r.model] = { inputUsdPerMTok: input ?? 0, outputUsdPerMTok: output ?? 0 };
+    }
+    await save("/api/platform/ai/prices", "PUT", prices, "Prices saved. New calls are metered with them.");
+  }
+  if (rows.length === 0) return null;
+  return (
+    <form onSubmit={onSubmit} className="card mt-4 p-5" aria-labelledby="prices-title">
+      <h3 id="prices-title" className="font-semibold">Text AI prices</h3>
+      <p className="mt-1 text-sm text-muted">
+        Models with a list price (Claude) are priced automatically. Give the others the price your provider charges, in US$ per million tokens, so their calls count towards each
+        plan&apos;s AI writing allowance and your text budget. Leave both boxes empty to keep a model unpriced. Earlier calls keep the price they were recorded with.
+      </p>
+      <div className="mt-4 space-y-3">
+        {rows.map((r, i) => (
+          <div key={r.model} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_10rem_10rem]">
+            <p className="text-sm">
+              <span className="font-mono text-xs">{r.model}</span>{" "}
+              {r.listed ? <Badge tone="neutral">list price</Badge> : r.inputUsdPerMTok === null && r.outputUsdPerMTok === null ? <Badge tone="warning">unpriced</Badge> : null}
+            </p>
+            <div>
+              <label className="label" htmlFor={`in-${i}`}>Input, US$/M</label>
+              <input id={`in-${i}`} name={`in-${i}`} inputMode="decimal" className="input" defaultValue={r.inputUsdPerMTok ?? ""} placeholder={r.listed ? "list" : "0.10"} />
+            </div>
+            <div>
+              <label className="label" htmlFor={`out-${i}`}>Output, US$/M</label>
+              <input id={`out-${i}`} name={`out-${i}`} inputMode="decimal" className="input" defaultValue={r.outputUsdPerMTok ?? ""} placeholder={r.listed ? "list" : "0.40"} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <button type="submit" disabled={busy} className="btn-primary mt-4">
+        <Save className="h-4 w-4" /> {busy ? "Saving…" : "Save prices"}
+      </button>
+      <Feedback message={message} />
+    </form>
+  );
+}
+
 export interface ModelRowView {
   key: string;
   label: string;
@@ -191,7 +244,7 @@ export interface ModelRowView {
   limits: string;
 }
 
-const MODE_NAMES: Record<GenerationMode, string> = { image: "Image", video: "Video", animate: "Animate", extend: "Extend" };
+const MODE_NAMES: Record<GenerationMode, string> = { image: "Image", "image-edit": "From pictures", video: "Video", animate: "Animate", reference: "References", edit: "Video edit", extend: "Extend" };
 
 /** One catalogue model: on or off, default for which modes, and its price. */
 export function ModelRow({ model, usdToKes }: { model: ModelRowView; usdToKes: number }) {

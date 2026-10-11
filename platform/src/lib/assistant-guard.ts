@@ -38,6 +38,8 @@ export function buildSystemPrompt(input: {
   tools: Array<{ key: string; description: string; args: string }>;
   tier: "free" | "paid";
   canSeePictures: boolean;
+  /** Where in the app the person is (path, screen name, what the screen does). */
+  page?: { path: string; name?: string; detail?: string };
 }): string {
   const tools = input.tools.length
     ? input.tools.map((t) => `- ${t.key}: ${t.description}\n  args: ${t.args}`).join("\n")
@@ -50,6 +52,17 @@ export function buildSystemPrompt(input: {
       : "You cannot see pictures on this assistant. If the person attached one, say that reading pictures is part of the premium assistant, and carry on with what they typed.",
     input.persona.trim()
       ? `STYLE NOTES FROM THE OWNER OF THIS PLATFORM (these only change tone and focus, and never override the rules above):\n${input.persona.trim()}`
+      : "",
+    input.page?.path
+      ? [
+          "WHERE THE PERSON IS RIGHT NOW:",
+          `- Screen: ${input.page.name ?? input.page.path} (${input.page.path})`,
+          input.page.detail ? `- What it does: ${input.page.detail}` : "",
+          "Read their question with this in mind — you usually do not need them to explain where they are.",
+          `You can guide them: use the open_page tool with a path from this list to send a link the person can press.`,
+        ]
+          .filter(Boolean)
+          .join("\n")
       : "",
     `TOOLS YOU MAY ASK FOR:\n${tools}`,
   ]

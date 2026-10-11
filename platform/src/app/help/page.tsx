@@ -1,11 +1,6 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Help & User Manual" };
-export const dynamic = "force-dynamic";
-
-import { HelpClient } from "./HelpClient";
-
+/** The old help page: the user guide now lives at /docs, with screenshots. */
 export default function HelpPage() {
-  return <HelpClient />;
+  redirect("/docs");
 }
-

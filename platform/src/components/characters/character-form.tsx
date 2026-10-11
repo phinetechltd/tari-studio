@@ -2,8 +2,9 @@
 
 import { ImagePlus, LoaderIcon, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { AiPicturesPanel } from "@/components/ai-pictures-panel";
 import { callApi } from "@/components/landing/order-events";
 import { INPUT_IMAGE_HELP, INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
 
@@ -42,6 +43,10 @@ export function CharacterForm({ initial, brands }: { initial: CharacterFormValue
   const [fields, setFields] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const creating = !v.id;
+  // Pictures come from the server: follow them when the page refreshes (an upload, or an AI picture landing).
+  useEffect(() => {
+    setV((s) => ({ ...s, images: initial.images }));
+  }, [initial.images]);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -160,6 +165,17 @@ export function CharacterForm({ initial, brands }: { initial: CharacterFormValue
           <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" multiple className="sr-only" onChange={(e) => setPicked(Array.from(e.target.files ?? []))} />
         </label>
         <p className="mt-1 text-xs text-muted">{INPUT_IMAGE_HELP} At most {INPUT_IMAGE_LIMITS.perItem} per character. Front-on, well-lit photos work best.</p>
+        {!creating && (
+          <div className="mt-3">
+            <AiPicturesPanel
+              endpoint={`/api/characters/${v.id}/ai-pictures`}
+              kind="character"
+              hasPictures={v.images.length > 0}
+              room={INPUT_IMAGE_LIMITS.perItem - v.images.length}
+              placeholder={`${v.name || "The character"} smiling at a market stall, head and shoulders, soft daylight`}
+            />
+          </div>
+        )}
       </div>
 
       {error && <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">{error}</p>}

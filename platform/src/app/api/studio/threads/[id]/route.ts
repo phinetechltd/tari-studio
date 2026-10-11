@@ -8,7 +8,7 @@ import { ownedThread, threadDetail } from "@/server/studio";
 export const dynamic = "force-dynamic";
 
 export const GET = handler<{ id: string }>({ permission: "ai:generate" }, async ({ principal, params }) => {
-  return threadDetail(orgIdOf(principal), params.id);
+  return threadDetail(orgIdOf(principal), params.id, principal.userId);
 });
 
 const patch = z.object({

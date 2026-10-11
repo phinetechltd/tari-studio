@@ -43,6 +43,13 @@ export const ASSISTANT_TOOLS = [
     defaultPaidOnly: false,
   },
   {
+    key: "open_page",
+    label: "Send a link",
+    kind: "LINK",
+    description: "Offers a button that opens a screen of the app (for example the Studio, Social or a settings page), to guide the person through the system.",
+    defaultPaidOnly: false,
+  },
+  {
     key: "update_brand",
     label: "Fill in a brand",
     kind: "PROPOSE",

@@ -527,6 +527,8 @@ export async function runAutopilot(autopilotId: string, slot: string, manual = f
         productId: resolved.productId ?? null,
         startImage: mode === "video" ? (resolved.startImage ?? null) : null,
       },
+      // The prompt director starts from the autopilot's own words, like a Studio request.
+      userPrompt: ownWords,
     });
     await db.autopilotRun.update({ where: { id: run.id }, data: { status: "GENERATING", assetId: asset.id, creditsSpent: asset.tokensCharged } });
     await db.autopilot.update({ where: { id: a.id }, data: { rotation: { increment: 1 }, lastRunAt: now } });

@@ -9,60 +9,63 @@ datasource db {
 
 /// A tenant: one agency. Everything else hangs off this.
 model Organization {
-  id               String               @id @default(cuid())
-  name             String
-  slug             String               @unique
+  id                 String               @id @default(cuid())
+  name               String
+  slug               String               @unique
   /// ACTIVE | SUSPENDED — a suspended tenant loses access even with a live token
-  status           String               @default("ACTIVE")
+  status             String               @default("ACTIVE")
   /// TRIAL | STARTER | GROWTH | PRO | INTERNAL — see src/lib/limits.ts
-  plan             String               @default("TRIAL")
+  plan               String               @default("TRIAL")
   /// Per-organisation overrides of the plan's limits, e.g. {"brands": 12}
-  limitsOverride   Json?
+  limitsOverride     Json?
   /// IANA zone. Timestamps are stored UTC and shown in this zone.
-  timezone         String               @default("Africa/Nairobi")
+  timezone           String               @default("Africa/Nairobi")
   /// The getting-started wizard: {"seenAt": ISO, "dismissed": bool, "skipped": [step]} (src/server/setup.ts)
-  setupState       Json?
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  aiUsage          AiUsage[]
-  auditLogs        AuditLog[]
-  brands           Brand[]
-  campaigns        Campaign[]
-  catalogueItems   CatalogueItem[]
-  submissions      ContentSubmission[]
-  tasks            ContentTask[]
-  documentCounters DocumentCounter[]
-  generatedAssets  GeneratedAsset[]
-  invites          Invite[]
-  memberships      Membership[]
-  notifications    Notification[]
-  modules          OrganizationModule[]
-  contentPosts     Post[]
-  settings         Setting[]
-  channels         SocialChannel[]
-  posts            SocialPost[]
-  links            TrackedLink[]
-  webhookEvents    WebhookEvent[]
-  orders           Order[]
-  paymentIntents   PaymentIntent[]
-  tokenBalances    TokenBalance[]
-  tokenLedger      TokenLedger[]
-  studioThreads    StudioThread[]
-  studioMessages   StudioMessage[]
-  contacts         Contact[]
-  conversations    Conversation[]
-  messages         Message[]
-  automations      Automation[]
-  automationRuns   AutomationRun[]
-  subscription     Subscription?
-  templates        Template[]
-  externalAccounts ExternalAccount[]
-  characters       Character[]
-  autopilots       Autopilot[]
-  autopilotRuns    AutopilotRun[]
-  assistantThreads AssistantThread[]
-  blogCategories   BlogCategory[]
-  blogPosts        BlogPost[]
+  setupState         Json?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  aiUsage            AiUsage[]
+  auditLogs          AuditLog[]
+  brands             Brand[]
+  campaigns          Campaign[]
+  catalogueItems     CatalogueItem[]
+  submissions        ContentSubmission[]
+  tasks              ContentTask[]
+  documentCounters   DocumentCounter[]
+  generatedAssets    GeneratedAsset[]
+  invites            Invite[]
+  memberships        Membership[]
+  notifications      Notification[]
+  modules            OrganizationModule[]
+  contentPosts       Post[]
+  settings           Setting[]
+  channels           SocialChannel[]
+  posts              SocialPost[]
+  links              TrackedLink[]
+  webhookEvents      WebhookEvent[]
+  orders             Order[]
+  paymentIntents     PaymentIntent[]
+  tokenBalances      TokenBalance[]
+  tokenLedger        TokenLedger[]
+  studioThreads      StudioThread[]
+  studioMessages     StudioMessage[]
+  contacts           Contact[]
+  conversations      Conversation[]
+  messages           Message[]
+  automations        Automation[]
+  automationRuns     AutomationRun[]
+  subscription       Subscription?
+  templates          Template[]
+  externalAccounts   ExternalAccount[]
+  characters         Character[]
+  autopilots         Autopilot[]
+  autopilotRuns      AutopilotRun[]
+  assistantThreads   AssistantThread[]
+  blogCategories     BlogCategory[]
+  blogPosts          BlogPost[]
+  generationFeedback GenerationFeedback[]
+  brandMemoryNotes   BrandMemoryNote[]
+  studioAttachments  StudioAttachment[]
 }
 
 /// The licensing gate: a module the tenant has bought. Read on every request,
@@ -139,6 +142,8 @@ model User {
   dashboard               UserDashboard?
   studioThreads           StudioThread[]           @relation("StudioThreadCreator")
   blogPosts               BlogPost[]               @relation("BlogAuthor")
+  generationFeedback      GenerationFeedback[]
+  brandMemoryNotes        BrandMemoryNote[]        @relation("BrandMemoryNoteAuthor")
 }
 
 model Membership {
@@ -416,6 +421,7 @@ model Brand {
   contacts        Contact[]
   automations     Automation[]
   characters      Character[]
+  memoryNotes     BrandMemoryNote[]
 
   @@unique([organizationId, slug])
   @@unique([organizationId, brandNumber])
@@ -805,11 +811,11 @@ model WebhookEvent {
 /// Tracks an AI content generation job from Higgsfield.
 /// Status flow: DRAFT → GENERATING → READY (or FAILED)
 model GeneratedAsset {
-  id                   String              @id @default(cuid())
+  id                   String               @id @default(cuid())
   organizationId       String
   brandId              String?
   /// DRAFT | GENERATING | READY | FAILED
-  status               String              @default("DRAFT")
+  status               String               @default("DRAFT")
   /// IMAGE | VIDEO
   mediaType            String
   /// Higgsfield endpoint used, e.g. 'flux-pro/kontext/max/text-to-image'
@@ -826,19 +832,19 @@ model GeneratedAsset {
   mimeType             String?
   /// Key-value extras from the generation API response
   metadata             Json?
-  requestId            String              @unique
+  requestId            String               @unique
   /// Higgsfield request_id for status polling
   externalRequestId    String?
   /// Who created this generation
   createdById          String
   /// When the user initiated generation
-  createdAt            DateTime            @default(now())
+  createdAt            DateTime             @default(now())
   /// When status became READY (asset available)
   readyAt              DateTime?
   /// When the generation failed
   failedAt             DateTime?
   /// Download count
-  downloadCount        Int                 @default(0)
+  downloadCount        Int                  @default(0)
   /// When the asset was last downloaded
   lastDownloadedAt     DateTime?
   /// Clip length requested, in seconds (video only)
@@ -849,9 +855,9 @@ model GeneratedAsset {
   resolution           String?
   /// Credits debited for this generation (0 for an INTERNAL-plan organisation).
   /// Rows made before 2 Oct 2026 hold image/video *tokens* here.
-  tokensCharged        Int                 @default(0)
+  tokensCharged        Int                  @default(0)
   /// Pinned to the public landing page by a platform admin
-  showcase             Boolean             @default(false)
+  showcase             Boolean              @default(false)
   showcaseTitle        String?
   showcasedAt          DateTime?
   /// The public order this generation fulfils, when it does
@@ -874,16 +880,17 @@ model GeneratedAsset {
   providerMilliCredits Int?
   /// The same in USD micro-units (1 000 000 = US$1), when the provider says
   providerUsdMicros    Int?
-  updatedAt            DateTime            @default(now()) @updatedAt
-  order                Order?              @relation(fields: [orderId], references: [id], onDelete: SetNull)
-  campaign             Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  thread               StudioThread?       @relation(fields: [threadId], references: [id], onDelete: SetNull)
-  parent               GeneratedAsset?     @relation("AssetLineage", fields: [parentAssetId], references: [id], onDelete: SetNull)
-  children             GeneratedAsset[]    @relation("AssetLineage")
+  updatedAt            DateTime             @default(now()) @updatedAt
+  order                Order?               @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  campaign             Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  thread               StudioThread?        @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  parent               GeneratedAsset?      @relation("AssetLineage", fields: [parentAssetId], references: [id], onDelete: SetNull)
+  children             GeneratedAsset[]     @relation("AssetLineage")
   submissions          ContentSubmission[]
-  brand                Brand?              @relation(fields: [brandId], references: [id])
-  creator              User                @relation("AssetCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand                Brand?               @relation(fields: [brandId], references: [id])
+  creator              User                 @relation("AssetCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  organization         Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feedback             GenerationFeedback[]
 
   @@index([organizationId])
   @@index([brandId])
@@ -1376,20 +1383,25 @@ model Subscription {
 
 /// A Video Studio project: one chat thread and the clips made in it.
 model StudioThread {
-  id             String           @id @default(cuid())
+  id             String             @id @default(cuid())
   organizationId String
   createdById    String
   title          String
   /// Set when the project produces a public order; its generations are attached to that order
   orderId        String?
   archivedAt     DateTime?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  creator        User             @relation("StudioThreadCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  order          Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The pickers and Studio choices last used in this project, restored when it is opened again
+  context        Json?
+  /// What the prompt director noted as decided so far in this project (setting, look, changes asked for)
+  memory         String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator        User               @relation("StudioThreadCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  order          Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
   messages       StudioMessage[]
   assets         GeneratedAsset[]
+  attachments    StudioAttachment[]
 
   @@index([organizationId, archivedAt, updatedAt])
   @@index([orderId])
@@ -1955,14 +1967,18 @@ model AuthToken {
 
 /// A conversation with the in-app assistant (src/server/assistant.ts). Belongs to one person in one team.
 model AssistantThread {
-  id             String             @id @default(cuid())
-  organizationId String
-  userId         String
-  title          String             @default("New chat")
-  createdAt      DateTime           @default(now())
-  updatedAt      DateTime           @updatedAt
-  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  messages       AssistantMessage[]
+  id               String             @id @default(cuid())
+  organizationId   String
+  userId           String
+  title            String             @default("New chat")
+  /// A rolling summary of the messages older than the ones sent to the model each turn
+  summary          String?
+  /// The newest message the summary covers (by createdAt)
+  summaryThroughAt DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages         AssistantMessage[]
 
   @@index([organizationId, userId, updatedAt])
 }
@@ -2068,4 +2084,67 @@ model BlogPost {
   @@unique([organizationId, slug])
   @@index([organizationId, status, publishedAt])
   @@index([categoryId])
+}
+
+/// What a person thought of a finished image or video. It teaches the Studio about the brand (BrandMemoryNote).
+model GenerationFeedback {
+  id             String         @id @default(cuid())
+  organizationId String
+  assetId        String
+  userId         String
+  /// UP | DOWN, or null when the person only kept it
+  rating         String?
+  /// Short reasons picked in the Studio (src/lib/studio-feedback.ts)
+  reasons        String[]       @default([])
+  /// Kept as a favourite
+  kept           Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  asset          GeneratedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, userId])
+  @@index([organizationId, createdAt])
+}
+
+/// One thing the Studio keeps in mind for a brand's images and videos. LEARNED notes are rewritten from feedback; MANUAL ones are the team's own and never changed by the Studio.
+model BrandMemoryNote {
+  id             String       @id @default(cuid())
+  organizationId String
+  brandId        String
+  text           String
+  /// LEARNED | MANUAL
+  source         String       @default("MANUAL")
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand          Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation("BrandMemoryNoteAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([brandId, source])
+  @@index([organizationId])
+}
+
+/// A file attached to a Studio message (a picture, an MP4 clip or a WAV): sent to the model as a reference.
+model StudioAttachment {
+  id              String       @id @default(cuid())
+  organizationId  String
+  threadId        String
+  createdById     String
+  /// IMAGE | VIDEO | AUDIO
+  kind            String
+  name            String
+  storageKey      String
+  mimeType        String
+  bytes           Int
+  /// For clips and audio, read from the file (references total 30 seconds at most)
+  durationSeconds Float?
+  createdAt       DateTime     @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  thread          StudioThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([organizationId])
 }

@@ -27,6 +27,8 @@ const GUIDE_FIELDS = [
   { key: "dos", label: "Always", placeholder: "Mention it is locally made. Use the price.", rows: 2 },
   { key: "donts", label: "Never", placeholder: "No slang. No discounts we have not announced.", rows: 2 },
   { key: "colors", label: "Brand colours", placeholder: "Deep green and gold", rows: 1 },
+  { key: "audience", label: "Who the brand speaks to", placeholder: "Young families in Nairobi estates who shop on WhatsApp", rows: 2 },
+  { key: "visualStyle", label: "Look of pictures and videos", placeholder: "Bright natural light, real kitchens, warm and uncluttered", rows: 2 },
 ] as const;
 
 export function EditBrandForm({ brandId }: { brandId: string }) {

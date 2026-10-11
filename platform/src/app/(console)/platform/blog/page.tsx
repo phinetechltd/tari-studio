@@ -4,8 +4,7 @@ import Link from "next/link";
 
 import { PostRowActions } from "@/components/blog/post-row-actions";
 import { Badge, EmptyState, PageHeader, formatDate } from "@/components/ui";
-import { can } from "@/lib/rbac";
-import { requirePermission } from "@/lib/session";
+import { requirePlatform } from "@/lib/session";
 import { listCategories, listPosts } from "@/server/blog";
 
 export const metadata: Metadata = { title: "Blog" };
@@ -16,11 +15,11 @@ const chip = (on: boolean) =>
 
 const STATUS_TONE: Record<string, "success" | "warning" | "neutral"> = { PUBLISHED: "success", DRAFT: "warning", ARCHIVED: "neutral" };
 
-/** The agency's blog: write or AI-draft posts, then publish them to the public site. */
+/** The public blog, written by platform admins: write or AI-draft posts, then publish them to the site. */
 export default async function BlogPage({ searchParams }: { searchParams: Promise<{ status?: string; category?: string; q?: string }> }) {
-  const { principal } = await requirePermission("blog:read");
+  const { principal } = await requirePlatform();
   const { status, category, q } = await searchParams;
-  const canWrite = can(principal, "blog:write");
+  const canWrite = true;
   const [posts, categories] = await Promise.all([
     listPosts(principal, { status, categoryId: category, q: q?.slice(0, 80) }),
     listCategories(principal),
@@ -30,7 +29,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
     const next = { status, category, q, ...over };
     for (const [k, v] of Object.entries(next)) if (v) p.set(k, v);
     const s = p.toString();
-    return `/app/blog${s ? `?${s}` : ""}`;
+    return `/platform/blog${s ? `?${s}` : ""}`;
   };
 
   return (
@@ -41,10 +40,10 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
         actions={
           canWrite ? (
             <div className="flex items-center gap-2">
-              <Link href="/app/blog/categories" className="btn-quiet">
+              <Link href="/platform/blog/categories" className="btn-quiet">
                 <FolderCog className="h-4 w-4" /> Categories
               </Link>
-              <Link href="/app/blog/new" className="btn-primary">
+              <Link href="/platform/blog/new" className="btn-primary">
                 <Plus className="h-4 w-4" /> New post
               </Link>
             </div>
@@ -77,7 +76,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
       {posts.length === 0 ? (
         <EmptyState
           title={status || category || q ? "No posts match" : "No posts yet"}
-          action={!status && !category && !q && canWrite ? <Link href="/app/blog/new" className="btn-primary">Write your first post</Link> : undefined}
+          action={!status && !category && !q && canWrite ? <Link href="/platform/blog/new" className="btn-primary">Write your first post</Link> : undefined}
         >
           {status || category || q ? "Try another filter." : "Draft one with AI in a minute, or write it yourself."}
         </EmptyState>
@@ -86,7 +85,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
           {posts.map((post) => (
             <li key={post.id} className="card flex flex-wrap items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
-                <Link href={`/app/blog/${post.id}`} className="block truncate font-semibold text-ink hover:text-primary">
+                <Link href={`/platform/blog/${post.id}`} className="block truncate font-semibold text-ink hover:text-primary">
                   {post.title}
                 </Link>
                 <p className="mt-0.5 truncate text-sm text-muted">

@@ -39,7 +39,7 @@ export function ConnectForms(props: {
         </select>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 [&>*]:min-w-0">
         <section className="panel p-6" aria-labelledby="fb">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#1877F2]/20 text-[#6ea8ff]">
             <Share2 className="h-5 w-5" />

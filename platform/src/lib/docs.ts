@@ -1,0 +1,383 @@
+/**
+ * The user guide at /docs: one entry per guide, each a list of sections with a
+ * Markdown body (the blog's subset: headings, lists, bold, links, code) and an
+ * optional screenshot from public/docs/.
+ *
+ * Screenshots are taken from a local copy with the demo data by
+ * `node scripts/docs-screenshots.mjs` (see the file for how). Retake them when
+ * a screen changes; the file names below are what the script writes.
+ */
+
+export interface DocShot {
+  src: string;
+  alt: string;
+  caption?: string;
+}
+
+export interface DocSection {
+  heading: string;
+  body: string;
+  shot?: DocShot;
+}
+
+export interface DocGuide {
+  slug: string;
+  title: string;
+  summary: string;
+  group: "Start here" | "Make ads" | "Publish and sell" | "Your account" | "Platform admins";
+  sections: DocSection[];
+}
+
+const shot = (name: string, alt: string, caption?: string): DocShot => ({ src: `/docs/${name}.png`, alt, caption });
+
+export const DOC_GROUPS: DocGuide["group"][] = ["Start here", "Make ads", "Publish and sell", "Your account", "Platform admins"];
+
+export const DOC_GUIDES: DocGuide[] = [
+  {
+    slug: "getting-started",
+    title: "Getting started",
+    summary: "Create your account, add your brand and make your first ad.",
+    group: "Start here",
+    sections: [
+      {
+        heading: "Create an account",
+        body: `Open **Create an account** from the home page. Enter your name, work email and a password, then confirm your email from the link we send.
+
+Every account has a team (an organisation). You can invite colleagues later under **Team**, and belong to more than one team.`,
+        shot: shot("signup", "The sign-up page"),
+      },
+      {
+        heading: "Your home page",
+        body: `After signing in you land on **Home**. From here you can:
+
+- type an idea into the prompt bar and open it in the Studio
+- see your credits, link clicks, new leads and unread conversations
+- jump back into recent creations
+- see anything that needs your attention, like a failed post
+
+The menu on the left groups everything by **Create**, **Publish**, **Manage** and **Account**. On a phone it opens from the menu button.`,
+        shot: shot("home", "The home dashboard with the prompt bar, credits and recent creations"),
+      },
+      {
+        heading: "Add your brand first",
+        body: `Open **Brands** and add your brand: name, slogan, colours, tone of voice, who you sell to, your visual style, and anything the ads must always or never do.
+
+The Studio's AI director reads all of it before every generation, so a few good lines here make every ad more on-brand.`,
+      },
+      {
+        heading: "Make your first ad",
+        body: `Open the **Studio**, pick your brand in the bar above the chat, and describe the ad. You will see a quote with the credits before anything is made. Read [The Studio](/docs/studio) next.`,
+      },
+    ],
+  },
+  {
+    slug: "studio",
+    title: "The Studio",
+    summary: "Describe an ad, read the quote, generate, then improve or reuse the result.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Describe what you want",
+        body: `Type an idea in plain words, for example *"a tenant tops up a prepaid meter with M-Pesa, 10 seconds, vertical"*. Say how long and which shape if you know; otherwise the Studio picks sensible defaults.
+
+Commands start with a slash. Type \`/\` to see them:
+
+- \`/video\` a clip from a description (4 to 30 seconds)
+- \`/image\` a still image
+- \`/animate\` bring a finished image from this project to life
+- \`/extend\` continue the last finished clip
+- \`/script\` a timed ad script to read first (free)
+- \`/quote\` captions, voice-over and music, priced on request
+
+Use the bar above the chat to pick a **brand**, **product**, **characters**, **template** and **campaign**. A project remembers them, so you only pick once.`,
+      },
+      {
+        heading: "Read the quote",
+        body: `The Studio answers with a quote: what will be made, how long, which shape, which model, and the credits it uses. Nothing is charged yet.
+
+On the quote you can:
+
+- switch between **Video** and **Image**
+- pick the **model**, for example *AK1 (African Kontent 1)*
+- change the **length** and **shape**
+- open **Look and feel** to choose a style, shot, camera move, platform, language and things to leave out
+- tick **Use my exact words** to skip the AI director
+
+Press **Generate** when you are happy. If you are short of credits, the button offers a top-up instead.`,
+        shot: shot("studio-quote", "A Studio quote with the model, length, shape, look and feel, and credits"),
+      },
+      {
+        heading: "The AI director",
+        body: `Before your request reaches the model, the AI director rewrites it into a detailed production prompt using your brand, product, characters, template, choices and what the Studio has learned about your brand. It is free and takes up to a minute while the generation starts.
+
+Open **Prompt we sent** on any result to see exactly what the model received, copy it, or start a new request from it.`,
+      },
+      {
+        heading: "Results",
+        body: `Videos take a few minutes and images under a minute. You can leave the page; the result appears when it is ready. Under each result:
+
+- **Download** the file
+- **Animate** an image, or **Extend** a clip
+- **Improve** it: tap ideas or write what to change, and get a new quote
+- **Another take** with the same settings
+- **Make this automatic** to set up Autopilot from it
+- rate it with a thumbs up or down and a reason, and **Keep** your favourites
+
+If a generation fails, its credits go back to your wallet automatically.`,
+        shot: shot("studio-result", "A finished result with download, improve, feedback and the prompt that was sent"),
+      },
+    ],
+  },
+  {
+    slug: "african-kontent-models",
+    title: "AK1 and AK2: African Kontent models",
+    summary: "When to use AK1 or AK2, and how to set the language of speech and on-screen words.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Two models, two styles",
+        body: `**AK1 (African Kontent 1)** runs on Wan 3.0 and makes grounded, documentary-style video: real homes, shops and streets, natural daylight, candid people. Use it for true-story ads, testimonials and before-and-after scenes. 2 to 30 seconds, with sound.
+
+**AK2 (African Kontent 2)** runs on Seedance 2.5 and makes vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing. Use it for launches and scroll-stopping social spots. 4 to 30 seconds, with sound; it can also change a clip you attach or continue a finished one.
+
+For both, the AI director adds African scenes, people, language and accents to your request.`,
+      },
+      {
+        heading: "Pick the model on a quote",
+        body: `On any video quote, open **Model** and choose *AK1 (African Kontent 1)* or *AK2 (African Kontent 2)*. The length adjusts to what the model makes, and the credits update. The quote names the model before you generate.`,
+        shot: shot("studio-ak-model", "A video quote set to the AK1 model with the language set to Kiswahili and English"),
+      },
+      {
+        heading: "Choose the language",
+        body: `Open **Look and feel** on the quote and set **Language of speech and on-screen words**:
+
+- English (Kenyan)
+- Kiswahili
+- Kiswahili and English (Kenyan mix)
+- English (international)
+- French
+- Chinese (Mandarin)
+
+Every spoken line, the voice-over and every word on screen follow it. Brand names, prices, phone numbers and web addresses stay exactly as you typed them. Left empty, the director uses English as Kenyans speak it, or the language you wrote your idea in.`,
+      },
+    ],
+  },
+  {
+    slug: "scripts",
+    title: "Scripts with /script",
+    summary: "Have the AI director write a timed ad script, correct any word, then make the video.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Ask for a script",
+        body: `Type \`/script\`, the length and what the ad is about:
+
+> /script 30 seconds: a landlord struggles with one shared meter, then sub-meters give every tenant their own units
+
+Scripts are free and take about a minute. A **Writing the script** card shows while the director works; you can keep working in the meantime. The script uses the brand, product, characters and language you picked.`,
+      },
+      {
+        heading: "Read and edit it",
+        body: `The script arrives as timed scenes. Each scene shows what we see, who speaks and their line, any voice-over, the sound, and the **words on screen**.
+
+Press **Edit words** to change any of it. Check on-screen words letter by letter: prices, phone numbers and web addresses must be exactly right. Press **Copy** to share the script with your team.`,
+        shot: shot("studio-script", "A script card with timed scenes, dialogue, voice-over and on-screen words"),
+      },
+      {
+        heading: "Make the video",
+        body: `Press **Make this video**. You get a normal quote whose length follows the script; pick AK1 or AK2 and the language, check the credits, and press **Generate**. The director uses your approved script exactly as written.
+
+When the video is ready, open **Script** under it to see what it was made from. A video you make without a script also gets one: the director writes it first and keeps it with the result.`,
+      },
+    ],
+  },
+  {
+    slug: "attachments",
+    title: "Attach photos, clips and audio",
+    summary: "Use your own pictures, an MP4 clip or WAV audio; the Studio picks the right kind of generation.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Attach files",
+        body: `Press the **paperclip** in the Studio's message box and choose files:
+
+- pictures: PNG, JPEG or WebP, up to 10 MB each
+- clips: MP4, up to 100 MB and 30 seconds
+- audio: WAV, up to 20 MB and 30 seconds
+
+Up to 10 files per message; clips together and audio together can each add up to 30 seconds. Each file appears as a chip you can remove before sending. Other formats (MOV, MP3) are refused: export as MP4 or WAV first.`,
+        shot: shot("studio-attachments", "The Studio message box with attached picture and audio chips"),
+      },
+      {
+        heading: "How the files are used",
+        body: `Send your message and the quote says how the files will be used:
+
+- **a picture, with pictures attached**: *Image from your pictures*, keeping the faces and products in them
+- **a video, with a clip attached**: *Change your video*, at the clip's own length
+- **a video, with one picture**: the picture is the **first frame**
+- **a video, with several pictures or audio**: *Video from your references*
+
+Switch the quote between Image and Video and the files are re-routed. If the chosen model takes fewer files than you attached, the quote says which are used.`,
+        shot: shot("studio-route", "A quote showing attached files and the note on how they will be used"),
+      },
+    ],
+  },
+  {
+    slug: "brands-and-memory",
+    title: "Brands and brand memory",
+    summary: "Set up a brand once; the Studio learns what works from your feedback.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Brand details",
+        body: `Under **Brands**, each brand holds its name, slogan, colours, tone of voice, audience, visual style, and what ads must always and never do. A product brings its brand along when you pick it in the Studio.`,
+      },
+      {
+        heading: "What the Studio has learned",
+        body: `When you rate results with a thumbs up or down and a reason (for example *"off-brand colours"* or *"love the lighting"*), or press **Keep**, the Studio rewrites a few short notes about the brand a few minutes later. The AI director reads them on every request.
+
+Open the brand's page to see **What the Studio has learned**. You can add your own notes, edit or delete any note, or **Forget all**. Your own notes are never changed by the Studio. Another team can never see your brand's notes.`,
+        shot: shot("brand-memory", "A brand page with the notes the Studio has learned"),
+      },
+    ],
+  },
+  {
+    slug: "characters-and-templates",
+    title: "Characters, templates and AI pictures",
+    summary: "Keep a person or a look consistent, and make their pictures with AI after seeing the cost.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "Characters",
+        body: `Under **Characters**, add a person or mascot with a specific description of how they look and act, and up to six pictures. Pick them in the Studio and their description goes into the prompt.`,
+      },
+      {
+        heading: "Make pictures with AI",
+        body: `On a character, or on one of your templates, press **Make pictures with AI**:
+
+1. Describe the picture.
+2. Choose how many (1 to 4), the shape, and the language of any words in it.
+3. For a character with pictures, leave **Keep this character's look** ticked: the current pictures guide the new ones so the face stays the same.
+4. Press **See the cost**. You see the credits, your balance and the model.
+5. Press **Accept and make**, or **Cancel**. Nothing is charged before you accept.
+
+Finished pictures are added automatically: up to 6 per character and 24 per template. Your plan may make one at a time; the cost box says so.`,
+        shot: shot("character-ai-pictures", "Making a character's pictures with AI, with the cost shown before accepting"),
+      },
+      {
+        heading: "Templates",
+        body: `Templates are reusable looks your team starts from. A template's text can include slots like \`{{brand}}\`, \`{{product}}\` and \`{{idea}}\` that fill in from what you pick in the Studio. Keep a template private to your team or share it publicly once its pictures are yours to share.`,
+      },
+    ],
+  },
+  {
+    slug: "publishing",
+    title: "Publishing to social media",
+    summary: "Connect Facebook, Instagram and TikTok, and schedule posts with tracked links.",
+    group: "Publish and sell",
+    sections: [
+      {
+        heading: "Connect your accounts",
+        body: `Open **Social** and connect your Facebook page, Instagram business account and TikTok. Connections belong to your team; reconnect any time a platform asks you to.`,
+        shot: shot("social", "The Social page with connected accounts"),
+      },
+      {
+        heading: "Schedule a post",
+        body: `Pick a finished image or video from the **Library**, write or generate the caption, choose the accounts and a time, and add a tracked WhatsApp link so you can see which post brought each lead. Posts that fail show up under **Needs attention** on your home page.`,
+      },
+    ],
+  },
+  {
+    slug: "whatsapp-and-leads",
+    title: "WhatsApp, inbox and leads",
+    summary: "Answer every message quickly and see which ad brought the customer.",
+    group: "Publish and sell",
+    sections: [
+      {
+        heading: "Inbox",
+        body: `The **Inbox** keeps every conversation in one place for the team, with the lead and the ad it came from.`,
+        shot: shot("inbox", "The shared inbox"),
+      },
+      {
+        heading: "Automations",
+        body: `**Automations** answer WhatsApp messages in seconds from your catalogue and the answers you approve. Your team picks up the conversation in the inbox.`,
+        shot: shot("automations", "Automation rules for WhatsApp replies"),
+      },
+      {
+        heading: "Tracked links and leads",
+        body: `Every tracked \`wa.me\` link carries a reference code. When someone taps it, the click is counted and the person appears under **Leads** with the post or campaign that brought them.`,
+      },
+    ],
+  },
+  {
+    slug: "autopilot",
+    title: "Autopilot",
+    summary: "A product post on a schedule, approved by you before it goes out.",
+    group: "Publish and sell",
+    sections: [
+      {
+        heading: "Set it up",
+        body: `Open **Autopilot** and choose a product, a schedule (for example every Friday), the accounts and the style. You can also start from a result you like: **Make this automatic** under any Studio result.
+
+Each run makes the post and waits for you. Approve, reject or tweak it; nothing is published without you.`,
+        shot: shot("autopilot", "The Autopilot page with scheduled product posts"),
+      },
+    ],
+  },
+  {
+    slug: "assistant",
+    title: "The AI assistant",
+    summary: "Ask for help filling in brands, products and characters, or preparing prompts.",
+    group: "Your account",
+    sections: [
+      {
+        heading: "Chat with the assistant",
+        body: `Open **Assistant** from the menu, or the floating button on any page. Ask it to fill in a brand from a photo of your shop sign, set up a product, create a character or prepare a prompt for the Studio. You can attach pictures to a message.
+
+The assistant never saves anything on its own: when it wants to change something it shows a proposal, and you press **Apply** or dismiss it.`,
+        shot: shot("assistant", "The assistant page with a chat and starter suggestions"),
+      },
+    ],
+  },
+  {
+    slug: "credits-and-billing",
+    title: "Credits, plans and billing",
+    summary: "One wallet pays for everything; see the cost before you spend.",
+    group: "Your account",
+    sections: [
+      {
+        heading: "How credits work",
+        body: `Images cost a fixed number of credits; videos cost credits per started block of seconds, at the rate of the model you pick. Every quote shows the credits first. Scripts, the AI director, uploads and brand memory are free. Failed generations are refunded automatically. See [Pricing](/pricing) for today's rates.`,
+      },
+      {
+        heading: "Plans and top-ups",
+        body: `Open **Plan & billing** to choose a plan (monthly credits) or top up. Pay by M-Pesa (a prompt on your phone) or by card, M-Pesa or Apple Pay on Paystack's secure page. Credits never expire.`,
+        shot: shot("billing", "The plan and billing page with the credit balance and top-up options"),
+      },
+    ],
+  },
+  {
+    slug: "admin-guide",
+    title: "For platform admins",
+    summary: "Run the blog, the AI models and prices, and the platform's templates.",
+    group: "Platform admins",
+    sections: [
+      {
+        heading: "The blog",
+        body: `Only platform admins write the blog. Open **Platform admin → Blog** to write a post or draft one with AI, set its category and search details, and publish it to the public blog. Launch posts can be loaded as drafts on the server with \`npm run blog:seed\`.`,
+        shot: shot("platform-blog", "Platform admin blog list with draft posts"),
+      },
+      {
+        heading: "AI models and credits",
+        body: `**Platform admin → AI & credits** lists every model (Soul 2, Seedance 2.5, AK1, AK2, Ideogram 4, Qwen Image 3, and more), their prices in credits and which is the default for each kind of generation. Record Higgsfield top-ups, set alerts and budgets, and enter text-AI prices for models without a list price.`,
+        shot: shot("platform-ai", "Platform admin AI models and credits page"),
+      },
+      {
+        heading: "Templates",
+        body: `**Platform admin → Templates** holds the platform's own templates, shared with every team, and lets you review and hide public templates from teams. Platform templates also have **Make pictures with AI**, paid from your own organisation's credits.`,
+      },
+    ],
+  },
+];
+
+export const docBySlug = (slug: string) => DOC_GUIDES.find((g) => g.slug === slug);

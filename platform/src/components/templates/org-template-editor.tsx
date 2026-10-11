@@ -4,8 +4,11 @@ import { ExternalLink, Globe2, ImagePlus, LoaderIcon, Lock, Trash2 } from "lucid
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { AiPicturesPanel } from "@/components/ai-pictures-panel";
 import { callApi } from "@/components/json-form";
 import { PinterestPicker, type PinChoice } from "@/components/pinterest/pinterest-picker";
+import { RecipeField } from "@/components/templates/recipe-field";
+import { INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
 import { cn } from "@/lib/utils";
 
 export interface OrgTemplateValues {
@@ -134,8 +137,8 @@ export function OrgTemplateEditor({ initial }: { initial: OrgTemplateValues }) {
           </div>
         </div>
         <div>
-          <label className="label" htmlFor="t-hint">Added to every prompt (optional)</label>
-          <textarea id="t-hint" maxLength={600} rows={3} value={v.promptHint} onChange={(e) => set("promptHint", e.target.value)} className="input py-2.5" placeholder="e.g. Warm natural light, bold headline at the top, brand colours" />
+          <label className="label" htmlFor="t-hint">Prompt recipe (optional)</label>
+          <RecipeField id="t-hint" value={v.promptHint} onChange={(text) => set("promptHint", text)} />
         </div>
 
         <fieldset>
@@ -231,6 +234,15 @@ export function OrgTemplateEditor({ initial }: { initial: OrgTemplateValues }) {
               ))}
             </ul>
           )}
+          <div className="mt-4">
+            <AiPicturesPanel
+              endpoint={`/api/templates/${v.id}/ai-pictures`}
+              kind="template"
+              hasPictures={v.images.some((i) => !i.source || i.source.owned)}
+              room={INPUT_IMAGE_LIMITS.perPack - v.images.length}
+              placeholder={`An example ad for "${v.title || "this template"}": a smiling shopkeeper holding the product, warm light, space at the top for a headline`}
+            />
+          </div>
         </section>
 
         <section className="card p-5" aria-labelledby="pinterest">

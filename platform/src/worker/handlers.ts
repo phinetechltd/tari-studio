@@ -6,11 +6,14 @@ import { pruneBuckets } from "@/lib/ratelimit";
 import { db } from "@/lib/db";
 import { aiCreditsSweep } from "@/server/ai-credits";
 import { autopilotTick, finishAutopilotRun, runAutopilot } from "@/server/autopilot";
+import { summariseThread } from "@/server/assistant-memory";
 import { runAutomation } from "@/server/automations";
+import { learnBrandMemory } from "@/server/brand-memory";
 import { pollGeneration, submitGeneration } from "@/server/generation";
 import { deliverNotification } from "@/server/notify";
 import { publishPost } from "@/server/social";
 import { checkTikTokStatus, sweepTikTokComments } from "@/server/tiktok-posting";
+import { writeScriptForMessage } from "@/server/studio";
 import { runBillingSweep } from "@/server/subscriptions";
 
 /**
@@ -64,6 +67,27 @@ export const handlers: Record<string, JobHandler> = {
   /** Sends a generation to the provider (src/server/generation.ts). */
   "content.generate": async (job) => {
     await submitGeneration(assetIdOf(job), job.attempts >= job.maxAttempts);
+  },
+
+  /** Rewrites what the Studio has learned about a brand from recent feedback (src/server/brand-memory.ts). */
+  "brand.memory": async (job) => {
+    const brandId = (job.payload as { brandId?: unknown } | null)?.brandId;
+    if (typeof brandId !== "string") throw new Error(`brand.memory job ${job.id} has no brandId`);
+    await learnBrandMemory(brandId);
+  },
+
+  /** Writes a Studio /script into its message (src/server/studio.ts). */
+  "studio.script": async (job) => {
+    const id = (job.payload as { messageId?: unknown } | null)?.messageId;
+    if (typeof id !== "string") throw new Error(`studio.script job ${job.id} has no messageId`);
+    await writeScriptForMessage(id, job.attempts >= job.maxAttempts);
+  },
+
+  /** Folds old messages of a long assistant chat into its summary (src/server/assistant-memory.ts). */
+  "assistant.summary": async (job) => {
+    const p = job.payload as { threadId?: unknown; limit?: unknown } | null;
+    if (typeof p?.threadId !== "string") throw new Error(`assistant.summary job ${job.id} has no threadId`);
+    await summariseThread(p.threadId, typeof p.limit === "number" ? p.limit : 40);
   },
 
   /** Checks on a submitted generation and finishes, fails or re-schedules it. */

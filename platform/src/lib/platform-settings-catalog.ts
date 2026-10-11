@@ -9,7 +9,7 @@
  * two-factor authentication).
  */
 
-export type PlatformGroup = "ai" | "video" | "social" | "tiktok" | "pinterest" | "mpesa" | "paystack" | "email" | "sms" | "google" | "seo";
+export type PlatformGroup = "ai" | "ai-claude" | "ai-nvidia" | "video" | "social" | "tiktok" | "pinterest" | "mpesa" | "paystack" | "email" | "sms" | "google" | "seo";
 
 export interface PlatformSettingSpec {
   key: string;
@@ -23,7 +23,9 @@ export interface PlatformSettingSpec {
 }
 
 export const PLATFORM_GROUPS: Array<{ id: PlatformGroup; name: string; summary: string }> = [
-  { id: "ai", name: "AI models", summary: "Claude (or NVIDIA) for the Studio chat, captions and WhatsApp replies." },
+  { id: "ai", name: "Active AI provider", summary: "Which AI runs the Studio chat, captions and WhatsApp replies: Claude, NVIDIA, or both (fallback order)." },
+  { id: "ai-claude", name: "Claude (Anthropic)", summary: "The Anthropic key and models for the Claude provider." },
+  { id: "ai-nvidia", name: "NVIDIA NIM", summary: "The NVIDIA key, models and endpoint for the NVIDIA provider." },
   { id: "video", name: "Image & video generation", summary: "Higgsfield renders the ads, reels and posters." },
   { id: "social", name: "Meta: Facebook, Instagram, WhatsApp", summary: "The Meta app behind Facebook Login, publishing and the WhatsApp webhook." },
   { id: "mpesa", name: "M-Pesa (Daraja)", summary: "STK push for orders, plans and credit top-ups." },
@@ -39,7 +41,7 @@ export const PLATFORM_GROUPS: Array<{ id: PlatformGroup; name: string; summary: 
 export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
   {
     key: "AI_PROVIDER",
-    label: "Provider",
+    label: "Active provider",
     group: "ai",
     secret: false,
     options: [
@@ -47,18 +49,45 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
       { value: "nvidia", label: "NVIDIA NIM" },
       { value: "fixtures", label: "Fixtures (development only)" },
     ],
+    help: "The first provider tried. Claude is offered only to the plans you choose in Platform admin → Assistant.",
   },
-  { key: "ANTHROPIC_API_KEY", label: "Anthropic API key", group: "ai", secret: true, placeholder: "sk-ant-api03-…", help: "From console.anthropic.com → API Keys." },
-  { key: "AI_MODEL", label: "Claude model", group: "ai", secret: false, placeholder: "claude-sonnet-5" },
-  { key: "AI_CHEAP_MODEL", label: "Quick-task model", group: "ai", secret: false, placeholder: "claude-haiku-4-5" },
-  { key: "NVIDIA_API_KEY", label: "NVIDIA API key", group: "ai", secret: true, placeholder: "nvapi-…" },
   {
     key: "AI_FALLBACK_CHAIN",
-    label: "Fallback order",
+    label: "Fallback order (both providers)",
     group: "ai",
     secret: false,
-    placeholder: "anthropic:claude-sonnet-5,nvidia:nvidia-nemotron-3-super",
-    help: "Optional. Tried left to right when a provider times out.",
+    placeholder: "nvidia:nvidia/nemotron-3-super-120b-a12b,anthropic:claude-sonnet-5",
+    help: "Optional. Each entry is provider or provider:model, tried left to right when a provider times out. Use this to run NVIDIA first with Claude as the fallback (or the other way).",
+  },
+
+  { key: "ANTHROPIC_API_KEY", label: "Anthropic API key", group: "ai-claude", secret: true, placeholder: "sk-ant-api03-…", help: "From console.anthropic.com → API Keys." },
+  { key: "AI_MODEL", label: "Claude model", group: "ai-claude", secret: false, placeholder: "claude-sonnet-5" },
+  { key: "AI_CHEAP_MODEL", label: "Quick-task model", group: "ai-claude", secret: false, placeholder: "claude-haiku-4-5" },
+
+  { key: "NVIDIA_API_KEY", label: "NVIDIA API key", group: "ai-nvidia", secret: true, placeholder: "nvapi-…", help: "From build.nvidia.com → your account → API keys." },
+  {
+    key: "NVIDIA_MODEL",
+    label: "Chat model",
+    group: "ai-nvidia",
+    secret: false,
+    placeholder: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    help: "The standard-tier model. Kimi K3 (moonshotai/kimi-k3) times out on the trial API; Nemotron models answer in under a second.",
+  },
+  {
+    key: "NVIDIA_QUICK_MODEL",
+    label: "Quick & vision model",
+    group: "ai-nvidia",
+    secret: false,
+    placeholder: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    help: "Used for one-line tasks and for reading images (must understand pictures).",
+  },
+  {
+    key: "NVIDIA_BASE_URL",
+    label: "Endpoint",
+    group: "ai-nvidia",
+    secret: false,
+    placeholder: "https://integrate.api.nvidia.com/v1",
+    help: "Optional. A self-hosted NIM can point here instead of the hosted API.",
   },
 
   {

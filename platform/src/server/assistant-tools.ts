@@ -158,6 +158,70 @@ const improvePrompt: ToolSpec = {
   },
 };
 
+/**
+ * The screens the assistant may send a link to. List pages only — the model
+ * cannot know an id, so detail pages and anything else are refused here.
+ */
+const OPEN_PATHS: ReadonlySet<string> = new Set([
+  "/app",
+  "/content",
+  "/content/assets",
+  "/app/assistant",
+  "/app/social",
+  "/app/inbox",
+  "/app/automations",
+  "/app/autopilot",
+  "/app/autopilot/new",
+  "/app/campaigns",
+  "/app/campaigns/new",
+  "/app/leads",
+  "/app/brands",
+  "/app/brands/new",
+  "/app/characters",
+  "/app/characters/new",
+  "/app/products",
+  "/app/products/new",
+  "/app/templates",
+  "/app/templates/new",
+  "/app/orders",
+  "/app/team",
+  "/app/teams",
+  "/settings",
+  "/billing",
+  "/account",
+  "/security",
+  "/setup",
+]);
+
+const openPageArgs = z.object({
+  path: z
+    .string()
+    .trim()
+    .max(120)
+    .refine((p) => OPEN_PATHS.has(p.split("?")[0]!.replace(/\/+$/, "") || p), "That screen is not one the assistant can open."),
+  label: text(80).optional(),
+});
+
+const openPageTool: ToolSpec = {
+  key: "open_page",
+  description: "Offers a button that opens a screen of the app, to guide the person: the Studio (/content), Social (/app/social), Inbox (/app/inbox), Automations, Autopilot, Campaigns, Leads, Blog, Brands, Characters, Products, Templates, Orders, Team, Settings, Billing. Use it when the next step lives on another screen.",
+  argsHint: '{"path": "/app/social", "label": "Connect your accounts"}',
+  permission: "org:read",
+  kind: "LINK",
+  async propose(_ctx, raw) {
+    const a = openPageArgs.parse(raw);
+    const path = a.path.split("?")[0]!.replace(/\/+$/, "") || a.path;
+    if (!OPEN_PATHS.has(path)) throw new ApiError(422, "VALIDATION_FAILED", "That screen is not one the assistant can open.");
+    return {
+      tool: "open_page",
+      args: { path },
+      kind: "link",
+      summary: `Open ${a.label ?? path}: press to go there.`,
+      href: path,
+    };
+  },
+};
+
 // ── brands ──────────────────────────────────────────────────────────────
 
 const brandFields = z.object({
@@ -400,6 +464,7 @@ export const TOOLS: Record<AssistantToolKey, ToolSpec> = {
   list_products: listProducts,
   list_characters: listCharacters,
   improve_prompt: improvePrompt,
+  open_page: openPageTool,
   update_brand: updateBrandTool,
   create_brand: createBrandTool,
   create_character: createCharacterTool,

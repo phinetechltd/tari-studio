@@ -18,6 +18,7 @@ import {
   type ModelFamily,
 } from "@/lib/generation-models";
 import { isPaidPlan, PricingError, videoCreditsFor, type Pricing } from "@/lib/pricing";
+import { cleanScript, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
 import type { StartImageRef } from "@/lib/studio-context";
 
 import { alertProviderOutOfCredits, claimAlert, recordUsage } from "./ai-credits";
@@ -25,7 +26,10 @@ import { modelByKey, resolveModel } from "./ai-models";
 import { GenerationProviderError, generationProviderFor, providerForRequest } from "./higgsfield";
 import { enqueue } from "./jobs";
 import { notify } from "./notify";
+import { attachGeneratedPicture } from "./picture-attach";
+import { directAssetPrompt } from "./prompt-director";
 import { providerUrlFor } from "./reference-images";
+import { providerUrlsFor, type StoredAttachment } from "./studio-attachments";
 import { saveFromUrl } from "./storage";
 import { refund, spend, wallet } from "./credits";
 import { getPricing } from "./pricing-store";
@@ -67,6 +71,20 @@ export interface GenerationRequest {
   context?: { templateId?: string | null; characterIds?: string[]; brandId?: string | null; productId?: string | null; startImage?: StartImageRef | null } | null;
   /** A catalogue model (AiModel.key); the mode's default when not given */
   modelKey?: string | null;
+  /** The person's own words, before context was added: what the prompt director starts from */
+  userPrompt?: string | null;
+  /** Style, shot, camera, platform, things to avoid, "my exact words" */
+  choices?: StudioChoices | null;
+  /** "Improve": the result being improved and what to change */
+  revision?: { fromAssetId: string; change: string } | null;
+  /** Files the person attached (pictures, clips, audio), sent to the model as references */
+  attachments?: StoredAttachment[];
+  /** A script the person approved; the director writes the prompt from it */
+  script?: VideoScript | null;
+  /** A finished picture is added to this character or template */
+  attachTo?: { kind: "character" | "template"; id: string; platform?: boolean } | null;
+  /** What the picture is for (the director's recipe) */
+  purpose?: "studio" | "character" | "template";
 }
 
 /**
@@ -143,7 +161,16 @@ export async function requestGeneration(
     }
   }
 
-  if (spec.source && !startImage) {
+  const attached = req.attachments ?? [];
+  const attachedImages = attached.filter((a) => a.kind === "IMAGE");
+  const attachedVideos = attached.filter((a) => a.kind === "VIDEO");
+  // An attached picture is the first frame of an animate request; no earlier result is needed.
+  const attachedSource = mode === "animate" && attachedImages.length > 0;
+  if (mode === "edit" && attachedVideos.length === 0) throw new ApiError(422, "VALIDATION_FAILED", "Attach the clip to change.");
+  if ((mode === "image-edit" && attachedImages.length === 0) || (mode === "reference" && attached.length === 0)) {
+    throw new ApiError(422, "VALIDATION_FAILED", `${spec.label} needs the files you attach.`);
+  }
+  if (spec.source && !startImage && !attachedSource) {
     if (!req.parentAssetId) throw new ApiError(422, "VALIDATION_FAILED", `${spec.label} starts from an existing ${spec.source.toLowerCase()}.`);
     const parent = await db.generatedAsset.findFirst({
       where: { id: req.parentAssetId, organizationId: req.organizationId, status: "READY", archivedAt: null },
@@ -156,11 +183,16 @@ export async function requestGeneration(
 
   // Validate the provider body now, so a bad request fails here and not in the worker.
   try {
+    const placeholder = (kind: string) => attached.filter((a) => a.kind === kind).map((_, i) => `https://placeholder.invalid/${kind}/${i}`);
+    const asSource = mode === "edit" ? placeholder("VIDEO").slice(1) : mode === "animate" && attachedSource ? [] : placeholder("VIDEO");
     buildModelInput(model.family, mode, {
       prompt,
       seconds: req.seconds,
       aspectRatio: req.aspectRatio,
-      sourceUrl: spec.source ? "https://placeholder.invalid/source" : undefined,
+      sourceUrl: spec.source || mode === "edit" ? "https://placeholder.invalid/source" : undefined,
+      imageUrls: mode === "animate" ? [] : placeholder("IMAGE"),
+      videoUrls: asSource,
+      audioUrls: placeholder("AUDIO"),
     });
   } catch (e) {
     throw new ApiError(422, "VALIDATION_FAILED", (e as Error).message);
@@ -192,6 +224,15 @@ export async function requestGeneration(
           ...(req.context?.brandId ? { brandId: req.context.brandId } : {}),
           ...(req.context?.productId ? { productId: req.context.productId } : {}),
           ...(startImage ? { startImage: { source: startImage.source, id: startImage.id } } : {}),
+          ...(req.userPrompt?.trim() ? { userPrompt: req.userPrompt.trim().slice(0, 2000) } : {}),
+          ...(req.choices && Object.values(req.choices).some((v) => v !== null && v !== undefined && v !== "" && v !== false)
+            ? { choices: JSON.parse(JSON.stringify(req.choices)) as Prisma.InputJsonObject }
+            : {}),
+          ...(req.revision ? { revision: { fromAssetId: req.revision.fromAssetId, change: req.revision.change.slice(0, 500) } } : {}),
+          ...(attached.length ? { attachments: attached.map((a) => ({ key: a.key, mimeType: a.mimeType, kind: a.kind, durationSeconds: a.durationSeconds ?? null })) } : {}),
+          ...(req.script ? { script: JSON.parse(JSON.stringify(req.script)) as Prisma.InputJsonObject } : {}),
+          ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}) } } : {}),
+          ...(req.purpose && req.purpose !== "studio" ? { purpose: req.purpose } : {}),
         } satisfies Prisma.InputJsonValue,
       },
     });
@@ -332,13 +373,33 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
     if (meta.startImage && !sourceUrl) {
       sourceUrl = await providerUrlFor(asset.organizationId, meta.startImage, meta, provider);
     }
+    // Attached files go to the provider first; each kind lands in the field its endpoint documents.
+    let refs = { images: [] as string[], videos: [] as string[], audios: [] as string[] };
+    const attached = (meta as { attachments?: StoredAttachment[] }).attachments ?? [];
+    if (attached.length) {
+      try {
+        refs = await providerUrlsFor(attached, provider);
+      } catch (e) {
+        if (e instanceof GenerationProviderError) throw e;
+        await failGeneration(asset.id, `An attached file could not be read (${(e as Error).message}).`);
+        return;
+      }
+      if (mode === "animate" && !sourceUrl) sourceUrl = refs.images.shift();
+      if (mode === "edit") sourceUrl = refs.videos.shift();
+    }
+    // The prompt director rewrites the request once (or the composed prompt is kept); never blocks the generation.
+    const prompt = await directAssetPrompt(asset);
     let input: Record<string, unknown>;
     try {
       input = buildModelInput(await familyOf(asset, mode), mode, {
-        prompt: asset.prompt,
+        prompt,
         seconds: asset.durationSeconds ?? undefined,
         aspectRatio: (asset.aspectRatio ?? MODES[mode].defaultAspect) as AspectRatio,
         sourceUrl,
+        endImageUrl: mode === "animate" ? refs.images[0] : undefined,
+        imageUrls: mode === "animate" ? [] : refs.images,
+        videoUrls: refs.videos,
+        audioUrls: refs.audios,
       });
     } catch (e) {
       await failGeneration(asset.id, (e as Error).message);
@@ -436,6 +497,8 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     },
   });
   if (won.count === 1) {
+    // A picture made for a character or template is added to its pictures.
+    await attachGeneratedPicture(asset.id).catch((error) => console.error("[generation] picture not attached", asset.id, error));
     if (asset.providerMilliCredits !== null) {
       await recordUsage({
         assetId: asset.id,
@@ -459,14 +522,24 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
 
 /** A client-safe view of an asset: the file is always served through our route, never the provider URL. */
 export function assetView(a: GeneratedAsset) {
-  const mode = (a.metadata as { mode?: string } | null)?.mode ?? (a.mediaType === "IMAGE" ? "image" : "video");
+  const md = (a.metadata ?? {}) as { mode?: string; userPrompt?: string; promptSource?: string; script?: unknown; attachments?: unknown[] };
+  const mode = md.mode ?? (a.mediaType === "IMAGE" ? "image" : "video");
   return {
     id: a.id,
     status: a.status,
     mediaType: a.mediaType,
     mode,
     modelKey: a.modelKey,
+    /** What was sent to the model (the director's rewrite once it has run) */
     prompt: a.prompt,
+    /** The person's own words, when they differ from what was sent */
+    userPrompt: md.userPrompt ?? null,
+    /** director | composed | exact; null until the worker has picked it up */
+    promptSource: (md.promptSource as "director" | "composed" | "exact" | undefined) ?? null,
+    /** The video's script: the one the person approved, or the one the director wrote */
+    script: a.mediaType === "VIDEO" ? cleanScript(md.script) : null,
+    /** Files the person attached that were sent with it */
+    attachedFiles: Array.isArray(md.attachments) ? md.attachments.length : 0,
     durationSeconds: a.durationSeconds,
     aspectRatio: a.aspectRatio,
     tokensCharged: a.tokensCharged,

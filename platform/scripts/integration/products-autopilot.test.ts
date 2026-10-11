@@ -346,7 +346,9 @@ describe("products, brand profile, Studio context and Autopilot", () => {
       const slot = new Date(Date.now() - 60_000);
       await db.autopilot.update({ where: { id: a.id }, data: { nextRunAt: slot } });
       const mine = { type: "autopilot.run", dedupeKey: `autopilot:${a.id}:${slot.toISOString()}` };
-      await autopilotTick();
+      // A tick takes at most 100 due autopilots, and those leftovers can outnumber that, so tick
+      // until nothing more is due, as the worker's successive ticks would.
+      for (let i = 0; i < 50 && (await autopilotTick()) > 0; i++);
       assert.equal(await db.job.count({ where: mine }), 1, "the due slot is queued");
       await autopilotTick();
       assert.equal(await db.job.count({ where: mine }), 1, "the slot was moved on, so it is not queued again");

@@ -1,0 +1,46 @@
+import "server-only";
+
+import { db } from "@/lib/db";
+
+import { MAX_CHARACTER_IMAGES } from "./characters";
+import { copyStored } from "./storage";
+import { MAX_TEMPLATE_IMAGES } from "./templates";
+
+/**
+ * When a picture made for a character or a template finishes (src/server/ai-pictures.ts),
+ * it is copied into that character's or template's pictures. Runs once, from the
+ * worker step that marks the asset READY; a full character or template keeps the
+ * result in the media library instead.
+ */
+export async function attachGeneratedPicture(assetId: string): Promise<"character" | "template" | null> {
+  const asset = await db.generatedAsset.findUnique({
+    where: { id: assetId },
+    select: { id: true, organizationId: true, status: true, mediaType: true, storageKey: true, metadata: true },
+  });
+  // attachTo is written by the server after the editor's access check (src/server/ai-pictures.ts).
+  const target = (asset?.metadata as { attachTo?: { kind?: string; id?: string; platform?: boolean } } | null)?.attachTo;
+  if (!asset || asset.status !== "READY" || asset.mediaType !== "IMAGE" || !asset.storageKey || !target?.id) return null;
+
+  if (target.kind === "character") {
+    const c = await db.character.findFirst({ where: { id: target.id, organizationId: asset.organizationId }, include: { images: { select: { assetId: true } } } });
+    if (!c || c.images.some((i) => i.assetId === asset.id) || c.images.length >= MAX_CHARACTER_IMAGES) return null;
+    const saved = await copyStored(asset.storageKey, `characters/${asset.organizationId}/${c.id}/ai-${asset.id}`);
+    await db.characterImage.create({ data: { characterId: c.id, storageKey: saved.key, mimeType: saved.mimeType, fileSizeBytes: saved.bytes, sortOrder: c.images.length, assetId: asset.id } });
+    return "character";
+  }
+  if (target.kind === "template") {
+    // An organisation's own template, or a platform template a platform admin asked for.
+    const t = await db.template.findFirst({
+      where: { id: target.id, organizationId: target.platform ? null : asset.organizationId },
+      include: { images: { select: { sourceExternalId: true } } },
+    });
+    const marker = `asset:${asset.id}`;
+    if (!t || t.images.some((i) => i.sourceExternalId === marker) || t.images.length >= MAX_TEMPLATE_IMAGES) return null;
+    const saved = await copyStored(asset.storageKey, `templates/${t.id}/ai-${asset.id}`);
+    await db.templateImage.create({
+      data: { templateId: t.id, storageKey: saved.key, mimeType: saved.mimeType, fileSizeBytes: saved.bytes, sortOrder: t.images.length, caption: "Made with AI", sourceExternalId: marker, sourceOwned: true },
+    });
+    return "template";
+  }
+  return null;
+}

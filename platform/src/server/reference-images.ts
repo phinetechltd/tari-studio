@@ -90,12 +90,17 @@ export async function providerUrlFor(organizationId: string, ref: StartImageRef,
   } catch (e) {
     throw new GenerationProviderError(`The starting picture could not be read (${(e as Error).message}).`, false);
   }
-  const sha256 = crypto.createHash("sha256").update(prepared.bytes).digest("hex");
+  return uploadCached(prepared.bytes, prepared.mimeType, provider);
+}
+
+/** Sends a file to the provider's storage, or reuses the link from a recent upload of the same bytes. */
+export async function uploadCached(bytes: Buffer, mimeType: string, provider: GenerationProvider): Promise<string> {
+  const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   const name = provider.name === "simulator" ? "SIMULATOR" : "HIGGSFIELD";
   const cached = await db.providerFile.findUnique({ where: { provider_sha256: { provider: name, sha256 } } });
   if (cached && cached.expiresAt.getTime() > Date.now()) return cached.url;
 
-  const url = await provider.uploadImage(prepared.bytes, prepared.mimeType);
+  const url = await provider.uploadImage(bytes, mimeType);
   const expiresAt = new Date(Date.now() + PROVIDER_FILE_TTL_MS);
   await db.providerFile.upsert({
     where: { provider_sha256: { provider: name, sha256 } },

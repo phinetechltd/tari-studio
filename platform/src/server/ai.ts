@@ -2,7 +2,7 @@ import "server-only";
 
 import Anthropic from "@anthropic-ai/sdk";
 
-import { costMicros, DEFAULT_MODEL, DEFAULT_QUICK_MODEL, parseChain, supportsEffort, type ChainEntry } from "@/lib/ai-models";
+import { ALLOWANCE_EXEMPT_FEATURES, costMicros, DEFAULT_MODEL, DEFAULT_QUICK_MODEL, parseChain, supportsEffort, type ChainEntry, type InternalAiFeature } from "@/lib/ai-models";
 import { auditAs } from "@/lib/audit";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { db } from "@/lib/db";
@@ -13,6 +13,7 @@ import { ApiError } from "@/lib/api";
 import { effectiveLimits } from "@/lib/limits";
 
 import { claimAlert, monthKeyEAT, monthStartEAT, textUsageMicros } from "./ai-credits";
+import { textPriceOverrides } from "./ai-prices";
 import { notify } from "./notify";
 
 /**
@@ -60,6 +61,8 @@ export interface AiGenerateOptions {
    * the id exists for metering and limits only.
    */
   organizationId?: string | null;
+  /** A longer wait for each provider than AI_TIMEOUT_SEC, for worker jobs (a reasoning model writing a script) */
+  providerTimeoutMs?: number;
 }
 
 export class AiNotConfiguredError extends Error {
@@ -135,6 +138,8 @@ interface ProviderCall {
   model: string;
   maxTokens: number;
   system?: string;
+  /** How long to wait for this call; AI_TIMEOUT_SEC when not given */
+  timeoutMs?: number;
 }
 
 type ProviderOutput = Omit<AiResult, "latencyMs" | "provider">;
@@ -160,7 +165,7 @@ function anthropic(apiKey: string): Anthropic {
   return client;
 }
 
-async function callAnthropic({ prompt, model, maxTokens, system }: ProviderCall): Promise<ProviderOutput> {
+async function callAnthropic({ prompt, model, maxTokens, system, timeoutMs }: ProviderCall): Promise<ProviderOutput> {
   // The platform admin's console key or the .env value — env() merges those two.
   const key = env().ANTHROPIC_API_KEY?.trim();
   if (!key) throw new AiNotConfiguredError("ANTHROPIC_API_KEY is not set.");
@@ -173,7 +178,7 @@ async function callAnthropic({ prompt, model, maxTokens, system }: ProviderCall)
     // only sent where accepted.
     ...(supportsEffort(model) ? { output_config: { effort: "low" as const } } : {}),
     messages: [{ role: "user", content: prompt }],
-  });
+  }, timeoutMs ? { timeout: timeoutMs } : undefined);
 
   if (response.stop_reason === "refusal") throw new AiRefusedError();
 
@@ -216,23 +221,29 @@ export function resolveModel(model: string): string {
 }
 
 /**
- * The trial API's shared workers cap concurrent requests (503
- * ResourceExhausted: "Worker local total request limit reached"). A blip like
- * that recovers in a moment, so these statuses are retried twice with a short
- * backoff instead of failing the turn at once.
+ * One fetch to the NVIDIA endpoint, shared by the text and chat paths. The
+ * endpoint is NVIDIA_BASE_URL when the admin set one (a self-hosted NIM), else
+ * the hosted trial API. The trial API's shared workers cap concurrent requests
+ * (503 ResourceExhausted: "Worker local total request limit reached"); a blip
+ * like that recovers in a moment, so these statuses are retried twice with a
+ * short backoff instead of failing the turn at once.
  */
 const NVIDIA_RETRIES = 3;
 const NVIDIA_RETRY_STATUS = new Set([429, 502, 503, 504]);
 
-async function nvidiaFetch(model: string, body: object): Promise<Response> {
+function nvidiaEndpoint(): string {
+  return env().NVIDIA_BASE_URL?.trim().replace(/\/+$/, "") || "https://integrate.api.nvidia.com/v1";
+}
+
+async function nvidiaFetch(model: string, body: object, timeoutMs?: number): Promise<Response> {
   let last: unknown = null;
   for (let attempt = 1; attempt <= NVIDIA_RETRIES; attempt++) {
     try {
-      const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+      const response = await fetch(`${nvidiaEndpoint()}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${env().NVIDIA_API_KEY?.trim()}`, "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(env().AI_TIMEOUT_SEC * 1000),
+        signal: AbortSignal.timeout(timeoutMs ?? env().AI_TIMEOUT_SEC * 1000),
       });
       if (response.ok || !NVIDIA_RETRY_STATUS.has(response.status) || attempt === NVIDIA_RETRIES) return response;
       last = new AiProviderError("nvidia", resolveModel(model), response.status, `NVIDIA API error ${response.status}`);
@@ -255,7 +266,7 @@ export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoni
 /** Cheaper model for one-line tasks (classification, short copy). */
 export const NVIDIA_QUICK_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
 
-async function callNvidia({ prompt, model, maxTokens, system }: ProviderCall): Promise<ProviderOutput> {
+async function callNvidia({ prompt, model, maxTokens, system, timeoutMs }: ProviderCall): Promise<ProviderOutput> {
   const apiKey = env().NVIDIA_API_KEY?.trim();
   if (!apiKey) throw new AiNotConfiguredError("NVIDIA_API_KEY is not set.");
 
@@ -265,7 +276,7 @@ async function callNvidia({ prompt, model, maxTokens, system }: ProviderCall): P
     messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }],
     max_tokens: maxTokens,
     stream: false,
-  });
+  }, timeoutMs);
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new AiProviderError("nvidia", resolved, response.status, `NVIDIA API error ${response.status}: ${body.slice(0, 300)}`);
@@ -289,10 +300,81 @@ async function callNvidia({ prompt, model, maxTokens, system }: ProviderCall): P
 
 // ── fixtures (development and CI stand-in; refused in production) ─────────
 
-async function callFixtures({ prompt, model }: ProviderCall): Promise<ProviderOutput> {
-  const subject = prompt.replace(/\s+/g, " ").trim().slice(0, 80);
+/** The text between <name> and </name> in a prompt, or "". */
+function tagged(prompt: string, name: string): string {
+  const open = `<${name}>`;
+  const i = prompt.indexOf(open);
+  if (i < 0) return "";
+  const j = prompt.indexOf(`</${name}>`, i);
+  return prompt.slice(i + open.length, j < 0 ? undefined : j).trim();
+}
+
+/**
+ * Stand-in JSON for the features that ask for it, built from what they sent, so
+ * they work end to end in development and tests without a key. Null = the
+ * plain "[fixtures] …" answer (which a JSON feature then treats as a failure).
+ */
+/** A two-scene stand-in script for a brief, filling the length the instructions ask for. */
+function fixtureScript(idea: string, system: string) {
+  const seconds = Number(/exactly (\d+) seconds/.exec(system)?.[1] ?? 10);
+  const half = Math.round(seconds / 2);
   return {
-    text: `[fixtures] ${subject}${prompt.length > 80 ? "…" : ""}`,
+    title: idea.slice(0, 60),
+    scenes: [
+      { start: 0, end: half, visual: `The problem: ${idea.slice(0, 120)}`, dialogue: [{ speaker: "Customer", line: "Hii ni shida kila siku." }], voiceover: null, sfx: "street ambience", onScreenText: [] },
+      { start: half, end: seconds, visual: "The product solves it; smiling people", dialogue: [], voiceover: "Sasa ni rahisi.", sfx: "upbeat music", onScreenText: ["Try it today"] },
+    ],
+    tagline: "Simple. Local. Yours.",
+  };
+}
+
+function fixtureJson(prompt: string, system: string): string | null {
+  if (/script writer/i.test(system)) {
+    const idea = tagged(prompt, "idea").replace(/\s+/g, " ");
+    return idea && !idea.includes("[director-fail]") ? JSON.stringify({ script: fixtureScript(idea, system) }) : null;
+  }
+  if (/prompt director/i.test(system)) {
+    const idea = tagged(prompt, "idea").replace(/\s+/g, " ");
+    if (!idea || idea.includes("[director-fail]")) return null;
+    const change = /Change asked for: (.+)/.exec(tagged(prompt, "revision"))?.[1]?.trim();
+    const choices = tagged(prompt, "choices");
+    const media = /AI video model/.test(system) ? "video" : "image";
+    return JSON.stringify({
+      prompt: `${idea}${change ? `, ${change}` : ""}${choices ? `; ${choices}` : ""}. A polished professional ${media} with natural light, true-to-life colours and one clear subject.`,
+      sessionNotes: `Working on: ${idea.slice(0, 120)}`,
+      // The director writes a script for videos when none was approved.
+      ...(system.includes('"script":') ? { script: fixtureScript(idea, system) } : {}),
+    });
+  }
+  if (/what the studio has learned/i.test(system)) {
+    const notes: string[] = [];
+    for (const m of prompt.matchAll(/^(UP|DOWN) \| reasons: ([^|\n]+)/gm)) {
+      for (const r of m[2]!.split(",").map((x) => x.trim()).filter(Boolean)) {
+        const note = `${m[1] === "UP" ? "Keep" : "Avoid"}: ${r}`;
+        if (!notes.includes(note)) notes.push(note);
+      }
+    }
+    return JSON.stringify({ notes: notes.slice(0, 8) });
+  }
+  if (prompt.includes('"title"') && prompt.includes('"body"')) {
+    const topic = /^Topic: (.+)$/m.exec(prompt)?.[1]?.trim() ?? "Our news";
+    return JSON.stringify({
+      title: `[fixtures] ${topic}`.slice(0, 120),
+      excerpt: `A short guide to ${topic}.`.slice(0, 160),
+      body: `## Why it matters\n\n${topic} explained in plain words.\n\n## What to do next\n\nStart small and measure what works.`,
+      seoTitle: topic.slice(0, 60),
+      seoDescription: `A short guide to ${topic}.`.slice(0, 160),
+      seoKeywords: topic.toLowerCase().split(/\s+/).filter((w) => w.length > 3).slice(0, 4),
+    });
+  }
+  return null;
+}
+
+async function callFixtures({ prompt, model, system }: ProviderCall): Promise<ProviderOutput> {
+  const subject = prompt.replace(/\s+/g, " ").trim().slice(0, 80);
+  const json = fixtureJson(prompt, system ?? "");
+  return {
+    text: json ?? `[fixtures] ${subject}${prompt.length > 80 ? "…" : ""}`,
     requestId: `fixtures_${crypto.randomUUID()}`,
     model,
     inputTokens: Math.ceil(prompt.length / 4),
@@ -326,7 +408,9 @@ export function defaultModelFor(entry: ChainEntry, tier: "standard" | "quick"): 
   if (entry.provider === "anthropic") {
     return tier === "quick" ? e.AI_CHEAP_MODEL || DEFAULT_QUICK_MODEL : e.AI_MODEL || DEFAULT_MODEL;
   }
-  if (entry.provider === "nvidia") return tier === "quick" ? NVIDIA_QUICK_MODEL : NVIDIA_DEFAULT_MODEL;
+  if (entry.provider === "nvidia") {
+    return tier === "quick" ? e.NVIDIA_QUICK_MODEL || NVIDIA_QUICK_MODEL : e.NVIDIA_MODEL || NVIDIA_DEFAULT_MODEL;
+  }
   return "fixtures";
 }
 
@@ -351,6 +435,7 @@ async function runChain(prompt: string, options: AiGenerateOptions): Promise<AiR
         model,
         maxTokens: options.maxTokens ?? 4000,
         system: options.system,
+        timeoutMs: options.providerTimeoutMs,
       });
       if (!out.text) throw new AiProviderError(entry.provider, model, null, "The model returned no text.");
       logAiEvent({
@@ -409,7 +494,7 @@ async function meter(organizationId: string, result: AiResult, options: AiGenera
       outputTokens: result.outputTokens,
       cacheReadTokens: result.cacheReadTokens,
       cacheWriteTokens: result.cacheWriteTokens,
-      costMicros: costMicros(result.model, result),
+      costMicros: costMicros(result.model, result, await textPriceOverrides()),
       requestId: result.requestId,
     },
   });
@@ -426,7 +511,7 @@ export async function assertAiAllowance(organizationId: string, now = new Date()
   if (!org) return;
   const limit = effectiveLimits(org.plan, org.limitsOverride).aiCreditsMicros;
   if (limit === null) return;
-  const used = await textUsageMicros(monthStartEAT(now), organizationId);
+  const used = await textUsageMicros(monthStartEAT(now), organizationId, { excludeFeatures: ALLOWANCE_EXEMPT_FEATURES });
   if (used < limit) return;
   if (await claimAlert(`ai-limit:${organizationId}:${monthKeyEAT(now)}`)) {
     await notify({
@@ -475,6 +560,36 @@ export async function generateForOrganization(
   await assertAiAllowance(organizationId);
   const result = await runChain(input, { ...options, organizationId });
   await meter(organizationId, result, options);
+  return result;
+}
+
+/**
+ * The platform's own work for an organisation (the Studio's prompt director,
+ * brand memory, chat summaries). Part of a feature the organisation already
+ * has, so no AI licence is needed, and free to them: metered for the admin's
+ * spend view, never counted against the plan's AI allowance. `timeoutMs` bounds
+ * the whole call, because the worker that runs it handles one job at a time.
+ */
+export async function generateInternal(
+  organizationId: string,
+  input: string,
+  options: Omit<AiGenerateOptions, "feature" | "organizationId"> & { feature: InternalAiFeature; timeoutMs?: number },
+): Promise<AiResult> {
+  const { timeoutMs, ...rest } = options;
+  // Each provider may take the whole budget (the default per-call wait is shorter than a reasoning model needs).
+  const run = runChain(input, { ...rest, organizationId, ...(timeoutMs ? { providerTimeoutMs: Math.max(timeoutMs, env().AI_TIMEOUT_SEC * 1000) } : {}) });
+  // A call that loses the race still settles later; its failure must not go unhandled.
+  run.catch(() => undefined);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = timeoutMs
+    ? await Promise.race([
+        run,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new AiUnavailableError(`No answer within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer))
+    : await run;
+  await meter(organizationId, result, rest);
   return result;
 }
 
@@ -556,6 +671,8 @@ export interface ChatInput {
   provider: "anthropic" | "nvidia" | "platform";
   /** Empty = the provider's default */
   model?: string;
+  /** "quick" routes to the provider's quick model (one-line copy, image understanding). */
+  tier?: "standard" | "quick";
   maxTokens: number;
   organizationId: string;
   feature: string;
@@ -724,8 +841,13 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
       : [{ provider: input.provider, model: input.model || undefined }, ...envChain.filter((c) => c.provider !== input.provider)];
   if (process.env.NODE_ENV === "production" && chain.some((c) => c.provider === "fixtures")) throw new StandInProviderError("AI", "fixtures");
   const failures: string[] = [];
+  // A turn that carries pictures needs a model that understands them: NVIDIA's
+  // quick model is the multimodal one, so vision turns route there instead of
+  // the standard (text-only) model. Claude reads pictures with every model.
+  const wantsVision = input.vision && input.messages.some((m) => m.images?.length);
   for (const entry of chain) {
-    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || defaultModelFor(entry, "standard");
+    const tiered = defaultModelFor(entry, wantsVision && entry.provider === "nvidia" ? "quick" : input.tier ?? "standard");
+    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || tiered;
     const started = Date.now();
     try {
       const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, model });
@@ -822,6 +944,7 @@ export async function analyzeImage(input: {
         .join("\n"),
       messages: [{ role: "user", content: "Suggest the missing fields for this form.", images: [input.image] }],
       provider: "platform",
+      tier: "quick",
       maxTokens: 900,
       organizationId: input.organizationId,
       feature: "image_autofill",

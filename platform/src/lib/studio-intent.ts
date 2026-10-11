@@ -7,7 +7,7 @@ import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS, videoCreditsFor, 
  * shared, so the landing page's demo quotes exactly what the Studio would.
  */
 
-export type StudioCommand = GenerationMode | "quote" | "help";
+export type StudioCommand = GenerationMode | "quote" | "help" | "script";
 
 export interface Intent {
   mode: GenerationMode;
@@ -23,9 +23,12 @@ const COMMANDS: Record<string, StudioCommand> = {
   "/extend": "extend",
   "/quote": "quote",
   "/help": "help",
+  "/script": "script",
 };
 
 export const DEFAULT_VIDEO_SECONDS = 10;
+/** An ad script's length when the brief does not say ("a 30 second script"). */
+export const DEFAULT_SCRIPT_SECONDS = 30;
 
 export function interpret(text: string): { command: StudioCommand; meta: Intent } {
   let body = text.trim();
@@ -36,12 +39,13 @@ export function interpret(text: string): { command: StudioCommand; meta: Intent 
     body = body.slice(slash[0].length).trim();
   }
 
-  const mode: GenerationMode = command === "quote" || command === "help" ? "video" : command;
+  const mode: GenerationMode = command === "quote" || command === "help" || command === "script" ? "video" : command;
 
   let seconds: number | null = null;
   if (MODES[mode].media === "VIDEO") {
     const m = /(\d{1,2})\s*(?:s\b|sec\b|secs\b|second|seconds|-second)/i.exec(body);
-    seconds = m ? Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Number(m[1]))) : DEFAULT_VIDEO_SECONDS;
+    const fallback = command === "script" ? DEFAULT_SCRIPT_SECONDS : DEFAULT_VIDEO_SECONDS;
+    seconds = m ? Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Number(m[1]))) : fallback;
   }
 
   let aspectRatio: AspectRatio = MODES[mode].defaultAspect;

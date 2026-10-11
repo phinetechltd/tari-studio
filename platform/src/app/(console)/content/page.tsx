@@ -43,7 +43,7 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
   const openId = project ?? threads[0]?.id;
   if (openId) {
     try {
-      detail = (await threadDetail(organizationId, openId)) as ThreadDetail;
+      detail = (await threadDetail(organizationId, openId, principal.userId)) as ThreadDetail;
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
     }

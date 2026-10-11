@@ -162,10 +162,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       )}
 
       {visibleTools.length > 0 ? (
-        <section aria-label="Start something" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <section aria-label="Start something" className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
           <Link
             href={canCreate ? "/content" : visibleTools[0]!.href}
-            className="group relative col-span-2 flex min-h-[132px] flex-col justify-between overflow-hidden rounded-card bg-afro-gradient p-5 text-[#1e0c04] sm:col-span-3 lg:col-span-2"
+            className="group relative col-span-2 flex min-h-[132px] flex-col justify-between overflow-hidden rounded-card bg-afro-gradient p-5 text-[#1e0c04] md:col-span-4 xl:col-span-2"
           >
             <div>
               <p className="text-lg font-bold">Hi {claims.name.split(" ")[0]} — what are we making today?</p>
@@ -179,7 +179,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <Link
               key={t.title}
               href={t.href}
-              className="card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-4 text-center transition-colors hover:bg-wash/[0.07]"
+              className="card relative flex min-h-[120px] flex-col items-center justify-center gap-2 p-3 text-center transition-colors hover:bg-wash/[0.07] sm:min-h-[132px] sm:p-4"
             >
               {t.tag ? <span className={`absolute right-2 top-2 ${t.tag === "Hot" ? "tag-hot" : "tag-new"}`}>{t.tag}</span> : null}
               <span className="text-ink/90">{t.icon}</span>
@@ -226,7 +226,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 Nothing yet. Describe an ad in the bar below and it will appear here once it is made.
               </p>
             ) : (
-              <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*]:mb-3">
+              // Phones show the latest four; wider screens all eight.
+              <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*:nth-child(n+5)]:hidden sm:[&>*:nth-child(n+5)]:block [&>*]:mb-3">
                 {recentAssets.map((a) => (
                   <Link
                     key={a.id}
