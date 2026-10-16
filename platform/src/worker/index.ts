@@ -24,7 +24,7 @@ const STALE_AFTER_MS = 15 * 60_000;
 const JOB_TIMEOUT_MS = 5 * 60_000;
 const CONCURRENCY = Math.min(16, Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 4) || 4));
 /** Jobs that wait on an AI model for up to a few minutes. */
-const SLOW_TYPES = ["content.generate", "studio.script", "brand.memory", "assistant.summary", "autopilot.run"];
+const SLOW_TYPES = ["content.generate", "studio.script", "brand.memory", "assistant.summary", "autopilot.run", "marketing.send"];
 /** How many slow jobs may run together: all but one slot, so quick jobs always get through. */
 const SLOW_CAP = CONCURRENCY > 1 ? CONCURRENCY - 1 : 1;
 

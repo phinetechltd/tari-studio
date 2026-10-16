@@ -112,7 +112,13 @@ export type AuditAction =
   | "ASSISTANT_MESSAGE_DELETE"
   | "ASSISTANT_BLOCKED"
   | "ASSISTANT_PROPOSAL_APPLY"
-  | "ASSISTANT_PROPOSAL_DISMISS";
+  | "ASSISTANT_PROPOSAL_DISMISS"
+  // Marketing email (platform admins)
+  | "MARKETING_IMPORT"
+  | "MARKETING_EXPORT"
+  | "MARKETING_SEND"
+  | "MARKETING_CANCEL"
+  | "MARKETING_UNSUBSCRIBE";
 
 export interface AuditInput {
   organizationId?: string | null;

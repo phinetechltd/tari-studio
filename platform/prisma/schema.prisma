@@ -2154,17 +2154,132 @@ model StudioAttachment {
 /// endpoint; a push service answering 404/410 removes it. The keys are the browser's public
 /// encryption keys for this endpoint, not secrets of ours.
 model PushSubscription {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   userId     String
-  endpoint   String   @unique
+  endpoint   String    @unique
   p256dh     String
   auth       String
   /// Shown in the person's device list ("Android phone, Chrome")
   label      String?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
   lastUsedAt DateTime?
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
 
+// ── Marketing email (platform admins) ───────────────────────────────────
+
+/// A business the platform markets Tari Studio to (Platform admin -> Marketing). Imported from
+/// Excel or added by hand; only publicly listed business details. One row per email address;
+/// a business with no email yet is kept (email null) so it can be filled in later.
+model MarketingContact {
+  id               String          @id @default(cuid())
+  company          String
+  /// Lower-cased; the one address campaigns go to
+  email            String?         @unique
+  /// Further addresses from the same listing; never mailed automatically
+  otherEmails      String[]        @default([])
+  phone            String?
+  category         String?
+  segment          String?
+  address          String?
+  website          String?
+  notes            String?
+  /// Sheet names and labels from imports, for filtering
+  tags             String[]        @default([])
+  /// Where it came from ("taristudio_kenya_marketing_sales_leads.xlsx", "Added by hand")
+  source           String?
+  /// ACTIVE | UNSUBSCRIBED | BOUNCED
+  status           String          @default("ACTIVE")
+  unsubscribedAt   DateTime?
+  /// The secret in the unsubscribe link
+  unsubscribeToken String          @unique
+  lastEmailedAt    DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  sends            MarketingSend[]
+
+  @@index([status])
+  @@index([category])
+  @@index([company])
+}
+
+/// An editable email design: subject, preview text and a Markdown body with images and
+/// buttons, rendered into the branded, responsive layout (src/lib/marketing-email.ts).
+model MarketingTemplate {
+  id          String    @id @default(cuid())
+  name        String
+  subject     String
+  /// The grey line inboxes show after the subject
+  preheader   String?
+  /// Picture across the top of the email (https:// or a site path)
+  heroImage   String?
+  body        String
+  createdById String?
+  updatedById String?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// A picture uploaded for emails. Served publicly at /email-images/<id> so mail clients can
+/// load it; the id is unguessable and nothing else is served from that path.
+model MarketingImage {
+  id          String   @id @default(cuid())
+  name        String
+  storageKey  String
+  mimeType    String
+  bytes       Int
+  width       Int?
+  height      Int?
+  createdById String?
+  createdAt   DateTime @default(now())
+}
+
+/// One send: a bulk campaign or a single email. The design is copied in when it is created,
+/// so editing the template later never changes what was sent.
+model MarketingCampaign {
+  id          String          @id @default(cuid())
+  name        String
+  /// BULK | SINGLE
+  kind        String          @default("BULK")
+  templateId  String?
+  subject     String
+  preheader   String?
+  heroImage   String?
+  body        String
+  /// The filter that chose the recipients (shown on the campaign page)
+  audience    Json?
+  /// QUEUED | SENDING | SENT | CANCELLED
+  status      String          @default("QUEUED")
+  total       Int             @default(0)
+  sent        Int             @default(0)
+  failed      Int             @default(0)
+  skipped     Int             @default(0)
+  createdById String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime        @default(now())
+  sends       MarketingSend[]
+
+  @@index([createdAt])
+}
+
+/// One recipient of a campaign and what happened (QUEUED | SENDING | SENT | FAILED | SKIPPED).
+model MarketingSend {
+  id         String            @id @default(cuid())
+  campaignId String
+  contactId  String
+  email      String
+  status     String            @default("QUEUED")
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime          @default(now())
+  campaign   MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact    MarketingContact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status])
+  @@index([contactId])
+}

@@ -86,6 +86,7 @@ export const NAV: NavItem[] = [
   { href: "/platform/assistant", label: "Assistant", icon: "ai", group: "Platform", scope: "platform" },
   { href: "/platform/notifications", label: "Notifications", icon: "bell", group: "Platform", scope: "platform" },
   { href: "/platform/blog", label: "Blog", icon: "blog", group: "Platform", scope: "platform" },
+  { href: "/platform/marketing", label: "Marketing", icon: "campaigns", group: "Platform", scope: "platform", tag: "NEW" },
   // The person's own account.
   { href: "/app/teams", label: "My teams", icon: "teams", group: "Account", scope: "tenant" },
   { href: "/app/team", label: "Team", icon: "team", group: "Account", permission: "member:read", scope: "tenant" },

@@ -67,6 +67,10 @@ const PUBLIC_ALLOWLIST = new Set([
   "showcase/[id]",
   // Files shared to the installed app before its service worker runs: redirects to the Studio, reads nothing.
   "share-target",
+  // Pictures in marketing emails, fetched by inboxes: uploaded email pictures only, by unguessable id.
+  "email-images/[id]",
+  // Unsubscribing from marketing email: the token in the link is the proof; GET does nothing.
+  "api/marketing/unsubscribe",
 ]);
 
 function walk(dir, name, out = []) {
