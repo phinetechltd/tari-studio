@@ -17,6 +17,11 @@
  *   npm run blog:seed -- --publish=slug-one,slug-two
  *
  * publishes those posts (the platform admin's go-ahead, given on the command line).
+ *
+ *   npm run blog:seed -- --publish-batch=oct-2026
+ *
+ * publishes every post of that batch (scripts/content/oct-2026), with the same rule:
+ * a post already published is left alone.
  */
 
 import { db } from "@/lib/db";
@@ -24,6 +29,11 @@ import type { Principal } from "@/lib/rbac";
 import { blogOrganizationId, createCategory, createPost, setPostStatus, updatePost } from "@/server/blog";
 
 import { BLOG_POSTS } from "./content/blog-posts";
+import { OCT_2026_CATEGORIES, OCT_2026_POSTS } from "./content/oct-2026";
+
+/** Batches that --publish-batch can name. */
+const BATCHES: Record<string, string[]> = { "oct-2026": OCT_2026_POSTS.map((p) => p.slug) };
+const BATCH_OF = new Map(OCT_2026_POSTS.map((p) => [p.slug, "oct-2026"]));
 
 async function main() {
   const organizationId = await blogOrganizationId();
@@ -58,7 +68,7 @@ async function main() {
       continue;
     }
     let category = await db.blogCategory.findFirst({ where: { organizationId, name: post.category }, select: { id: true } });
-    if (!category) category = await createCategory(admin, { name: post.category });
+    if (!category) category = await createCategory(admin, { name: post.category, description: OCT_2026_CATEGORIES[post.category] });
     await createPost(admin, {
       title: post.title,
       slug: post.slug,
@@ -70,6 +80,8 @@ async function main() {
       seoDescription: post.seoDescription,
       seoKeywords: post.seoKeywords,
       status: "DRAFT",
+      // Provenance, kept with the post (never shown publicly): drafted with AI, researched and checked by hand.
+      ...(BATCH_OF.has(post.slug) ? { aiMetadata: { batch: BATCH_OF.get(post.slug), drafted: "AI-assisted (Claude), researched on the web and fact-checked against the sources linked in the post", loadedAt: new Date().toISOString() } } : {}),
     });
     created++;
     console.log(`+ draft  ${post.slug}`);
@@ -77,7 +89,13 @@ async function main() {
   console.log(`✔ ${created} new draft${created === 1 ? "" : "s"}, ${refreshed} refreshed, ${BLOG_POSTS.length - created - refreshed} kept.`);
 
   // Publishing is explicit: only the slugs named on the command line.
-  const publish = (process.argv.find((a) => a.startsWith("--publish="))?.slice("--publish=".length) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const named = (process.argv.find((a) => a.startsWith("--publish="))?.slice("--publish=".length) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const batch = process.argv.find((a) => a.startsWith("--publish-batch="))?.slice("--publish-batch=".length);
+  if (batch && !BATCHES[batch]) {
+    console.error(`✖ No batch "${batch}". Known: ${Object.keys(BATCHES).join(", ")}`);
+    process.exit(1);
+  }
+  const publish = [...new Set([...named, ...(batch ? BATCHES[batch]! : [])])];
   for (const slug of publish) {
     const post = await db.blogPost.findFirst({ where: { organizationId, slug }, select: { id: true, status: true } });
     if (!post) {

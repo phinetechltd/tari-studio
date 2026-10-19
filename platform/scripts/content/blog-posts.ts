@@ -10,12 +10,14 @@
  */
 
 import { STORY_POSTS } from "./blog-posts-storytelling";
+import { OCT_2026_POSTS } from "./oct-2026";
 
 export interface SeedPost {
   slug: string;
   title: string;
   excerpt: string;
-  category: "Product news" | "Guides" | "Case studies" | "Storytelling" | "Future of work";
+  /** A category name; missing categories are created (descriptions: OCT_2026_CATEGORIES) */
+  category: string;
   coverImageUrl: string;
   seoTitle: string;
   seoDescription: string;
@@ -350,4 +352,4 @@ Make one short version first. A 5-second test on the model you like costs a frac
 ];
 
 /** Every post the loader knows, launch posts first. */
-export const BLOG_POSTS: SeedPost[] = [...LAUNCH_POSTS, ...STORY_POSTS];
+export const BLOG_POSTS: SeedPost[] = [...LAUNCH_POSTS, ...STORY_POSTS, ...OCT_2026_POSTS];
