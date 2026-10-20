@@ -3,12 +3,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
-import { listProducts } from "@/server/products";
+import { listProductsPage } from "@/server/products";
 
 export const metadata: Metadata = { title: "Products" };
 export const dynamic = "force-dynamic";
@@ -17,16 +19,16 @@ const chip = (on: boolean) =>
   `min-h-[36px] rounded-full border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary/10 text-primary" : "border-line bg-raised text-muted hover:text-ink"}`;
 
 /** What each brand sells: pictures, prices, details and (optionally) stock. */
-export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ brand?: string; q?: string; filter?: string }> }) {
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ brand?: string; q?: string; filter?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("product:read");
-  const { brand, q, filter } = await searchParams;
+  const { brand, q, filter, page } = await searchParams;
   const canWrite = can(principal, "product:write");
-  const [brands, products, tracked] = await Promise.all([
+  const [brands, listing, tracked] = await Promise.all([
     db.brand.findMany({ where: { organizationId, status: "ACTIVE" }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    listProducts(organizationId, { brandId: brand, q: q?.slice(0, 80), includeArchived: filter === "archived", onlyLowStock: filter === "low" }),
+    listProductsPage(organizationId, { brandId: brand, q: q?.slice(0, 80), archived: filter === "archived", onlyLowStock: filter === "low" }, pageRequest(page, 30)),
     db.catalogueItem.count({ where: { organizationId, status: "ACTIVE", trackStock: true } }),
   ]);
-  const shown = filter === "archived" ? products.filter((p) => p.archived) : products;
+  const shown = listing.items;
   const href = (over: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     const next = { brand, q, filter, ...over };
@@ -117,6 +119,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/products" params={{ brand, q, filter }} noun={["product", "products"]} />
     </>
   );
 }

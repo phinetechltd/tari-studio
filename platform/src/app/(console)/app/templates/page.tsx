@@ -3,11 +3,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader } from "@/components/ui";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { listForOrganization, type TemplateCard } from "@/server/templates";
+import { listForOrganizationPage, type TemplateCard } from "@/server/templates";
 
 export const metadata: Metadata = { title: "Templates" };
 export const dynamic = "force-dynamic";
@@ -42,12 +44,12 @@ function badges(t: TemplateCard) {
 }
 
 /** Look-and-feel packs: the platform team's, your organisation's own, and other organisations' public ones. */
-export default async function TemplatesPage({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
+export default async function TemplatesPage({ searchParams }: { searchParams: Promise<{ show?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("template:read");
-  const { show } = await searchParams;
+  const { show, page } = await searchParams;
   const filter = FILTERS.some((f) => f.id === show) ? (show as (typeof FILTERS)[number]["id"]) : "all";
-  const all = await listForOrganization(organizationId);
-  const templates = filter === "all" ? all : all.filter((t) => t.scope === filter);
+  const listing = await listForOrganizationPage(organizationId, filter, pageRequest(page, 24));
+  const templates = listing.items;
   const canWrite = can(principal, "template:write");
 
   return (
@@ -75,7 +77,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
             aria-current={filter === f.id ? "page" : undefined}
             className={cn("min-h-[34px] rounded-full border px-3 py-1.5 text-xs", filter === f.id ? "border-primary bg-primary/15 text-ink" : "border-line text-muted hover:text-ink")}
           >
-            {f.label} ({f.id === "all" ? all.length : all.filter((t) => t.scope === f.id).length})
+            {f.label} ({listing.counts[f.id]})
           </Link>
         ))}
       </nav>
@@ -118,6 +120,7 @@ export default async function TemplatesPage({ searchParams }: { searchParams: Pr
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/templates" params={{ show: filter === "all" ? undefined : filter }} noun={["template", "templates"]} />
     </>
   );
 }

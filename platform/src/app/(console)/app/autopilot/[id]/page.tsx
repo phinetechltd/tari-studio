@@ -3,8 +3,10 @@ import Link from "next/link";
 
 import { AutopilotControls } from "@/components/autopilot/controls";
 import { RunCard } from "@/components/autopilot/run-card";
+import { Pagination } from "@/components/pagination";
 import { RequirementsGate } from "@/components/requirements-gate";
 import { Badge, EmptyState, Notice, PageHeader } from "@/components/ui";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { getAutopilot } from "@/server/autopilot";
@@ -15,11 +17,12 @@ export const dynamic = "force-dynamic";
 
 const dateTime = new Intl.DateTimeFormat("en-KE", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Nairobi" });
 
-export default async function AutopilotDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string }> }) {
+export default async function AutopilotDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ created?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("autopilot:read");
   const { id } = await params;
-  const { created } = await searchParams;
-  const { autopilot: a, runs } = await getAutopilot(principal, id);
+  const { created, page } = await searchParams;
+  const req = pageRequest(page, 30);
+  const { autopilot: a, runs, runTotal } = await getAutopilot(principal, id, req);
   const canWrite = can(principal, "autopilot:write");
   const canApprove = can(principal, "post:schedule");
   const reqs = a.enabled ? [] : await requirements(organizationId, AUTOPILOT_NEEDS, { brandId: a.brandId });
@@ -61,6 +64,7 @@ export default async function AutopilotDetailPage({ params, searchParams }: { pa
           ))}
         </div>
       )}
+      <Pagination page={req.page} pages={Math.max(1, Math.ceil(runTotal / req.pageSize))} total={runTotal} pageSize={req.pageSize} basePath={`/app/autopilot/${a.id}`} noun={["run", "runs"]} />
     </>
   );
 }

@@ -9,18 +9,21 @@ import { requirePermission } from "@/lib/session";
 export const metadata: Metadata = { title: "Task board" };
 export const dynamic = "force-dynamic";
 
+/** Finished work piles up: the board shows the most recent published tasks; All tasks pages through the rest. */
+const PUBLISHED_ON_BOARD = 30;
+
 export default async function ContentPage() {
   const { principal, organizationId } = await requirePermission("content:read");
+  const include = { brand: { select: { name: true } }, assignee: { select: { name: true } } } as const;
 
-  const [tasks, memberships, brands] = await Promise.all([
+  const [open, published, publishedTotal, memberships, brands] = await Promise.all([
     db.contentTask.findMany({
-      where: { organizationId, status: { not: "ARCHIVED" } },
+      where: { organizationId, status: { notIn: ["ARCHIVED", "PUBLISHED"] } },
       orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
-      include: {
-        brand: { select: { name: true } },
-        assignee: { select: { name: true } },
-      },
+      include,
     }),
+    db.contentTask.findMany({ where: { organizationId, status: "PUBLISHED" }, orderBy: { updatedAt: "desc" }, take: PUBLISHED_ON_BOARD, include }),
+    db.contentTask.count({ where: { organizationId, status: "PUBLISHED" } }),
     db.membership.findMany({
       where: { organizationId, status: "ACTIVE" },
       include: { user: { select: { id: true, name: true, email: true } } },
@@ -33,6 +36,7 @@ export default async function ContentPage() {
     }),
   ]);
 
+  const tasks = [...open, ...published];
   const boardTasks: BoardTask[] = tasks.map((t) => ({
     id: t.id,
     taskNumber: t.taskNumber,
@@ -66,6 +70,15 @@ export default async function ContentPage() {
         actions={<Link href="/app/content/new" className="btn-primary">+ New Task</Link>}
       />
       <KanbanBoard tasks={boardTasks} members={members} brands={brandsList} canWrite={can(principal, "task:write")} />
+      {publishedTotal > PUBLISHED_ON_BOARD ? (
+        <p className="mt-4 text-sm text-muted">
+          The board shows the {PUBLISHED_ON_BOARD} most recently published tasks of {publishedTotal}.{" "}
+          <Link href="/app/content/list" className="text-primary underline">
+            See every task
+          </Link>
+          .
+        </p>
+      ) : null}
     </>
   );
 }

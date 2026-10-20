@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { slugify } from "@/lib/identity";
+import { paged, type PageRequest, type Paged } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import type { Prisma } from "@prisma/client";
 import { generateInternal } from "@/server/ai";
@@ -101,26 +102,36 @@ export interface PostFilters {
   q?: string;
 }
 
+function postWhere(organizationId: string, filters: PostFilters): Prisma.BlogPostWhereInput {
+  return {
+    organizationId,
+    ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
+    ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+    ...(filters.q
+      ? {
+          OR: [
+            { title: { contains: filters.q, mode: "insensitive" as const } },
+            { excerpt: { contains: filters.q, mode: "insensitive" as const } },
+          ],
+        }
+      : {}),
+  };
+}
+
 export async function listPosts(principal: Principal, filters: PostFilters = {}) {
   const organizationId = await adminBlogOrg(principal);
-  return db.blogPost.findMany({
-    where: {
-      organizationId,
-      ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
-      ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
-      ...(filters.q
-        ? {
-            OR: [
-              { title: { contains: filters.q, mode: "insensitive" as const } },
-              { excerpt: { contains: filters.q, mode: "insensitive" as const } },
-            ],
-          }
-        : {}),
-    },
-    orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
-    include: POST_INCLUDE,
-    take: 200,
-  });
+  return db.blogPost.findMany({ where: postWhere(organizationId, filters), orderBy: [{ status: "asc" }, { updatedAt: "desc" }], include: POST_INCLUDE, take: 200 });
+}
+
+/** One page of posts for Platform admin -> Blog, with the total for the page links. */
+export async function listPostsPage(principal: Principal, filters: PostFilters, req: PageRequest): Promise<Paged<Awaited<ReturnType<typeof listPosts>>[number]>> {
+  const organizationId = await adminBlogOrg(principal);
+  const where = postWhere(organizationId, filters);
+  const [items, total] = await Promise.all([
+    db.blogPost.findMany({ where, orderBy: [{ status: "asc" }, { updatedAt: "desc" }], include: POST_INCLUDE, skip: req.skip, take: req.take }),
+    db.blogPost.count({ where }),
+  ]);
+  return paged(items, total, req);
 }
 
 export async function getPost(principal: Principal, id: string) {

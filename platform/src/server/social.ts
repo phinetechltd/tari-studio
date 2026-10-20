@@ -348,22 +348,34 @@ export async function schedulePosts(
   return created;
 }
 
-export async function listPosts(principal: Principal, filters: { status?: string; channelId?: string; campaignId?: string } = {}) {
+type PostListFilters = { status?: string; channelId?: string; campaignId?: string };
+
+function postListWhere(principal: Principal, filters: PostListFilters) {
+  return {
+    ...scope(principal),
+    ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
+    ...(filters.channelId ? { channelId: filters.channelId } : {}),
+    ...(filters.campaignId ? { campaignId: filters.campaignId } : {}),
+  };
+}
+
+/** Social posts, latest first: one page (the Social screen) or the first 100 (the API). */
+export async function listPosts(principal: Principal, filters: PostListFilters = {}, page: { skip: number; take: number } = { skip: 0, take: 100 }) {
   return db.socialPost.findMany({
-    where: {
-      ...scope(principal),
-      ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
-      ...(filters.channelId ? { channelId: filters.channelId } : {}),
-      ...(filters.campaignId ? { campaignId: filters.campaignId } : {}),
-    },
+    where: postListWhere(principal, filters),
     orderBy: [{ scheduledAt: "desc" }, { createdAt: "desc" }],
-    take: 100,
+    skip: page.skip,
+    take: page.take,
     include: {
       channel: { select: { name: true, platform: true } },
       brand: { select: { name: true } },
       campaign: { select: { id: true, name: true } },
     },
   });
+}
+
+export async function countPosts(principal: Principal, filters: PostListFilters = {}) {
+  return db.socialPost.count({ where: postListWhere(principal, filters) });
 }
 
 async function ownedPost(principal: Principal, id: string) {

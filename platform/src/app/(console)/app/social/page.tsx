@@ -3,18 +3,20 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { ChannelActions, Composer, PostActions } from "@/components/social/social-controls";
 import { TikTokCommentControls } from "@/components/social/tiktok-controls";
 import { Badge, EmptyState, Notice, PageHeader, SectionTitle, formatDateTime } from "@/components/ui";
 import { titleCase } from "@/lib/campaign-labels";
 import { db } from "@/lib/db";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { configuredProviderName } from "@/lib/providers";
 import { cn } from "@/lib/utils";
 import { isSimulated } from "@/server/meta";
 import { tikTokCommentsAvailable } from "@/server/tiktok";
-import { listChannels, listPosts } from "@/server/social";
+import { countPosts, listChannels, listPosts } from "@/server/social";
 
 export const metadata: Metadata = { title: "Social" };
 export const dynamic = "force-dynamic";
@@ -33,16 +35,19 @@ const POST_TONE: Record<string, "success" | "danger" | "warning" | "neutral" | "
   SCHEDULED: "warning",
 };
 
-export default async function SocialPage({ searchParams }: { searchParams: Promise<{ connect?: string; count?: string; reason?: string; platform?: string; comments?: string }> }) {
+export default async function SocialPage({ searchParams }: { searchParams: Promise<{ connect?: string; count?: string; reason?: string; platform?: string; comments?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("channel:read");
-  const { connect, count, reason, platform, comments } = await searchParams;
+  const { connect, count, reason, platform, comments, page } = await searchParams;
+  const req = pageRequest(page, 30);
   const network = platform === "tiktok" ? "TikTok" : "Facebook";
   const canPost = can(principal, "post:schedule");
   const canConnect = can(principal, "channel:connect");
 
-  const [channels, posts, assets, campaigns, commentLinks] = await Promise.all([
+  const canReadPosts = can(principal, "post:read");
+  const [channels, posts, postTotal, assets, campaigns, commentLinks] = await Promise.all([
     listChannels(principal),
-    can(principal, "post:read") ? listPosts(principal) : Promise.resolve([]),
+    canReadPosts ? listPosts(principal, {}, req) : Promise.resolve([]),
+    canReadPosts ? countPosts(principal) : Promise.resolve(0),
     canPost && can(principal, "ai:generate")
       ? db.generatedAsset.findMany({
           where: { organizationId, status: "READY", archivedAt: null },
@@ -163,7 +168,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
         </div>
       ) : null}
 
-      {posts.length > 0 ? (
+      {postTotal > 0 ? (
         <section aria-labelledby="queue">
           <SectionTitle id="queue">Posts</SectionTitle>
           <div className="card overflow-x-auto">
@@ -208,6 +213,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
               </tbody>
             </table>
           </div>
+          <Pagination page={req.page} pages={Math.max(1, Math.ceil(postTotal / req.pageSize))} total={postTotal} pageSize={req.pageSize} basePath="/app/social" noun={["post", "posts"]} />
         </section>
       ) : null}
     </>

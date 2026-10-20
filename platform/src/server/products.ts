@@ -8,6 +8,7 @@ import { ApiError } from "@/lib/api";
 import { auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
+import { paged, type PageRequest, type Paged } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
@@ -184,6 +185,32 @@ export async function listProducts(
   });
   const views = rows.map(view);
   return opts.onlyLowStock ? views.filter((v) => v.lowStock || v.outOfStock) : views;
+}
+
+/**
+ * One page of products for the Products screen. Low stock compares two columns per row,
+ * so that view is worked out over the first 500 (it is short by nature) and then paged.
+ */
+export async function listProductsPage(
+  organizationId: string,
+  opts: { brandId?: string; archived?: boolean; q?: string; onlyLowStock?: boolean },
+  req: PageRequest,
+): Promise<Paged<ProductView>> {
+  if (opts.onlyLowStock) {
+    const all = await listProducts(organizationId, { brandId: opts.brandId, q: opts.q, onlyLowStock: true });
+    return paged(all.slice(req.skip, req.skip + req.take), all.length, req);
+  }
+  const where = {
+    organizationId,
+    status: opts.archived ? "ARCHIVED" : "ACTIVE",
+    ...(opts.brandId ? { brandId: opts.brandId } : {}),
+    ...(opts.q ? { OR: [{ name: { contains: opts.q, mode: "insensitive" as const } }, { sku: { contains: opts.q, mode: "insensitive" as const } }, { category: { contains: opts.q, mode: "insensitive" as const } }] } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    db.catalogueItem.findMany({ where, orderBy: [{ category: "asc" }, { name: "asc" }], include: withImages, skip: req.skip, take: req.take }),
+    db.catalogueItem.count({ where }),
+  ]);
+  return paged(rows.map(view), total, req);
 }
 
 export async function getProduct(principal: Principal, id: string): Promise<ProductView> {

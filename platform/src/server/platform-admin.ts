@@ -5,6 +5,7 @@ import type { Prisma } from "@prisma/client";
 import { ApiError } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
+import { paged, pageRequest, type PageRequest } from "@/lib/pagination";
 import { isPaidPlan, PLAN_META, type BillingCycle, type PaidPlanKey } from "@/lib/pricing";
 import { ROLES, type Principal, type Role } from "@/lib/rbac";
 
@@ -296,18 +297,23 @@ export interface SubscriptionFilters {
   q?: string;
 }
 
-export async function listSubscriptions(f: SubscriptionFilters) {
+/** One page of subscriptions (Platform admin -> Subscriptions), soonest renewal first within each status. */
+export async function listSubscriptions(f: SubscriptionFilters, req: PageRequest = pageRequest(1)) {
   const where: Prisma.SubscriptionWhereInput = {};
   if (f.status && ["ACTIVE", "PAST_DUE", "EXPIRED"].includes(f.status)) where.status = f.status;
   if (isPaidPlan(f.plan)) where.plan = f.plan;
   if (f.q?.trim()) where.organization = { name: { contains: f.q.trim(), mode: "insensitive" } };
-  const subs = await db.subscription.findMany({
-    where,
-    orderBy: [{ status: "asc" }, { currentPeriodEnd: "asc" }],
-    take: 500,
-    include: { organization: { select: { id: true, name: true, status: true } } },
-  });
-  return subs.map((s) => ({
+  const [subs, total] = await Promise.all([
+    db.subscription.findMany({
+      where,
+      orderBy: [{ status: "asc" }, { currentPeriodEnd: "asc" }],
+      skip: req.skip,
+      take: req.take,
+      include: { organization: { select: { id: true, name: true, status: true } } },
+    }),
+    db.subscription.count({ where }),
+  ]);
+  const items = subs.map((s) => ({
     id: s.id,
     organizationId: s.organization.id,
     organizationName: s.organization.name,
@@ -322,6 +328,7 @@ export async function listSubscriptions(f: SubscriptionFilters) {
     currentPeriodEnd: s.currentPeriodEnd,
     renewalAttempts: s.renewalAttempts,
   }));
+  return paged(items, total, req);
 }
 
 // ---------------------------------------------------------------------------

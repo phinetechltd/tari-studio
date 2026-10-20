@@ -3,9 +3,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PostRowActions } from "@/components/blog/post-row-actions";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, formatDate } from "@/components/ui";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
-import { listCategories, listPosts } from "@/server/blog";
+import { listCategories, listPostsPage } from "@/server/blog";
 
 export const metadata: Metadata = { title: "Blog" };
 export const dynamic = "force-dynamic";
@@ -16,14 +18,15 @@ const chip = (on: boolean) =>
 const STATUS_TONE: Record<string, "success" | "warning" | "neutral"> = { PUBLISHED: "success", DRAFT: "warning", ARCHIVED: "neutral" };
 
 /** The public blog, written by platform admins: write or AI-draft posts, then publish them to the site. */
-export default async function BlogPage({ searchParams }: { searchParams: Promise<{ status?: string; category?: string; q?: string }> }) {
+export default async function BlogPage({ searchParams }: { searchParams: Promise<{ status?: string; category?: string; q?: string; page?: string }> }) {
   const { principal } = await requirePlatform();
-  const { status, category, q } = await searchParams;
+  const { status, category, q, page } = await searchParams;
   const canWrite = true;
-  const [posts, categories] = await Promise.all([
-    listPosts(principal, { status, categoryId: category, q: q?.slice(0, 80) }),
+  const [listing, categories] = await Promise.all([
+    listPostsPage(principal, { status, categoryId: category, q: q?.slice(0, 80) }, pageRequest(page)),
     listCategories(principal),
   ]);
+  const posts = listing.items;
   const href = (over: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     const next = { status, category, q, ...over };
@@ -106,6 +109,7 @@ export default async function BlogPage({ searchParams }: { searchParams: Promise
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/platform/blog" params={{ status, category, q }} noun={["post", "posts"]} />
     </>
   );
 }

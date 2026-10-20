@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { resetEnvCache } from "@/lib/env";
+import { pageRequest } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { wallet } from "@/server/credits";
 import { settleIntent, startPayment } from "@/server/payments";
@@ -178,8 +179,10 @@ describe("platform admin: billing and organisations", () => {
     assert.equal(await db.auditLog.count({ where: { action: "PAYMENT_RECHECK", entityId: intent.id } }), 1);
 
     await adminManageSubscription(admin, t.orgId, { action: "grant", plan: "MAX", cycle: "ANNUAL", reason: "enterprise trial" });
-    const subs = await listSubscriptions({ plan: "MAX", status: "ACTIVE" });
-    const mine = subs.find((s) => s.organizationId === t.orgId);
+    const { name } = await db.organization.findUniqueOrThrow({ where: { id: t.orgId }, select: { name: true } });
+    const subs = await listSubscriptions({ plan: "MAX", status: "ACTIVE", q: name }, pageRequest(1, 100));
+    assert.equal(subs.total, subs.items.length, "one page holds them all");
+    const mine = subs.items.find((s) => s.organizationId === t.orgId);
     assert.ok(mine);
     assert.equal(mine!.source, "Complimentary");
     assert.equal(mine!.cycle, "Yearly");

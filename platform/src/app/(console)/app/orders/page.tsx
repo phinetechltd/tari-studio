@@ -1,9 +1,11 @@
 import Link from "next/link";
 
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, TableWrap } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
 import { ORDER_STATUS_TONE, statusLabel } from "@/lib/order-status";
+import { pageRequest } from "@/lib/pagination";
 import { requirePermission } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -17,16 +19,18 @@ const FILTERS = [
 ] as const;
 
 /** Orders placed on the public landing page, for the team that produces them. */
-export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
+export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ show?: string; page?: string }> }) {
   const { organizationId } = await requirePermission("order:read");
-  const { show } = await searchParams;
+  const { show, page } = await searchParams;
   const filter = FILTERS.find((f) => f.key === show) ?? FILTERS[0];
+  const req = pageRequest(page, 50);
 
   const [orders, counts] = await Promise.all([
     db.order.findMany({
       where: { organizationId, ...(filter.statuses.length ? { status: { in: [...filter.statuses] } } : {}) },
       orderBy: { createdAt: "desc" },
-      take: 200,
+      skip: req.skip,
+      take: req.take,
       select: {
         id: true,
         number: true,
@@ -46,6 +50,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   ]);
   const countFor = (statuses: readonly string[]) =>
     counts.filter((c) => statuses.length === 0 || statuses.includes(c.status)).reduce((n, c) => n + c._count._all, 0);
+  const total = countFor(filter.statuses);
 
   return (
     <>
@@ -109,6 +114,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           </table>
         </TableWrap>
       )}
+      <Pagination page={req.page} pages={Math.max(1, Math.ceil(total / req.pageSize))} total={total} pageSize={req.pageSize} basePath="/app/orders" params={{ show }} noun={["order", "orders"]} />
     </>
   );
 }

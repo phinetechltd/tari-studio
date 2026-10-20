@@ -11,6 +11,7 @@ import { env } from "@/lib/env";
 import { EMAIL_RE } from "@/lib/marketing-import";
 import { renderMarketingEmail, type EmailBrand, type MergeValues, EXAMPLE_VALUES } from "@/lib/marketing-email";
 import { formatMoney } from "@/lib/money";
+import { paged, pageRequest, type PageRequest } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 
 import { sendEmail } from "./email";
@@ -282,8 +283,13 @@ export async function sendTest(principal: Principal, content: z.infer<typeof cam
 
 // ── reading ─────────────────────────────────────────────────────────────
 
-export async function listCampaigns(take = 50) {
-  return db.marketingCampaign.findMany({ orderBy: { createdAt: "desc" }, take, select: { id: true, name: true, kind: true, subject: true, status: true, total: true, sent: true, failed: true, skipped: true, createdAt: true, startedAt: true, finishedAt: true } });
+/** One page of campaigns and single emails, newest first. */
+export async function listCampaigns(req: PageRequest = pageRequest(1)) {
+  const [items, total] = await Promise.all([
+    db.marketingCampaign.findMany({ orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take, select: { id: true, name: true, kind: true, subject: true, status: true, total: true, sent: true, failed: true, skipped: true, createdAt: true, startedAt: true, finishedAt: true } }),
+    db.marketingCampaign.count(),
+  ]);
+  return paged(items, total, req);
 }
 
 export async function campaignDetail(id: string, status?: string, page = 1, pageSize = 100) {

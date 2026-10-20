@@ -8,6 +8,7 @@ import { auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { ASPECT_RATIOS, type GenerationMode } from "@/lib/generation-models";
 import { MODULE_KEYS } from "@/lib/modules";
+import { pageRequest, type PageRequest } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { describeSchedule, nextRunAt, normaliseSchedule, scheduleProblem, validTimeZone, type Schedule } from "@/lib/schedule";
 import { orgIdOf } from "@/lib/tenant";
@@ -216,13 +217,17 @@ export async function listAutopilots(organizationId: string): Promise<AutopilotV
   return rows.map((r) => view(r, count.get(r.id) ?? 0));
 }
 
-export async function getAutopilot(principal: Principal, id: string): Promise<{ autopilot: AutopilotView; runs: RunView[] }> {
+/** An autopilot and one page of its runs (newest first; 30 a page unless asked otherwise). */
+export async function getAutopilot(principal: Principal, id: string, req: PageRequest = pageRequest(1, 30)): Promise<{ autopilot: AutopilotView; runs: RunView[]; runTotal: number }> {
   const organizationId = orgIdOf(principal);
   const a = await db.autopilot.findFirst({ where: { id, organizationId }, include: { brand: { select: { name: true } } } });
   if (!a) throw new ApiError(404, "NOT_FOUND", "Autopilot not found.");
-  const runs = await db.autopilotRun.findMany({ where: { autopilotId: id }, orderBy: { createdAt: "desc" }, take: 30 });
-  const awaiting = runs.filter((r) => r.status === "AWAITING_APPROVAL").length;
-  return { autopilot: view(a, awaiting), runs: await runViews(organizationId, runs) };
+  const [runs, runTotal, awaiting] = await Promise.all([
+    db.autopilotRun.findMany({ where: { autopilotId: id }, orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take }),
+    db.autopilotRun.count({ where: { autopilotId: id } }),
+    db.autopilotRun.count({ where: { autopilotId: id, status: "AWAITING_APPROVAL" } }),
+  ]);
+  return { autopilot: view(a, awaiting), runs: await runViews(organizationId, runs), runTotal };
 }
 
 /** Runs waiting for a person's approval across the organisation, newest first. */

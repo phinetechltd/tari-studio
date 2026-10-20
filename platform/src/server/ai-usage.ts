@@ -1,7 +1,10 @@
 import "server-only";
 
+import type { Prisma } from "@prisma/client";
+
 import { db } from "@/lib/db";
 import { effectiveLimits } from "@/lib/limits";
+import { paged, pageRequest, type PageRequest } from "@/lib/pagination";
 
 import { fromMilli, monthStartEAT, PROVIDER } from "./ai-credits";
 
@@ -103,15 +106,12 @@ export async function usageReport(days = 30, now = new Date()) {
 }
 
 /** The provider ledger's latest movements (top-ups, adjustments, expiries), for the admin page. */
-export async function recentLedgerMoves(take = 15) {
-  const rows = await db.providerCreditLedger.findMany({
-    where: { provider: PROVIDER, kind: { in: ["TOPUP", "ADJUST", "EXPIRE"] } },
-    orderBy: { createdAt: "desc" },
-    take,
-  });
+export async function recentLedgerMoves(req: PageRequest = pageRequest(1, 15)) {
+  const where: Prisma.ProviderCreditLedgerWhereInput = { provider: PROVIDER, kind: { in: ["TOPUP", "ADJUST", "EXPIRE"] } };
+  const [rows, total] = await Promise.all([db.providerCreditLedger.findMany({ where, orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take }), db.providerCreditLedger.count({ where })]);
   const people = await db.user.findMany({ where: { id: { in: rows.map((r) => r.createdById).filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true } });
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
-  return rows.map((r) => ({
+  const items = rows.map((r) => ({
     id: r.id,
     kind: r.kind,
     credits: fromMilli(r.milliCredits),
@@ -122,6 +122,7 @@ export async function recentLedgerMoves(take = 15) {
     by: r.createdById ? (nameOf.get(r.createdById) ?? null) : null,
     createdAt: r.createdAt.toISOString(),
   }));
+  return paged(items, total, req);
 }
 
 /** One organisation's AI this month: generations by model, and text AI against its plan's allowance. */

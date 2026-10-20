@@ -2,7 +2,9 @@ import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, SectionTitle, TableWrap } from "@/components/ui";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { listAll, listShared } from "@/server/templates";
 
@@ -12,9 +14,12 @@ export const metadata: Metadata = { title: "Templates" };
 export const dynamic = "force-dynamic";
 
 /** Templates you publish for every agency: a description and an image pack each. */
-export default async function PlatformTemplatesPage() {
+export default async function PlatformTemplatesPage({ searchParams }: { searchParams: Promise<{ page?: string; sharedPage?: string }> }) {
   await requirePlatform();
-  const [templates, shared] = await Promise.all([listAll(), listShared()]);
+  const sp = await searchParams;
+  const [own, sharedPage] = await Promise.all([listAll(pageRequest(sp.page, 24)), listShared(pageRequest(sp.sharedPage))]);
+  const templates = own.items;
+  const shared = sharedPage.items;
   return (
     <>
       <PageHeader
@@ -59,9 +64,10 @@ export default async function PlatformTemplatesPage() {
           ))}
         </ul>
       )}
+      <Pagination page={own.page} pages={own.pages} total={own.total} pageSize={own.pageSize} basePath="/platform/templates" params={{ sharedPage: sp.sharedPage }} noun={["template", "templates"]} />
 
       <section className="mt-12" aria-labelledby="shared">
-        <SectionTitle id="shared">Shared by organisations ({shared.length})</SectionTitle>
+        <SectionTitle id="shared">Shared by organisations ({sharedPage.total})</SectionTitle>
         <p className="-mt-2 mb-4 max-w-3xl text-sm text-muted">
           Public templates organisations made for everyone. They go live when published; hide any that are inappropriate or use pictures that are not theirs. A hidden template stays usable by the organisation that made it, which sees your reason.
         </p>
@@ -105,6 +111,7 @@ export default async function PlatformTemplatesPage() {
             </table>
           </TableWrap>
         )}
+        <Pagination page={sharedPage.page} pages={sharedPage.pages} total={sharedPage.total} pageSize={sharedPage.pageSize} basePath="/platform/templates" params={{ page: sp.page }} param="sharedPage" noun={["shared template", "shared templates"]} />
       </section>
     </>
   );

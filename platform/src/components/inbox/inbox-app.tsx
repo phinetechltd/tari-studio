@@ -43,6 +43,8 @@ export interface ConversationDetail {
 
 interface Props {
   initialConversations: ConversationRow[];
+  /** How many conversations match the opening filter (the list shows the first 50) */
+  initialTotal: number;
   initialDetail: { conversation: ConversationDetail; canReply: boolean } | null;
   whatsappChannels: Array<{ id: string; name: string }>;
   simulator: boolean;
@@ -65,10 +67,15 @@ function initials(name: string | null, phone: string) {
   return phone.slice(-2);
 }
 
+/** Conversations loaded at a time; "Show more" adds this many (the API caps at 500). */
+const LIST_STEP = 50;
+
 export function InboxApp(props: Props) {
   const router = useRouter();
   const params = useSearchParams();
   const [conversations, setConversations] = useState(props.initialConversations);
+  const [total, setTotal] = useState(props.initialTotal);
+  const [limit, setLimit] = useState(LIST_STEP);
   const [detail, setDetail] = useState(props.initialDetail);
   const [filter, setFilter] = useState<"OPEN" | "CLOSED" | "">("OPEN");
   const [query, setQuery] = useState("");
@@ -80,12 +87,18 @@ export function InboxApp(props: Props) {
   const activeId = detail?.conversation.id ?? null;
 
   const loadList = useCallback(async () => {
-    const qs = new URLSearchParams();
+    const qs = new URLSearchParams({ limit: String(limit) });
     if (filter) qs.set("status", filter);
     if (query.trim()) qs.set("q", query.trim());
-    const r = await callApi<{ conversations: ConversationRow[] }>(`/api/inbox?${qs}`, "GET");
-    if (r.ok && r.data) setConversations(r.data.conversations);
-  }, [filter, query]);
+    const r = await callApi<{ conversations: ConversationRow[]; total: number }>(`/api/inbox?${qs}`, "GET");
+    if (r.ok && r.data) {
+      setConversations(r.data.conversations);
+      setTotal(r.data.total);
+    }
+  }, [filter, query, limit]);
+
+  // A new filter or search starts from the first 50 again.
+  useEffect(() => setLimit(LIST_STEP), [filter, query]);
 
   const loadDetail = useCallback(async (id: string) => {
     const r = await callApi<{ conversation: ConversationDetail; canReply: boolean }>(`/api/inbox/${id}`, "GET");
@@ -241,6 +254,13 @@ export function InboxApp(props: Props) {
               </li>
             ))
           )}
+          {conversations.length < total ? (
+            <li className="p-3 text-center">
+              <button type="button" className="btn-quiet min-h-[36px] w-full text-sm" onClick={() => setLimit((n) => Math.min(500, n + LIST_STEP))} disabled={limit >= 500}>
+                Show more ({conversations.length} of {total})
+              </button>
+            </li>
+          ) : null}
         </ul>
         {props.simulator && props.canReply && props.whatsappChannels.length > 0 ? (
           <SimulatePanel channels={props.whatsappChannels} onSent={loadList} />

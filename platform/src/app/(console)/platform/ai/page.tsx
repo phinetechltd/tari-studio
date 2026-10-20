@@ -3,10 +3,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { EmptyState, Notice, PageHeader, SectionTitle, StatCard, TableWrap } from "@/components/ui";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { FAMILIES, secondsLabel } from "@/lib/generation-models";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { hasPrice } from "@/lib/ai-models";
 import { budgetPercent, getBudget, providerBalance } from "@/server/ai-credits";
@@ -28,15 +30,16 @@ const n1 = (v: number) => v.toLocaleString("en-KE", { maximumFractionDigits: 1 }
  * here, since Higgsfield has no balance API), alert levels, the model
  * catalogue customers choose from, and where the spend goes.
  */
-export default async function AiCreditsPage() {
+export default async function AiCreditsPage({ searchParams }: { searchParams: Promise<{ movesPage?: string }> }) {
   await requirePlatform();
+  const { movesPage } = await searchParams;
   const since = new Date(Date.now() - 30 * 86_400_000);
-  const [balance, budget, models, report, moves, pricing, observed] = await Promise.all([
+  const [balance, budget, models, report, movesListing, pricing, observed] = await Promise.all([
     providerBalance(),
     getBudget(),
     listModels({ force: true }),
     usageReport(30),
-    recentLedgerMoves(),
+    recentLedgerMoves(pageRequest(movesPage, 15)),
     getPricing(),
     db.generatedAsset.groupBy({
       by: ["modelKey"],
@@ -45,6 +48,7 @@ export default async function AiCreditsPage() {
       _count: { _all: true },
     }),
   ]);
+  const moves = movesListing.items;
   const prices = await textPricesRaw();
   // Every text model seen in the last 30 days, and any the admin priced before.
   const priceRows = Array.from(new Set([...report.text.map((t) => t.model), ...Object.keys(prices)]))
@@ -204,6 +208,7 @@ export default async function AiCreditsPage() {
                 </tbody>
               </table>
             </TableWrap>
+            <Pagination page={movesListing.page} pages={movesListing.pages} total={movesListing.total} pageSize={movesListing.pageSize} basePath="/platform/ai" param="movesPage" noun={["record", "records"]} />
           </div>
         ) : null}
       </section>

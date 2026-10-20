@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { INPUT_IMAGE_LIMITS } from "@/lib/generation-models";
+import { paged, type PageRequest, type Paged } from "@/lib/pagination";
 import { isPinterestImageUrl, pinPromptHint, type PinResult } from "@/lib/pinterest";
 import type { Principal } from "@/lib/rbac";
 
@@ -144,27 +145,44 @@ export async function listForOrganization(organizationId: string, opts: { usable
   return cards(rows, organizationId);
 }
 
+/** What each "Show" filter on the Templates screen covers. */
+function scopeWhere(organizationId: string, scope: TemplateScope): Prisma.TemplateWhereInput {
+  if (scope === "platform") return { organizationId: null, status: "PUBLISHED" };
+  if (scope === "mine") return { organizationId };
+  return { organizationId: { not: organizationId }, visibility: "PUBLIC", status: "PUBLISHED", hiddenAt: null };
+}
+
+/** One page of what an organisation browses, with the count behind each filter. */
+export async function listForOrganizationPage(organizationId: string, scope: TemplateScope | "all", req: PageRequest) {
+  const where = scope === "all" ? visibleWhere(organizationId) : scopeWhere(organizationId, scope);
+  const [rows, total, platform, mine, shared] = await Promise.all([
+    db.template.findMany({ where, orderBy: { updatedAt: "desc" }, skip: req.skip, take: req.take, select: cardSelect }),
+    db.template.count({ where }),
+    db.template.count({ where: scopeWhere(organizationId, "platform") }),
+    db.template.count({ where: scopeWhere(organizationId, "mine") }),
+    db.template.count({ where: scopeWhere(organizationId, "shared") }),
+  ]);
+  return { ...paged(await cards(rows, organizationId), total, req), counts: { all: platform + mine + shared, platform, mine, shared } };
+}
+
 /** The platform's own published templates. */
 export async function listPublished(): Promise<TemplateCard[]> {
   const rows = await db.template.findMany({ where: { organizationId: null, status: "PUBLISHED" }, orderBy: { updatedAt: "desc" }, select: cardSelect });
   return cards(rows, null);
 }
 
-/** The platform's own templates, drafts included, for the admin. */
-export async function listAll(): Promise<TemplateCard[]> {
-  const rows = await db.template.findMany({ where: { organizationId: null }, orderBy: { updatedAt: "desc" }, select: cardSelect });
-  return cards(rows, null);
+/** The platform's own templates, drafts included, for the admin (one page). */
+export async function listAll(req: PageRequest): Promise<Paged<TemplateCard>> {
+  const where: Prisma.TemplateWhereInput = { organizationId: null };
+  const [rows, total] = await Promise.all([db.template.findMany({ where, orderBy: { updatedAt: "desc" }, skip: req.skip, take: req.take, select: cardSelect }), db.template.count({ where })]);
+  return paged(await cards(rows, null), total, req);
 }
 
-/** Organisations' public templates, hidden ones included, for the admin to moderate. */
-export async function listShared(): Promise<TemplateCard[]> {
-  const rows = await db.template.findMany({
-    where: { organizationId: { not: null }, visibility: "PUBLIC", status: "PUBLISHED" },
-    orderBy: { updatedAt: "desc" },
-    take: 300,
-    select: cardSelect,
-  });
-  return cards(rows, null);
+/** Organisations' public templates, hidden ones included, for the admin to moderate (one page). */
+export async function listShared(req: PageRequest): Promise<Paged<TemplateCard>> {
+  const where: Prisma.TemplateWhereInput = { organizationId: { not: null }, visibility: "PUBLIC", status: "PUBLISHED" };
+  const [rows, total] = await Promise.all([db.template.findMany({ where, orderBy: { updatedAt: "desc" }, skip: req.skip, take: req.take, select: cardSelect }), db.template.count({ where })]);
+  return paged(await cards(rows, null), total, req);
 }
 
 function detail(t: Prisma.TemplateGetPayload<{ include: { images: true; organization: { select: { name: true } } } }>) {

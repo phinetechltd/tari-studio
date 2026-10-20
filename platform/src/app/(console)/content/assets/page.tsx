@@ -13,11 +13,8 @@ export const metadata = { title: "Media library" };
 
 export default async function MediaLibraryPage() {
   const { organizationId } = await requirePermission("ai:generate");
-  const rows = await db.generatedAsset.findMany({
-    where: { organizationId, archivedAt: null },
-    orderBy: { createdAt: "desc" },
-    take: 48,
-  });
+  const where = { organizationId, archivedAt: null };
+  const [rows, total] = await Promise.all([db.generatedAsset.findMany({ where, orderBy: { createdAt: "desc" }, take: 48 }), db.generatedAsset.count({ where })]);
 
   return (
     <>
@@ -33,7 +30,7 @@ export default async function MediaLibraryPage() {
       <Hint id="library.intro" title="Everything you make lands here">
         Download a file, animate an image into a clip, or extend a video. Archived items leave the list but stay in your credit history.
       </Hint>
-      <MediaLibrary initial={rows.map(assetView) as AssetView[]} />
+      <MediaLibrary initial={rows.map(assetView) as AssetView[]} initialTotal={total} />
     </>
   );
 }

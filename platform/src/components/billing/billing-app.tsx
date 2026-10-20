@@ -89,6 +89,7 @@ export function BillingApp({
   canPlan,
   canTopUp,
   payments,
+  paymentsPager,
   preselect,
 }: {
   credits: number;
@@ -99,6 +100,8 @@ export function BillingApp({
   canPlan: boolean;
   canTopUp: boolean;
   payments: BillingPayment[];
+  /** Page links under the payments table (rendered on the server) */
+  paymentsPager?: ReactNode;
   preselect: { plan: BillingPlanKey; cycle: BillingCycle } | null;
   pricing: Pricing;
 }) {
@@ -336,6 +339,7 @@ export function BillingApp({
             </table>
           </div>
         )}
+        {paymentsPager}
       </section>
 
       <Dialog open={dialog !== null} onClose={() => setPending(null)} title={dialog?.title ?? ""}>

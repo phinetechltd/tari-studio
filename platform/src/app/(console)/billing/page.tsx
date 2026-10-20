@@ -3,9 +3,11 @@ import { redirect } from "next/navigation";
 
 import { BillingApp, type BillingPayment } from "@/components/billing/billing-app";
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { Notice, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
+import { pageRequest } from "@/lib/pagination";
 import { isBillingCycle, isPaidPlan, PLAN_META } from "@/lib/pricing";
 import { can } from "@/lib/rbac";
 import { requireTenant } from "@/lib/session";
@@ -35,7 +37,7 @@ function describe(p: { purpose: string; planKey: string | null; billingCycle: st
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ plan?: string; cycle?: string; reference?: string; trxref?: string }>;
+  searchParams: Promise<{ plan?: string; cycle?: string; reference?: string; trxref?: string; page?: string }>;
 }) {
   const { principal, organizationId } = await requireTenant();
   if (!can(principal, "org:read")) redirect("/app?denied=org%3Aread");
@@ -57,14 +59,13 @@ export default async function BillingPage({
     }
   }
 
-  const [w, subscription, intents, me, pricing] = await Promise.all([
+  const req = pageRequest(sp.page, 20);
+  const paymentWhere = { organizationId, purpose: { in: ["CREDITS", "SUBSCRIPTION", "TOKENS"] } };
+  const [w, subscription, intents, paymentTotal, me, pricing] = await Promise.all([
     wallet(organizationId),
     getSubscription(organizationId),
-    db.paymentIntent.findMany({
-      where: { organizationId, purpose: { in: ["CREDITS", "SUBSCRIPTION", "TOKENS"] } },
-      orderBy: { createdAt: "desc" },
-      take: 20,
-    }),
+    db.paymentIntent.findMany({ where: paymentWhere, orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take }),
+    db.paymentIntent.count({ where: paymentWhere }),
     db.user.findUnique({ where: { id: principal.userId }, select: { email: true } }),
     getPricing(),
   ]);
@@ -109,6 +110,7 @@ export default async function BillingPage({
         canPlan={can(principal, "org:write")}
         canTopUp={can(principal, "token:buy")}
         payments={payments}
+        paymentsPager={<Pagination page={req.page} pages={Math.max(1, Math.ceil(paymentTotal / req.pageSize))} total={paymentTotal} pageSize={req.pageSize} basePath="/billing" noun={["payment", "payments"]} />}
         preselect={preselect}
       />
     </div>

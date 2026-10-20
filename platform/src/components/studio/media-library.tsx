@@ -5,34 +5,61 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { Pager } from "@/components/pager";
 import { cn } from "@/lib/utils";
 
 import type { AssetView } from "./types";
 
 type Filter = "ALL" | "VIDEO" | "IMAGE";
 
+const PAGE_SIZE = 48;
+
+/** One page of the library from the API, with its total (the envelope's meta). */
+async function fetchPage(f: Filter, query: string, page: number): Promise<{ items?: AssetView[]; total?: number; pages?: number; error?: string }> {
+  const params = new URLSearchParams({ limit: String(PAGE_SIZE), page: String(page) });
+  if (f !== "ALL") params.set("mediaType", f);
+  if (query) params.set("q", query);
+  try {
+    const res = await fetch(`/api/content/assets?${params}`, { cache: "no-store", credentials: "same-origin" });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; data?: AssetView[]; meta?: { total?: number; pages?: number }; error?: { message?: string } } | null;
+    if (res.ok && body?.ok) return { items: body.data ?? [], total: body.meta?.total, pages: body.meta?.pages };
+    return { error: body?.error?.message ?? "Could not load the library." };
+  } catch {
+    return { error: "No connection. Check your internet and try again." };
+  }
+}
+
 /** Every generated image and video in the organisation, newest first. */
-export function MediaLibrary({ initial }: { initial: AssetView[] }) {
+export function MediaLibrary({ initial, initialTotal }: { initial: AssetView[]; initialTotal: number }) {
   const [items, setItems] = useState(initial);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(initialTotal);
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const [filter, setFilter] = useState<Filter>("ALL");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const load = useCallback(async (f: Filter, query: string) => {
+  const load = useCallback(async (f: Filter, query: string, p: number) => {
     setLoading(true);
-    const params = new URLSearchParams({ limit: "48" });
-    if (f !== "ALL") params.set("mediaType", f);
-    if (query) params.set("q", query);
-    const r = await callApi<AssetView[]>(`/api/content/assets?${params}`);
+    const r = await fetchPage(f, query, p);
     setLoading(false);
-    if (r.error) setError(r.error);
-    else setItems(r.data!);
+    if (r.error) {
+      setError(r.error);
+      return;
+    }
+    setError(null);
+    setItems(r.items!);
+    if (typeof r.total === "number") setTotal(r.total);
   }, []);
 
+  // A new filter or search starts again at page 1.
   useEffect(() => {
-    const t = setTimeout(() => void load(filter, q.trim()), 250);
+    const t = setTimeout(() => {
+      setPage(1);
+      void load(filter, q.trim(), 1);
+    }, 250);
     return () => clearTimeout(t);
   }, [filter, q, load]);
 
@@ -40,17 +67,26 @@ export function MediaLibrary({ initial }: { initial: AssetView[] }) {
   useEffect(() => {
     if (!items.some((a) => a.status === "GENERATING")) return;
     const t = setInterval(() => {
-      if (!document.hidden) void load(filter, q.trim());
+      if (!document.hidden) void load(filter, q.trim(), page);
     }, 8000);
     return () => clearInterval(t);
-  }, [items, filter, q, load]);
+  }, [items, filter, q, page, load]);
+
+  const goTo = (p: number) => {
+    setPage(p);
+    void load(filter, q.trim(), p);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const remove = async (id: string) => {
     setConfirmId(null);
     const r = await callApi<{ archived: boolean; reason?: string }>(`/api/content/assets/${id}`, { method: "DELETE" });
     if (r.error) setError(r.error);
     else if (!r.data!.archived) setError(r.data!.reason ?? "Could not remove it yet.");
-    else setItems((prev) => prev.filter((a) => a.id !== id));
+    else {
+      setItems((prev) => prev.filter((a) => a.id !== id));
+      setTotal((n) => Math.max(0, n - 1));
+    }
   };
 
   return (
@@ -143,6 +179,7 @@ export function MediaLibrary({ initial }: { initial: AssetView[] }) {
           ))}
         </ul>
       )}
+      <Pager page={page} pages={pages} total={total} pageSize={PAGE_SIZE} onPage={goTo} disabled={loading} noun={["item", "items"]} />
     </div>
   );
 }

@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Pagination } from "@/components/pagination";
 import { PageHeader, Badge, EmptyState, TableWrap } from "@/components/ui";
 import { db } from "@/lib/db";
+import { pageRequest } from "@/lib/pagination";
 import { requirePermission } from "@/lib/session";
 
 export const metadata: Metadata = { title: "All tasks" };
@@ -23,19 +25,22 @@ const priorityTone: Record<string, "success" | "neutral" | "warning" | "danger">
   URGENT: "danger",
 };
 
-export default async function ContentListPage() {
+export default async function ContentListPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const { organizationId } = await requirePermission("content:read");
+  const req = pageRequest((await searchParams).page, 50);
 
-  const tasks = await db.contentTask.findMany({
+  const [tasks, total] = await Promise.all([db.contentTask.findMany({
     where: { organizationId },
     orderBy: { createdAt: "desc" },
+    skip: req.skip,
+    take: req.take,
     include: {
       brand: { select: { name: true, brandNumber: true, id: true } },
       creator: { select: { name: true } },
       assignee: { select: { name: true } },
       _count: { select: { submissions: true, comments: true } },
     },
-  });
+  }), db.contentTask.count({ where: { organizationId } })]);
 
   return (
     <>
@@ -104,6 +109,7 @@ export default async function ContentListPage() {
           </table>
         </TableWrap>
       )}
+      <Pagination page={req.page} pages={Math.max(1, Math.ceil(total / req.pageSize))} total={total} pageSize={req.pageSize} basePath="/app/content/list" noun={["task", "tasks"]} />
     </>
   );
 }

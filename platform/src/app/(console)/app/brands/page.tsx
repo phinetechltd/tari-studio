@@ -1,25 +1,30 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { PageHeader, Badge, EmptyState, TableWrap } from "@/components/ui";
 import { db } from "@/lib/db";
+import { pageRequest } from "@/lib/pagination";
 import { requirePermission } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Brands" };
 
 const statusTone: Record<string, "success" | "neutral"> = { ACTIVE: "success", ARCHIVED: "neutral" };
 
-export default async function BrandsPage() {
+export default async function BrandsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const { principal, organizationId } = await requirePermission("brand:read");
+  const req = pageRequest((await searchParams).page);
 
-  const brands = await db.brand.findMany({
+  const [brands, total] = await Promise.all([db.brand.findMany({
     where: { organizationId },
     orderBy: { createdAt: "desc" },
+    skip: req.skip,
+    take: req.take,
     include: {
       _count: { select: { catalogueItems: true, tasks: true, channels: true, campaigns: true, posts: true } },
       creator: { select: { name: true } },
     },
-  });
+  }), db.brand.count({ where: { organizationId } })]);
 
   return (
     <>
@@ -89,6 +94,7 @@ export default async function BrandsPage() {
           </table>
         </TableWrap>
       )}
+      <Pagination page={req.page} pages={Math.max(1, Math.ceil(total / req.pageSize))} total={total} pageSize={req.pageSize} basePath="/app/brands" noun={["brand", "brands"]} />
     </>
   );
 }

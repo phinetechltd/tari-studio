@@ -3,11 +3,13 @@ import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
 import { RevenueCards, SubscriptionStatus } from "@/components/platform/billing-bits";
+import { Pagination } from "@/components/pagination";
 import { LaunchChecklist } from "@/components/platform/launch-checklist";
 import { Badge, EmptyState, PageHeader, TableWrap } from "@/components/ui";
 import { db } from "@/lib/db";
 import { PLAN_KEYS } from "@/lib/limits";
 import { formatKES } from "@/lib/money";
+import { pageRequest } from "@/lib/pagination";
 import { isPaidPlan, PLAN_META } from "@/lib/pricing";
 import { requirePlatform } from "@/lib/session";
 import { revenueSummary } from "@/server/platform-admin";
@@ -20,7 +22,7 @@ export const dynamic = "force-dynamic";
 const dateFmt = new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone: "Africa/Nairobi" });
 
 /** Every agency on the platform, what it is on, and what it has paid. */
-export default async function PlatformHome({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; plan?: string; billing?: string }> }) {
+export default async function PlatformHome({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; plan?: string; billing?: string; page?: string }> }) {
   await requirePlatform();
   const f = await searchParams;
 
@@ -39,11 +41,13 @@ export default async function PlatformHome({ searchParams }: { searchParams: Pro
           : {}),
   };
 
-  const [orgs, summary, paid, balances] = await Promise.all([
+  const req = pageRequest(f.page);
+  const [orgs, total, summary, paid, balances] = await Promise.all([
     db.organization.findMany({
       where,
       orderBy: { createdAt: "desc" },
-      take: 300,
+      skip: req.skip,
+      take: req.take,
       select: {
         id: true,
         name: true,
@@ -55,6 +59,7 @@ export default async function PlatformHome({ searchParams }: { searchParams: Pro
         _count: { select: { memberships: { where: { status: "ACTIVE" } }, modules: { where: { enabled: true } } } },
       },
     }),
+    db.organization.count({ where }),
     revenueSummary(),
     db.paymentIntent.groupBy({ by: ["organizationId"], where: { status: "SUCCEEDED" }, _sum: { amountCents: true } }),
     db.tokenBalance.findMany({ where: { kind: "CREDIT" }, select: { organizationId: true, balance: true } }),
@@ -187,6 +192,7 @@ export default async function PlatformHome({ searchParams }: { searchParams: Pro
             </table>
           </TableWrap>
         )}
+        <Pagination page={req.page} pages={Math.max(1, Math.ceil(total / req.pageSize))} total={total} pageSize={req.pageSize} basePath="/platform" params={{ q: f.q, status: f.status, plan: f.plan, billing: f.billing }} noun={["organisation", "organisations"]} />
       </div>
 
       <section aria-labelledby="create" className="card mt-8 max-w-lg p-5">

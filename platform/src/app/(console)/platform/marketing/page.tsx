@@ -3,8 +3,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { MarketingTabs } from "@/components/marketing/marketing-tabs";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, StatCard, TableWrap, formatDateTime } from "@/components/ui";
 import { CAMPAIGN_STATUS } from "@/lib/marketing-labels";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { listCampaigns, sentLastDays } from "@/server/marketing-campaigns";
 import { contactCounts } from "@/server/marketing-contacts";
@@ -13,9 +15,11 @@ export const metadata: Metadata = { title: "Marketing" };
 export const dynamic = "force-dynamic";
 
 /** Platform admin -> Marketing: email the businesses on the contact list, in bulk or one at a time. */
-export default async function MarketingPage() {
+export default async function MarketingPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   await requirePlatform();
-  const [counts, sent30, campaigns] = await Promise.all([contactCounts(), sentLastDays(30), listCampaigns(100)]);
+  const { page } = await searchParams;
+  const [counts, sent30, listing] = await Promise.all([contactCounts(), sentLastDays(30), listCampaigns(pageRequest(page))]);
+  const campaigns = listing.items;
 
   return (
     <>
@@ -94,6 +98,7 @@ export default async function MarketingPage() {
           </table>
         </TableWrap>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/platform/marketing" noun={["email", "emails"]} />
     </>
   );
 }
