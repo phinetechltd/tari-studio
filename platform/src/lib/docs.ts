@@ -453,7 +453,7 @@ The assistant never saves anything on its own: when it wants to change something
       },
       {
         heading: "Plans and top-ups",
-        body: `Open **Plan & billing** to choose a plan (monthly credits) or top up. Pay by M-Pesa (a prompt on your phone) or by card, M-Pesa or Apple Pay on Paystack's secure page. Credits never expire.`,
+        body: `Open **Plan & billing** to choose a plan (monthly credits) or top up. Pay by M-Pesa or card: as a prompt on your phone, or on Paystack's secure page, which offers M-Pesa, card and Apple Pay. If the phone prompt is not offered, choose Paystack and pick M-Pesa there. Credits never expire.`,
         shot: shot("billing", "The plan and billing page with the credit balance and top-up options"),
       },
     ],

@@ -95,7 +95,9 @@ export async function runProviderChecks(): Promise<ProviderCheck[]> {
     });
   }
 
-  if (e.PAYMENT_PROVIDER !== "daraja") {
+  if (e.PAYMENT_PROVIDER === "off") {
+    results.push({ name: "M-Pesa", outcome: "skip", detail: "Off. Customers pay by M-Pesa, card or Apple Pay on Paystack." });
+  } else if (e.PAYMENT_PROVIDER !== "daraja") {
     results.push({ name: "M-Pesa", outcome: "skip", detail: "Simulator. Switch to Live with your Daraja app." });
   } else {
     try {

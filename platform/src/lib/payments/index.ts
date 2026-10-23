@@ -23,9 +23,15 @@ export function paystackAvailable(): boolean {
   return Boolean(env().PAYSTACK_SECRET_KEY);
 }
 
-/** M-Pesa STK is available unless production is still pointed at the simulator. */
+/**
+ * The M-Pesa phone prompt (STK) is offered unless a platform admin switched it off, or
+ * production is still pointed at the simulator. With it off, M-Pesa is still one of the
+ * ways to pay on Paystack's page.
+ */
 export function mpesaAvailable(): boolean {
-  return configuredProviderName("PAYMENT") === "daraja" || !isProduction();
+  const name = configuredProviderName("PAYMENT");
+  if (name === "off") return false;
+  return name === "daraja" || !isProduction();
 }
 
 /** The Paystack provider new checkouts go through. Refuses the simulator in production. */
@@ -48,7 +54,9 @@ export function isCheckoutProviderName(name: string): boolean {
 
 /** The provider new payments go through, per PAYMENT_PROVIDER. Refuses the simulator in production. */
 export function stkProvider(): StkProvider {
-  return providerName("PAYMENT") === "daraja" ? darajaFromEnv() : simulatorProvider();
+  const name = providerName("PAYMENT");
+  if (name === "off") throw new Error("M-Pesa prompts are switched off (PAYMENT_PROVIDER=off).");
+  return name === "daraja" ? darajaFromEnv() : simulatorProvider();
 }
 
 /**

@@ -72,7 +72,7 @@ const schema = z.object({
   /** The string Meta echoes when you register the webhook URL; any long random value you choose. */
   META_WEBHOOK_VERIFY_TOKEN: z.string().optional(),
   /** M-Pesa STK push. "simulator" pretends, for development; production refuses it. */
-  PAYMENT_PROVIDER: z.enum(["simulator", "daraja"]).default("simulator"),
+  PAYMENT_PROVIDER: z.enum(["simulator", "daraja", "off"]).default("simulator"),
   MPESA_ENV: z.enum(["sandbox", "production"]).default("sandbox"),
   MPESA_CONSUMER_KEY: z.string().optional(),
   MPESA_CONSUMER_SECRET: z.string().optional(),

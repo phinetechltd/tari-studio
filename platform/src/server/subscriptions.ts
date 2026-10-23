@@ -139,7 +139,7 @@ async function guard(organizationId: string, method: PaymentMethod) {
     throw new ApiError(409, "METHOD_UNAVAILABLE", "Card and Paystack payments are not set up yet. Pay with M-Pesa.");
   }
   if (method === "MPESA" && !mpesaAvailable()) {
-    throw new ApiError(409, "METHOD_UNAVAILABLE", "M-Pesa payments are not set up yet. Pay with Paystack.");
+    throw new ApiError(409, "METHOD_UNAVAILABLE", "The M-Pesa phone prompt is off. Choose Paystack: you can pay by M-Pesa, card or Apple Pay there.");
   }
   const rate = await hit(`billing:${method}:${organizationId}`, { limit: method === "MPESA" ? 6 : 20, windowSec: 15 * 60 });
   if (!rate.allowed) {

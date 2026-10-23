@@ -12,7 +12,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { canonicalPhone, normaliseEmail } from "@/lib/identity";
 import { nextNumber } from "@/lib/numbering";
-import { paystackAvailable } from "@/lib/payments";
+import { mpesaAvailable, paystackAvailable } from "@/lib/payments";
 import { EXTRA_KEYS, MAX_IMAGES_PER_ORDER, PricingError, quoteCreditOrder, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS } from "@/lib/pricing";
 import { hit } from "@/lib/ratelimit";
 
@@ -412,6 +412,9 @@ export async function retryOrderPayment(
     return { ...publicView(await reload(order.id), intent), message };
   }
 
+  if (!mpesaAvailable()) {
+    throw new ApiError(409, "METHOD_UNAVAILABLE", "The M-Pesa phone prompt is off. Pay on Paystack instead: M-Pesa, card or Apple Pay.");
+  }
   let phone = order.customerPhone;
   if (phoneInput) {
     const parsed = phoneField.safeParse(phoneInput);

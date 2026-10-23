@@ -123,6 +123,13 @@ export async function savePlatformSettings(principal: Principal, changes: Record
   const problems = validateEnvOverrides(candidate);
   if (problems.length) throw new ApiError(422, "VALIDATION_FAILED", `Those values would not work: ${problems.join("; ")}`);
 
+  // With the M-Pesa prompt and Paystack both off, nobody could pay.
+  const mpesaMode = candidate.PAYMENT_PROVIDER ?? process.env.PAYMENT_PROVIDER ?? "simulator";
+  const paystackMode = candidate.PAYSTACK_PROVIDER ?? process.env.PAYSTACK_PROVIDER ?? "simulator";
+  if (mpesaMode === "off" && paystackMode === "off") {
+    throw new ApiError(422, "VALIDATION_FAILED", "M-Pesa and Paystack cannot both be off: customers would have no way to pay. Keep Paystack on (it offers M-Pesa too).");
+  }
+
   if (process.env.NODE_ENV === "production") {
     for (const [key, kind] of Object.entries(PROVIDER_KIND)) {
       const effective = candidate[key] ?? process.env[key];

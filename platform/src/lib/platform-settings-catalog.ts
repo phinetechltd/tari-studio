@@ -125,7 +125,9 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
     options: [
       { value: "daraja", label: "Live (Daraja)" },
       { value: "simulator", label: "Simulator (development only)" },
+      { value: "off", label: "Off (M-Pesa through Paystack only)" },
     ],
+    help: "Off hides the M-Pesa phone prompt. Customers still pay by M-Pesa on Paystack's page, so keep Paystack live.",
   },
   {
     key: "MPESA_ENV",

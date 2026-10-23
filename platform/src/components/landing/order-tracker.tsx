@@ -3,6 +3,7 @@
 import { CircleCheck, Clock, Download, LoaderIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
+import { MpesaMark, PaystackMethods } from "@/components/payments/payment-marks";
 import { StkStatus, type StkPhase } from "@/components/payments/stk-status";
 import { formatKES } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -59,7 +60,11 @@ function paymentPhase(o: TrackedOrder): StkPhase {
   return "PROCESSING";
 }
 
-export function OrderTracker({ initial, paystack = false }: { initial: TrackedOrder; paystack?: boolean }) {
+/**
+ * A customer's private order page. `mpesa` is the M-Pesa phone prompt (a platform admin
+ * can switch it off); `paystack` is Paystack's page, which offers M-Pesa, card and Apple Pay.
+ */
+export function OrderTracker({ initial, paystack = false, mpesa = true }: { initial: TrackedOrder; paystack?: boolean; mpesa?: boolean }) {
   const [order, setOrder] = useState(initial);
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,28 +156,36 @@ export function OrderTracker({ initial, paystack = false }: { initial: TrackedOr
       {readyToPay && (
         <div className="card p-6">
           <h2 className="text-lg font-semibold text-ink">Your price: {formatKES(order.amountCents)}</h2>
-          <p className="mt-2 text-sm text-muted">Pay to start work. You pay only when you enter your PIN, or finish on Paystack's page.</p>
+          <p className="mt-2 text-sm text-muted">
+            Pay to start work. {mpesa ? "You pay only when you enter your PIN, or finish on Paystack's page." : "You pay only when you finish on Paystack's page."}
+          </p>
           <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-            <div>
-              <label className="label" htmlFor="pay-phone">
-                M-Pesa number <span className="font-normal text-muted">(leave empty to use the number you gave us)</span>
-              </label>
-              <input id="pay-phone" className="input" type="tel" inputMode="tel" placeholder="0712 345 678" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
-            </div>
-            <button type="button" className="btn-primary" onClick={() => void retry("MPESA")} disabled={retrying}>
-              {retrying && <LoaderIcon className="h-4 w-4 animate-spin" />}
-              Pay with M-Pesa
-            </button>
+            {mpesa && (
+              <>
+                <div>
+                  <label className="label flex flex-wrap items-center gap-2" htmlFor="pay-phone">
+                    <MpesaMark height={14} /> M-Pesa number <span className="font-normal text-muted">(leave empty to use the number you gave us)</span>
+                  </label>
+                  <input id="pay-phone" className="input" type="tel" inputMode="tel" placeholder="0712 345 678" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} />
+                </div>
+                <button type="button" className="btn-primary" onClick={() => void retry("MPESA")} disabled={retrying}>
+                  {retrying && <LoaderIcon className="h-4 w-4 animate-spin" />}
+                  Pay with M-Pesa
+                </button>
+              </>
+            )}
             {paystack && (
               <>
                 <div>
                   <label className="label" htmlFor="pay-email">
-                    Card, M-Pesa or Apple Pay on Paystack
+                    {mpesa ? "Or pay on Paystack" : "Pay by M-Pesa, card or Apple Pay"}
                   </label>
+                  <PaystackMethods className="mb-2" />
                   <input id="pay-email" className="input" type="email" autoComplete="email" placeholder="Email for the receipt" value={email} onChange={(e) => setEmail(e.target.value)} />
                 </div>
-                <button type="button" className="btn-quiet" onClick={() => void retry("PAYSTACK")} disabled={retrying || !email.includes("@")}>
-                  Pay with Paystack
+                <button type="button" className={mpesa ? "btn-quiet" : "btn-primary"} onClick={() => void retry("PAYSTACK")} disabled={retrying || !email.includes("@")}>
+                  {retrying && !mpesa && <LoaderIcon className="h-4 w-4 animate-spin" />}
+                  {mpesa ? "Pay with Paystack" : "Pay with M-Pesa or card"}
                 </button>
               </>
             )}
@@ -212,10 +225,13 @@ export function OrderTracker({ initial, paystack = false }: { initial: TrackedOr
           </div>
           {paymentPhase(order) === "FAILED" && (
             <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+              {paystack && (
+              <>
               <div>
                 <label className="label" htmlFor="retry-email">
-                  Or pay by card, M-Pesa or Apple Pay on Paystack
+                  {mpesa ? "Or pay on Paystack" : "Pay by M-Pesa, card or Apple Pay"}
                 </label>
+                <PaystackMethods className="mb-2" />
                 <input
                   id="retry-email"
                   className="input"
@@ -226,9 +242,13 @@ export function OrderTracker({ initial, paystack = false }: { initial: TrackedOr
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
-              <button type="button" className="btn-quiet" onClick={() => void retry("PAYSTACK")} disabled={retrying || !email.includes("@")}>
-                Pay with Paystack
+              <button type="button" className={mpesa ? "btn-quiet" : "btn-primary"} onClick={() => void retry("PAYSTACK")} disabled={retrying || !email.includes("@")}>
+                {mpesa ? "Pay with Paystack" : "Pay with M-Pesa or card"}
               </button>
+              </>
+              )}
+              {mpesa && (
+              <>
               <div>
                 <label className="label" htmlFor="retry-phone">
                   Pay from a different number <span className="font-normal text-muted">(optional)</span>
@@ -247,6 +267,8 @@ export function OrderTracker({ initial, paystack = false }: { initial: TrackedOr
                 {retrying && <LoaderIcon className="h-4 w-4 animate-spin" />}
                 Send the prompt again
               </button>
+              </>
+              )}
             </div>
           )}
           {error && (

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
+import { AcceptedPayments } from "@/components/payments/payment-marks";
 import { PlanGrid } from "@/components/pricing/plan-grid";
 import { JsonLd } from "@/components/seo/json-ld";
 import { PRODUCT_NAME } from "@/lib/brand";
@@ -96,6 +97,9 @@ export default async function PricingPage() {
             </h1>
             <p className="mx-auto mt-5 max-w-xl text-lg text-muted">
               Plans in Kenyan shillings with monthly credits.{saving > 0 ? ` Pay yearly and save up to ${saving}%.` : ""} M-Pesa or card, change any time.
+            </p>
+            <p className="mt-5 flex justify-center">
+              <AcceptedPayments />
             </p>
           </div>
         </section>

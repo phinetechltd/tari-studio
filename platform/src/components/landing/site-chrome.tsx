@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { BrandLogo } from "@/components/brand-logo";
+import { MpesaMark } from "@/components/payments/payment-marks";
 import { InstallAppButton } from "@/components/pwa/install-app";
 import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, PRODUCT_TAGLINE, SUPPORT_EMAIL } from "@/lib/brand";
 
@@ -70,7 +71,7 @@ export function SiteFooter() {
           <BrandLogo tone="afro" height={34} />
           <p className="mt-4 max-w-sm text-sm text-muted">{PRODUCT_TAGLINE}</p>
           <div className="mt-5 flex flex-wrap gap-2 text-[11px] font-semibold uppercase tracking-wider text-ink/70">
-            <span className="rounded-full border border-wash/10 px-3 py-1">M-Pesa</span>
+            <MpesaMark height={16} className="self-center" />
             <span className="rounded-full border border-wash/10 px-3 py-1">Visa · Mastercard</span>
             <span className="rounded-full border border-wash/10 px-3 py-1">Paystack</span>
           </div>

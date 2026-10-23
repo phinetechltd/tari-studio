@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { MpesaMark } from "@/components/payments/payment-marks";
 import { PayPanel, type PayMethods } from "@/components/payments/pay-panel";
 import { PlanGrid } from "@/components/pricing/plan-grid";
 import { PRODUCT_NAME } from "@/lib/brand";
@@ -202,7 +203,7 @@ export function BillingApp({
                 {sub.nextGrantAt ? `; next ${(sub.creditsPerMonth || plan.creditsPerMonth).toLocaleString("en-KE")} credits on ${day(sub.nextGrantAt)}` : ""}
               </p>
               <p className="flex items-center gap-2 text-muted">
-                {sub.paymentMethod === "PAYSTACK" ? <CreditCard className="h-4 w-4" aria-hidden /> : <Smartphone className="h-4 w-4" aria-hidden />}
+                {sub.paymentMethod === "PAYSTACK" ? <CreditCard className="h-4 w-4" aria-hidden /> : sub.paymentMethod === "MPESA" ? <MpesaMark height={12} /> : <Smartphone className="h-4 w-4" aria-hidden />}
                 {sub.paymentMethod === "PAYSTACK"
                   ? `Paid with ${sub.cardLabel ?? "Paystack"}${sub.autoRenew ? ", charged automatically" : ""}`
                   : sub.paymentMethod === "COMP"

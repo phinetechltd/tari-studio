@@ -34,11 +34,13 @@ import { Reveal } from "@/components/landing/reveal";
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
 import { StudioDemo } from "@/components/landing/studio-demo";
 import { TiltCard } from "@/components/landing/tilt-card";
+import { AcceptedPayments } from "@/components/payments/payment-marks";
 import { PlanGrid } from "@/components/pricing/plan-grid";
 import { JsonLd } from "@/components/seo/json-ld";
 import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, SUPPORT_EMAIL } from "@/lib/brand";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
+import { mpesaAvailable } from "@/lib/payments";
 import { VIDEO_MAX_SECONDS, videoCreditsFor } from "@/lib/pricing";
 import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, HOW_IT_WORKS, SAMPLE_CLIPS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
 import { absoluteUrl, faqLd, organizationLd, pageMetadata, softwareApplicationLd, videoLd, websiteLd } from "@/lib/seo";
@@ -264,7 +266,7 @@ export default async function Home() {
               </div>
               <ul className="mt-9 flex flex-wrap gap-x-8 gap-y-3 text-sm text-white/70">
                 <li className="flex items-center gap-2"><CircleCheck className="h-4 w-4 text-success" /> Plans from {formatKES(pricing.plans.BASIC.monthlyCents)}/month</li>
-                <li className="flex items-center gap-2"><CircleCheck className="h-4 w-4 text-success" /> Pay by M-Pesa or card</li>
+                <li className="flex items-center gap-2"><CircleCheck className="h-4 w-4 text-success" /> <AcceptedPayments className="text-white/70" /></li>
                 <li className="flex items-center gap-2"><CircleCheck className="h-4 w-4 text-success" /> Credits never expire</li>
               </ul>
             </div>
@@ -552,7 +554,10 @@ export default async function Home() {
             <div className="mt-10">
               <PlanGrid pricing={pricing} />
             </div>
-            <p className="mt-8 text-center text-sm">
+            <p className="mt-8 flex justify-center">
+              <AcceptedPayments label="Pay for any plan or top-up with" />
+            </p>
+            <p className="mt-4 text-center text-sm">
               <Link href="/pricing" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
                 Compare plans, credit costs and top-ups <ArrowUpRight className="h-4 w-4" />
               </Link>
@@ -571,7 +576,9 @@ export default async function Home() {
               <ul className="mt-8 space-y-4 text-sm">
                 {[
                   "We confirm your price first. Nothing is charged until you agree.",
-                  "Then pay on your private page: M-Pesa prompt, or card, M-Pesa or Apple Pay on Paystack.",
+                  mpesaAvailable()
+                    ? "Then pay on your private page: M-Pesa prompt, or card, M-Pesa or Apple Pay on Paystack."
+                    : "Then pay on your private page: M-Pesa, card or Apple Pay on Paystack.",
                   "The same page tracks progress and holds your files to download.",
                   "Payment didn't go through? Try again from the order page.",
                   "Voice-over, music or captions? Choose “Something else” for a quote.",

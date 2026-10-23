@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 import { OrderTracker, type TrackedOrder } from "@/components/landing/order-tracker";
 import { ApiError } from "@/lib/api";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { paystackAvailable } from "@/lib/payments";
+import { mpesaAvailable, paystackAvailable } from "@/lib/payments";
 import { orderStatus } from "@/server/orders";
 
 export const dynamic = "force-dynamic";
@@ -47,7 +47,7 @@ export default async function OrderPage({ params }: { params: Promise<{ token: s
         </h1>
         <p className="mt-2 text-sm text-muted">Bookmark this page. Its link is private to you.</p>
         <div className="mt-8">
-          <OrderTracker initial={order} paystack={paystackAvailable()} />
+          <OrderTracker initial={order} paystack={paystackAvailable()} mpesa={mpesaAvailable()} />
         </div>
       </main>
     </div>
