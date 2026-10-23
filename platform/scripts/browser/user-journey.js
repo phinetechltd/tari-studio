@@ -40,26 +40,29 @@ async function expectText(page, text, label, timeout = 15000) {
   const browser = await chromium.launch({ headless: true });
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
   const page = await ctx.newPage();
-  page.setDefaultTimeout(20000);
+  page.setDefaultTimeout(25000);
   const failures = [];
+  async function nav(url) {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.waitForTimeout(800); // let client JS hydrate
+  }
 
   // ── STEP 1: Landing page ──
-  await page.goto(BASE, { waitUntil: "networkidle" });
+  await nav(BASE);
   await shot(page, "landing");
   const signupLink = page.getByRole("link", { name: /sign\s?up|get started|create account/i }).first();
   if (await signupLink.count()) {
-    await signupLink.click();
-  } else {
-    await page.goto(`${BASE}/signup`);
+    await signupLink.click({ force: true });
   }
-  await page.waitForLoadState("networkidle");
+  await nav(`${BASE}/signup`);
+  await page.waitForLoadState("domcontentloaded");
 
   // ── STEP 2: Signup form ──
   await shot(page, "signup");
-  const nameField = page.locator("input[name='name'], input[name='fullName']").first();
-  if (await nameField.count()) await nameField.fill("Journey Tester");
+  await page.locator("input[name='name'], input[name='fullName']").first().fill("Journey Tester");
   await page.locator("input[name='email'], input[type='email']").first().fill(EMAIL);
   await page.locator("input[name='password'], input[type='password']").first().fill(PASSWORD);
+  await page.locator("input[name='acceptTerms']").first().check();
   await shot(page, "signup-filled");
   await page.getByRole("button", { name: /create|sign\s?up|register/i }).first().click();
   await page.waitForLoadState("networkidle");

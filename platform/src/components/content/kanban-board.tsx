@@ -510,7 +510,13 @@ function TaskCardBody(props: {
     <>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-mono text-[11px] text-muted">{props.task.taskNumber}</p>
+          <Link
+            href={`/app/content/${props.task.id}`}
+            className="font-mono text-[11px] text-primary hover:underline"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {props.task.taskNumber}
+          </Link>
           <p className="mt-0.5 line-clamp-2 text-sm font-medium leading-snug text-ink">{props.task.title}</p>
         </div>
         {!props.staticMode && props.canWrite && props.onArchive ? (
