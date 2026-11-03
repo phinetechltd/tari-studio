@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { CopyButton } from "@/components/campaigns/campaign-controls";
@@ -92,6 +93,20 @@ export default async function SettingsPage() {
         <Notice tone="info" title="Looking for the platform-wide keys?">
           Switch to “Platform admin” in the menu at the bottom left, then open Settings. Keys set there apply to every agency.
         </Notice>
+      ) : null}
+
+      {orgId ? (
+        <section className="card mb-6 flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between" aria-labelledby="api-access">
+          <div>
+            <SectionTitle id="api-access">API & AI access</SectionTitle>
+            <p className="max-w-2xl text-sm text-muted">
+              Connect Claude, Cursor or your own software to {PRODUCT_NAME}: make an API key, paste it into the tool, and it can list your brands, describe ads, read quotes, generate and post, as you.
+            </p>
+          </div>
+          <Link href="/settings/api-keys" className="btn-primary shrink-0">
+            Manage API keys
+          </Link>
+        </section>
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">

@@ -3,8 +3,11 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { ZodError, type z, type ZodIssue, type ZodTypeAny } from "zod";
 
+import { bearerApiKey } from "./api-key-format";
+import { principalFromApiKey } from "./api-keys";
 import { accountFromClaims, getPrincipal, readSessionClaims, type AccountSession } from "./auth";
 import { LimitReachedError } from "./limits";
+import { hit } from "./ratelimit";
 import { MODULE_CATALOG, type ModuleKey } from "./modules";
 import { refreshPlatformConfig } from "./platform-config";
 import {
@@ -69,7 +72,12 @@ export interface HandlerContext<P = Record<string, string>> {
   searchParams: URLSearchParams;
   /** Set only on `account: true` routes */
   account?: AccountSession;
+  /** Set when the caller authenticated with an API key (src/lib/api-keys.ts) */
+  apiKey?: { id: string; name: string; scope: "FULL" | "READ" };
 }
+
+/** Requests one API key may make a minute. Generous for a tool, far below what would trouble the server. */
+export const API_KEY_RATE = { limit: 300, windowSec: 60 };
 
 export interface HandlerOptions {
   /** Permission required to reach the handler (role AND licence AND MFA). */
@@ -126,21 +134,43 @@ export function handler<P extends Record<string, string> = Record<string, string
       const params = ((await args?.params) ?? {}) as P;
       const searchParams = new URL(request.url).searchParams;
 
-      if (!isSameOrigin(request)) {
+      // A program or an AI tool calling with an API key. No cookie is involved, so
+      // the cross-site check below does not apply; the key itself is the proof.
+      const bearer = bearerApiKey(request.headers);
+      let keyed: Awaited<ReturnType<typeof principalFromApiKey>> = null;
+      if (bearer) {
+        keyed = await principalFromApiKey(bearer);
+        if (!keyed) {
+          return fail(401, "INVALID_API_KEY", "This API key is not valid, has been revoked, or has expired. Make a new one under Settings, API & AI access.", undefined, {
+            headers: { "WWW-Authenticate": 'Bearer realm="api", error="invalid_token"' },
+          });
+        }
+        const rate = await hit(`apikey:${keyed.key.id}`, API_KEY_RATE);
+        if (!rate.allowed) {
+          return fail(429, "RATE_LIMITED", `Too many requests with this API key. Try again in ${rate.retryAfterSec} seconds.`, { retryAfterSec: rate.retryAfterSec }, {
+            headers: { "Retry-After": String(rate.retryAfterSec) },
+          });
+        }
+      } else if (!isSameOrigin(request)) {
         return fail(403, "CROSS_ORIGIN", "This request came from another website, so it was blocked. Refresh the page and try again.");
       }
+      const apiKey = keyed ? { id: keyed.key.id, name: keyed.key.name, scope: keyed.key.scope } : undefined;
 
       if (options.public) {
+        // A public route that is called with a valid key still learns who the
+        // key is (the MCP endpoint does its own per-tool permission checks).
         const result = await fn({
-          principal: undefined as unknown as Principal,
+          principal: (keyed?.principal ?? undefined) as unknown as Principal,
           request,
           params,
           searchParams,
+          apiKey,
         });
         return result instanceof NextResponse ? result : ok(result);
       }
 
       if (options.account) {
+        if (keyed) return fail(403, "FORBIDDEN", "This is a personal account action. It is not available to API keys; sign in to the console instead.");
         const claims = await readSessionClaims();
         const account = claims ? await accountFromClaims(claims) : null;
         if (!account) return fail(401, "UNAUTHENTICATED", "Sign in to continue.");
@@ -148,7 +178,7 @@ export function handler<P extends Record<string, string> = Record<string, string
         return result instanceof NextResponse ? result : ok(result);
       }
 
-      const principal = await getPrincipal();
+      const principal = keyed ? keyed.principal : await getPrincipal();
       if (!principal) return fail(401, "UNAUTHENTICATED", "Sign in to continue.");
 
       if (!principal.organizationId && !options.allowPlatform) {
@@ -164,7 +194,17 @@ export function handler<P extends Record<string, string> = Record<string, string
           });
         }
         if (reason === "mfa") {
+          if (principal.via === "api_key") {
+            return fail(403, "MFA_REQUIRED", "This action needs a signed-in person with two-factor sign-in. API keys and AI tools cannot do it.", {
+              permission: options.permission,
+            });
+          }
           return fail(403, "MFA_REQUIRED", "For your security, turn on two-factor sign-in (Security in the menu) to do this.", {
+            permission: options.permission,
+          });
+        }
+        if (reason === "scope") {
+          return fail(403, "READ_ONLY_KEY", "This API key is read-only. Make a key with read and write access to do this.", {
             permission: options.permission,
           });
         }
@@ -181,7 +221,7 @@ export function handler<P extends Record<string, string> = Record<string, string
         });
       }
 
-      const result = await fn({ principal, request, params, searchParams });
+      const result = await fn({ principal, request, params, searchParams, apiKey });
       return result instanceof NextResponse ? result : ok(result);
     } catch (error) {
       return normaliseError(error);

@@ -92,6 +92,7 @@ export const NAV: NavItem[] = [
   { href: "/app/team", label: "Team", icon: "team", group: "Account", permission: "member:read", scope: "tenant" },
   { href: "/billing", label: "Plan & billing", icon: "billing", group: "Account", permission: "org:read", scope: "tenant" },
   { href: "/settings", label: "Settings", icon: "settings", group: "Account", scope: "both" },
+  { href: "/settings/api-keys", label: "API & AI access", icon: "ai", group: "Account", permission: "org:read", scope: "tenant", tag: "NEW" },
   { href: "/account", label: "Profile", icon: "profile", group: "Account", scope: "both" },
   { href: "/security", label: "Security", icon: "security", group: "Account", scope: "both" },
   { href: "/setup", label: "Get started", icon: "setup", group: "Account", permission: "org:write", scope: "tenant" },

@@ -71,6 +71,12 @@ const PUBLIC_ALLOWLIST = new Set([
   "email-images/[id]",
   // Unsubscribing from marketing email: the token in the link is the proof; GET does nothing.
   "api/marketing/unsubscribe",
+  // The MCP server for AI tools: public at the route level so handler() does not demand a
+  // session; every request must carry an API key (checked in the route), and each tool call
+  // is then held to the key owner's own permissions (src/server/mcp.ts).
+  "api/mcp",
+  // The machine-readable description of the public API. Names routes and fields, nothing else.
+  "api/v1/openapi.json",
 ]);
 
 function walk(dir, name, out = []) {

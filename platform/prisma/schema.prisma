@@ -66,6 +66,7 @@ model Organization {
   generationFeedback GenerationFeedback[]
   brandMemoryNotes   BrandMemoryNote[]
   studioAttachments  StudioAttachment[]
+  apiKeys            ApiKey[]
 }
 
 /// The licensing gate: a module the tenant has bought. Read on every request,
@@ -145,6 +146,7 @@ model User {
   blogPosts               BlogPost[]               @relation("BlogAuthor")
   generationFeedback      GenerationFeedback[]
   brandMemoryNotes        BrandMemoryNote[]        @relation("BrandMemoryNoteAuthor")
+  apiKeys                 ApiKey[]
 }
 
 model Membership {
@@ -2282,4 +2284,31 @@ model MarketingSend {
   @@unique([campaignId, contactId])
   @@index([campaignId, status])
   @@index([contactId])
+}
+
+/// A long-lived credential for the public API and the MCP server (Settings -> API & AI access).
+/// The key itself is shown once and never stored: only its SHA-256. It acts as the person
+/// who made it, inside one organisation, with their role (narrowed to reads when scope is READ),
+/// and never satisfies the two-factor check, so MFA-gated actions stay with signed-in people.
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  /// What the person called it ("Claude Desktop", "Zapier")
+  name           String
+  /// The first characters of the key, so it can be recognised in the list
+  prefix         String
+  /// SHA-256 (hex) of the full key
+  keyHash        String       @unique
+  /// FULL | READ
+  scope          String       @default("FULL")
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([userId])
 }

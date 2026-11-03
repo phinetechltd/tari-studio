@@ -118,7 +118,10 @@ export type AuditAction =
   | "MARKETING_EXPORT"
   | "MARKETING_SEND"
   | "MARKETING_CANCEL"
-  | "MARKETING_UNSUBSCRIBE";
+  | "MARKETING_UNSUBSCRIBE"
+  // API keys (Settings -> API & AI access)
+  | "API_KEY_CREATE"
+  | "API_KEY_REVOKE";
 
 export interface AuditInput {
   organizationId?: string | null;

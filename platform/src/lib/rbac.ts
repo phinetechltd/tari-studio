@@ -312,9 +312,21 @@ export interface Principal {
   enabledModules: ReadonlySet<string>;
   /** Whether this user has completed TOTP enrolment. */
   mfa: boolean;
+  /**
+   * How this principal was authenticated. A session is a signed-in person in
+   * the console; an API key is a program (or an AI tool) acting as that person
+   * (src/lib/api-keys.ts). Absent means session.
+   */
+  via?: "session" | "api_key";
+  /**
+   * When set, only these permissions are usable, whatever the role carries: a
+   * read-only API key narrows its owner's role to reads. Never widens anything.
+   */
+  allowedPermissions?: ReadonlySet<Permission>;
 }
 
 export function can(principal: Principal, permission: Permission): boolean {
+  if (principal.allowedPermissions && !principal.allowedPermissions.has(permission)) return false;
   if (principal.role === "SUPER_ADMIN") return true;
 
   const granted =
@@ -326,13 +338,14 @@ export function can(principal: Principal, permission: Permission): boolean {
   return owner ? principal.enabledModules.has(owner) : true;
 }
 
-export type DenialReason = "role" | "module" | "mfa" | null;
+export type DenialReason = "role" | "module" | "mfa" | "scope" | null;
 
 /**
  * Why a permission is denied, so the API can answer 402 (buy the module),
  * 403 (your role) or 403 MFA_REQUIRED (enrol first) rather than one vague 403.
  */
 export function denialReason(principal: Principal, permission: Permission): DenialReason {
+  if (principal.allowedPermissions && !principal.allowedPermissions.has(permission)) return "scope";
   if (principal.role === "SUPER_ADMIN") return null;
 
   const granted =
