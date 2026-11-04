@@ -192,6 +192,8 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
       tier: "standard",
       // Reasoning models spend most of this thinking before they answer; the answer itself is under 1,000.
       maxTokens: 9000,
+      // The answer is JSON that must arrive whole: no thinking where the model takes the switch.
+      thinking: false,
       brandId: asset.brandId,
       timeoutMs: DIRECTOR_TIMEOUT_MS[MODES[brief.mode].media],
     });
@@ -273,6 +275,7 @@ export async function writeScript(
       system: scriptWriterSystem(brief),
       tier: "standard",
       maxTokens: 9000,
+      thinking: false,
       brandId: input.brandId ?? null,
       timeoutMs: SCRIPT_TIMEOUT_MS,
     });

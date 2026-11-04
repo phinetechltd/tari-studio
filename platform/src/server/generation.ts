@@ -501,6 +501,7 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     // The provider's own words are for support (kept on the asset), not for the person.
     const detail = (state.raw as { detail?: string; error?: string } | null)?.detail ?? (state.raw as { error?: string } | null)?.error;
     if (detail) await keepProviderDetail(asset.id, String(detail));
+    console.warn(`[generation] provider ${state.status} ${asset.id} (${asset.model}): ${JSON.stringify(state.raw ?? null).slice(0, 400)}`);
     await failGeneration(asset.id, "The model could not finish this one. Your credits were returned; try again, or reword the request.");
     return;
   }

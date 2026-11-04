@@ -76,7 +76,8 @@ function describeHttpError(status: number, body: unknown): GenerationProviderErr
       ? (body as { detail: string }).detail
       : JSON.stringify((body as { detail?: unknown })?.detail ?? body ?? "").slice(0, 300);
   if (status === 401) return new GenerationProviderError("The generation service rejected our API key.", false);
-  if (status === 403) return new GenerationProviderError("The generation account is out of credits.", false, true);
+  // Higgsfield answers 403 both for an empty balance and for an endpoint the key may not use; the detail says which.
+  if (status === 403) return new GenerationProviderError(`The generation account is out of credits, or this key may not use the endpoint (403: ${detail}).`, false, true);
   if (status === 400 || status === 422) {
     return new GenerationProviderError(`The generation service rejected the request: ${detail}`, false);
   }

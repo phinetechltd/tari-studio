@@ -63,6 +63,12 @@ export interface AiGenerateOptions {
   organizationId?: string | null;
   /** A longer wait for each provider than AI_TIMEOUT_SEC, for worker jobs (a reasoning model writing a script) */
   providerTimeoutMs?: number;
+  /**
+   * false switches a reasoning model's thinking off for this call (NVIDIA Nemotron takes
+   * chat_template_kwargs.enable_thinking). For answers that must come back as JSON: a
+   * model that thinks at length spends the whole budget before it writes the answer.
+   */
+  thinking?: boolean;
 }
 
 export class AiNotConfiguredError extends Error {
@@ -140,6 +146,8 @@ interface ProviderCall {
   system?: string;
   /** How long to wait for this call; AI_TIMEOUT_SEC when not given */
   timeoutMs?: number;
+  /** false: no thinking (reasoning models that take the switch) */
+  thinking?: boolean;
 }
 
 type ProviderOutput = Omit<AiResult, "latencyMs" | "provider">;
@@ -266,17 +274,29 @@ export const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoni
 /** Cheaper model for one-line tasks (classification, short copy). */
 export const NVIDIA_QUICK_MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning";
 
-async function callNvidia({ prompt, model, maxTokens, system, timeoutMs }: ProviderCall): Promise<ProviderOutput> {
+async function callNvidia({ prompt, model, maxTokens, system, timeoutMs, thinking }: ProviderCall): Promise<ProviderOutput> {
   const apiKey = env().NVIDIA_API_KEY?.trim();
   if (!apiKey) throw new AiNotConfiguredError("NVIDIA_API_KEY is not set.");
 
   const resolved = resolveModel(model);
-  const response = await nvidiaFetch(resolved, {
+  const body = {
     model: resolved,
     messages: [...(system ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }],
     max_tokens: maxTokens,
     stream: false,
-  }, timeoutMs);
+  };
+  // Nemotron's thinking switch. Should the endpoint refuse the field, the call is made once more without it.
+  const noThinking = thinking === false && /nemotron/i.test(resolved);
+  let response = await nvidiaFetch(resolved, noThinking ? { ...body, chat_template_kwargs: { enable_thinking: false } } : body, timeoutMs);
+  if (noThinking && response.status === 400) {
+    const text = await response.text().catch(() => "");
+    if (/chat_template_kwargs|enable_thinking|unexpected|unknown|extra/i.test(text)) {
+      console.warn(`[ai] ${resolved} did not take the thinking switch (${text.slice(0, 120)}); calling again with thinking on`);
+      response = await nvidiaFetch(resolved, body, timeoutMs);
+    } else {
+      throw new AiProviderError("nvidia", resolved, 400, `NVIDIA API error 400: ${text.slice(0, 300)}`);
+    }
+  }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
     throw new AiProviderError("nvidia", resolved, response.status, `NVIDIA API error ${response.status}: ${body.slice(0, 300)}`);
@@ -447,6 +467,7 @@ async function runChain(prompt: string, options: AiGenerateOptions): Promise<AiR
         maxTokens: options.maxTokens ?? 4000,
         system: options.system,
         timeoutMs: options.providerTimeoutMs,
+        thinking: options.thinking,
       });
       if (!out.text) throw new AiProviderError(entry.provider, model, null, "The model returned no text.");
       logAiEvent({
