@@ -13,6 +13,7 @@ import {
   Link2,
   MessageCircle,
   Paperclip,
+  Plug,
   ScrollText,
   Send,
   Sparkles,
@@ -117,7 +118,36 @@ const TOOL_GROUPS: Array<{ name: string; blurb: string; tools: Tool[] }> = [
       { title: "AI assistant", body: "Fill in brands from a photo, set up products and prepare prompts", icon: Bot, accent: "gold" },
       { title: "One credit wallet", body: "Quotes before every generation; pay by M-Pesa or card", icon: Coins, accent: "clay" },
       { title: "Help & guides", body: "Step-by-step docs with screenshots, and a blog of tips", icon: BookOpen, accent: "red" },
+      { title: "Works with Claude & your software", body: "An MCP server for AI assistants and a REST API, with keys you control", icon: Plug, accent: "gold", tag: "New" },
     ],
+  },
+];
+
+/** The developer section: what connects, in plain words. */
+const CONNECT_CARDS: Array<{ title: string; body: string; href: string; cta: string; icon: LucideIcon; accent: Accent }> = [
+  {
+    title: "AI assistants (MCP)",
+    body: "Claude Desktop, Claude Code, Cursor, Windsurf and any MCP client get tools to list your brands, describe an ad, read the quote, generate it and post it, as you.",
+    href: "/docs/connect-ai-tools",
+    cta: "How to connect",
+    icon: Bot,
+    accent: "gold",
+  },
+  {
+    title: "REST API",
+    body: "Brands, products, campaigns, leads, posts, tasks, the library and the whole Studio flow, from your website, a script or an automation tool like Zapier or n8n.",
+    href: "/api/v1/openapi.json",
+    cta: "OpenAPI reference",
+    icon: Plug,
+    accent: "green",
+  },
+  {
+    title: "Keys you control",
+    body: "Make a key in Settings, read-only if you like, revoke it any time. A key does only what your role allows; connecting accounts and approvals stay with people.",
+    href: "/settings/api-keys",
+    cta: "Make an API key",
+    icon: Link2,
+    accent: "clay",
   },
 ];
 
@@ -540,6 +570,51 @@ export default async function Home() {
                 </li>
               ))}
             </ol>
+          </div>
+        </section>
+
+        {/* ── AI tools and the API ─────────────────────────────────────── */}
+        <section id="developers" className="relative scroll-mt-20 px-4 py-20 sm:px-6">
+          <div aria-hidden className="pattern-mudcloth pointer-events-none absolute inset-0 -z-10 opacity-[0.03]" />
+          <div className="mx-auto max-w-[1400px]">
+            <Reveal>
+              <SectionHead eyebrow="AI tools & API" title={<>Use it from <span className="text-brand-gradient">Claude</span>, Cursor or your own software</>}>
+                {PRODUCT_NAME} is an MCP server and has a REST API. Ask your AI assistant for a 15-second vertical ad and it opens the Studio, shows you the quote, generates and posts, all with your brand&apos;s guidelines and under your own keys.
+              </SectionHead>
+            </Reveal>
+            <ul className="mt-12 grid gap-4 [perspective:1200px] md:grid-cols-3">
+              {CONNECT_CARDS.map((c, i) => (
+                <TiltCard key={c.title} className="group relative flex flex-col overflow-hidden rounded-3xl border border-primary/15 bg-wash/[0.035] p-6 hover:border-primary/50 hover:bg-wash/[0.06]">
+                  <Reveal delay={i * 100}>
+                    <span className={`flex h-12 w-12 items-center justify-center rounded-2xl ${ACCENT[c.accent]}`}>
+                      <c.icon className="h-5 w-5" strokeWidth={1.7} />
+                    </span>
+                    <h3 className="mt-5 font-display text-xl font-bold text-ink">{c.title}</h3>
+                    <p className="mt-2 text-sm text-muted">{c.body}</p>
+                    <Link href={c.href} className="mt-5 inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                      {c.cta} <ArrowUpRight className="h-4 w-4" />
+                    </Link>
+                  </Reveal>
+                </TiltCard>
+              ))}
+            </ul>
+            <div className="mt-8 grid gap-4 lg:grid-cols-2">
+              <div className="rounded-3xl border border-primary/15 bg-black/30 p-5">
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">MCP server</p>
+                <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-sm leading-relaxed text-ink/90">{`${site.base}/api/mcp\nAuthorization: Bearer tsk_YOUR_KEY`}</pre>
+                <p className="mt-3 text-xs text-muted">Paste the address and the header into your assistant&apos;s MCP settings. The guide shows the exact steps for Claude Desktop, Claude Code and Cursor.</p>
+              </div>
+              <div className="rounded-3xl border border-primary/15 bg-black/30 p-5">
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">REST API</p>
+                <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-all text-sm leading-relaxed text-ink/90">{`curl ${site.base}/api/v1/me \\\n  -H "Authorization: Bearer tsk_YOUR_KEY"`}</pre>
+                <p className="mt-3 text-xs text-muted">Every answer is JSON. The full list of routes and fields is in the OpenAPI document; 300 requests a minute per key.</p>
+              </div>
+            </div>
+            <p className="mt-8 text-sm">
+              <Link href="/docs/connect-ai-tools" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                Read the guide: Connect AI tools and the API <ArrowUpRight className="h-4 w-4" />
+              </Link>
+            </p>
           </div>
         </section>
 

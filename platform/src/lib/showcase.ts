@@ -173,6 +173,10 @@ export const faqFor = (p: Pricing) => [
     a: "Yes. Order a done-for-you image or video below, pay for the credits it uses, and follow it on your private order page until the files arrive.",
   },
   {
+    q: "Can I use it from Claude, Cursor or my own software?",
+    a: "Yes. Make an API key under Settings, then connect any MCP client (Claude Desktop, Claude Code, Cursor, Windsurf) or call the REST API. The assistant can list your brands, describe an ad, show you the quote, generate and post, all as you and only what your role allows. See the guide: Connect AI tools and the API.",
+  },
+  {
     q: "Can I get captions, a voice-over or music?",
     a: "Yes. Those are priced on request: use “Something else” in the order form and tell us what you need.",
   },

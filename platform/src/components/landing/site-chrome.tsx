@@ -12,6 +12,7 @@ const LINKS = [
   { href: "/#showcase", label: "Showcase" },
   { href: "/#studio", label: "Studio" },
   { href: "/#ak", label: "AK1 & AK2" },
+  { href: "/#developers", label: "AI & API" },
   { href: "/pricing", label: "Pricing" },
   { href: "/docs", label: "Docs" },
   { href: "/blog", label: "Blog" },
@@ -66,7 +67,7 @@ export function SiteFooter() {
   return (
     <footer className="relative px-4 pb-10 pt-0 sm:px-6">
       <div aria-hidden className="kente-band -mx-4 mb-14 sm:-mx-6" />
-      <div className="mx-auto grid max-w-[1400px] gap-10 md:grid-cols-[2fr_1fr_1fr_1fr]">
+      <div className="mx-auto grid max-w-[1400px] gap-10 md:grid-cols-[2fr_1fr_1fr] lg:grid-cols-[2fr_1fr_1fr_1fr_1fr]">
         <div>
           <BrandLogo tone="afro" height={34} />
           <p className="mt-4 max-w-sm text-sm text-muted">{PRODUCT_TAGLINE}</p>
@@ -80,6 +81,15 @@ export function SiteFooter() {
         </div>
         <FooterCol title="Create" links={[{ href: "/#ak", label: "AK1 & AK2 video" }, { href: "/#tools", label: "Image ads" }, { href: "/#studio", label: "The Studio" }, { href: "/#order", label: "Done for you" }]} />
         <FooterCol title="Grow" links={[{ href: "/#tools", label: "WhatsApp auto-replies" }, { href: "/#tools", label: "Tracked links" }, { href: "/#tools", label: "Facebook & Instagram" }]} />
+        <FooterCol
+          title="Developers"
+          links={[
+            { href: "/docs/connect-ai-tools", label: "Connect AI tools (MCP)" },
+            { href: "/api/v1/openapi.json", label: "API reference (OpenAPI)" },
+            { href: "/api/mcp", label: "MCP server" },
+            { href: "/settings/api-keys", label: "API keys" },
+          ]}
+        />
         <FooterCol
           title="Company"
           links={[
