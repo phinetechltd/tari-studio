@@ -51,9 +51,11 @@ export function interpret(text: string): { command: StudioCommand; meta: Intent 
   let aspectRatio: AspectRatio = MODES[mode].defaultAspect;
   const ratio = /\b(\d{1,2}:\d{1,2})\b/.exec(body)?.[1];
   if (isAspectRatio(ratio)) aspectRatio = ratio;
-  else if (/\b(vertical|portrait|reels?|tiktok|stories|story|status)\b/i.test(body)) aspectRatio = "9:16";
-  else if (/\b(landscape|horizontal|youtube|widescreen|wide)\b/i.test(body)) aspectRatio = "16:9";
+  // An explicit shape word wins over a platform cue: "a square poster for our story" is square.
   else if (/\b(square|instagram post|feed post)\b/i.test(body)) aspectRatio = "1:1";
+  else if (/\b(landscape|horizontal|youtube|widescreen|wide)\b/i.test(body)) aspectRatio = "16:9";
+  // "story" alone is a tale as often as a format; only the platform's own words mean the vertical screen.
+  else if (/\b(vertical|portrait|reels?|tiktok|stories|(?:ig|insta|instagram|whatsapp|facebook|fb)\s+story|status)\b/i.test(body)) aspectRatio = "9:16";
 
   return { command, meta: { mode, prompt: body, seconds, aspectRatio } };
 }

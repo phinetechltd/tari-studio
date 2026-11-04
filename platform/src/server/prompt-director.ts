@@ -195,7 +195,10 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
       timeoutMs: DIRECTOR_TIMEOUT_MS[MODES[brief.mode].media],
     });
     const reply = parseDirectorReply(result.text, Math.min(FAMILIES[brief.family].maxPrompt ?? 2000, targetLength(brief.mode)), brief.seconds);
-    if (!reply) return fallback("The director's answer was not usable.");
+    if (!reply) {
+      console.warn(`[director] unusable answer from ${result.model} for ${asset.id} (${result.text.length} chars): ${result.text.replace(/\s+/g, " ").slice(0, 400)}`);
+      return fallback(`The director's answer was not usable (${result.model}, ${result.text.length} chars).`);
+    }
     // The script the person approved stays; otherwise the one the director wrote is kept with the result.
     const script = brief.script ?? reply.script ?? undefined;
     const story = brief.choices?.story ?? reply.story ?? undefined;

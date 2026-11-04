@@ -609,17 +609,56 @@ const directorReply = z.object({
   script: z.unknown().optional(),
 });
 
-/** The first JSON object in a model's answer (fences and stray prose around it are ignored). */
-function jsonObject(text: string): unknown {
-  const raw = text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    return JSON.parse(raw.slice(start, end + 1));
-  } catch {
-    return null;
+/** A model's answer without its thinking: reasoning models wrap it in <think> tags, or leave an unclosed one before the answer. */
+export function stripThinking(text: string): string {
+  let out = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  // A lone closing tag: everything before it was thinking.
+  const close = out.toLowerCase().lastIndexOf("</think>");
+  if (close >= 0) out = out.slice(close + "</think>".length);
+  return out.replace(/```(?:json)?/g, "").trim();
+}
+
+/**
+ * The JSON object the model was asked for, wherever it sits in the answer:
+ * fences, prose, or thinking around it are ignored, and when several objects
+ * appear (a reasoning model often drafts one), the first that has the wanted
+ * key wins. Braces inside strings are respected.
+ */
+export function jsonObject(text: string, wantKey?: string): unknown {
+  const raw = stripThinking(text);
+  let fallback: unknown = null;
+  for (let start = raw.indexOf("{"); start >= 0; start = raw.indexOf("{", start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let end = -1;
+    for (let i = start; i < raw.length; i++) {
+      const ch = raw[i];
+      if (inString) {
+        if (ch === "\\") i++;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end < 0) continue;
+    try {
+      const parsed: unknown = JSON.parse(raw.slice(start, end + 1));
+      if (!parsed || typeof parsed !== "object") continue;
+      if (!wantKey || wantKey in (parsed as Record<string, unknown>)) return parsed;
+      fallback ??= parsed;
+    } catch {
+      // Not an object after all (a brace in prose); try the next one.
+    }
   }
+  return fallback;
 }
 
 /** A script from a model's answer, kept only when it is well formed (scenes in order, inside the length). */
@@ -636,7 +675,7 @@ export function cleanScript(raw: unknown, seconds?: number | null): VideoScript 
 
 /** Reads the script writer's answer. */
 export function parseScriptReply(text: string, seconds?: number | null): VideoScript | null {
-  const parsed = jsonObject(text) as { script?: unknown } | null;
+  const parsed = jsonObject(text, "script") as { script?: unknown } | null;
   return parsed ? cleanScript(parsed.script ?? parsed, seconds) : null;
 }
 
@@ -646,11 +685,13 @@ export function parseScriptReply(text: string, seconds?: number | null): VideoSc
  * cut at a sentence end within the limit.
  */
 export function parseDirectorReply(text: string, maxChars: number, seconds?: number | null): { prompt: string; story: string | null; sessionNotes: string | null; script: VideoScript | null } | null {
-  const parsed = jsonObject(text);
-  if (!parsed) return null;
-  const r = directorReply.safeParse(parsed);
-  if (!r.success) return null;
-  let prompt = r.data.prompt.replace(/\s+/g, " ").trim();
+  const parsed = jsonObject(text, "prompt");
+  const r = parsed ? directorReply.safeParse(parsed) : null;
+  // No JSON at all, but a plain answer of prompt length: a model that ignored the format
+  // still wrote the prompt, and that beats the composed fallback.
+  const plain = !parsed ? stripThinking(text) : "";
+  if (!r?.success && !(plain.length >= 40 && plain.length <= 4000 && !plain.includes("{"))) return null;
+  let prompt = (r?.success ? r.data.prompt : plain).replace(/\s+/g, " ").trim();
   // A prompt wrapped whole in quotes is unwrapped; quoted spoken lines at its end are kept.
   if (/^["“]/.test(prompt) && /["”]$/.test(prompt) && !prompt.slice(1, -1).includes('"')) prompt = prompt.slice(1, -1).trim();
   if (prompt.length > maxChars) {
@@ -660,6 +701,7 @@ export function parseDirectorReply(text: string, maxChars: number, seconds?: num
   }
   if (prompt.length < 3) return null;
   prompt = prompt.charAt(0).toUpperCase() + prompt.slice(1);
+  if (!r?.success) return { prompt, story: null, sessionNotes: null, script: null };
   const notes = r.data.sessionNotes?.replace(/\s+/g, " ").trim().slice(0, 300) || null;
   // Only a key from the library counts; a made-up name is dropped rather than shown.
   const story = storyStyle(r.data.story?.toLowerCase().trim())?.key ?? null;
