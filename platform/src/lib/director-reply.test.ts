@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { jsonObject, parseDirectorReply, parseScriptReply, stripThinking } from "./prompt-recipes";
+import { jsonObject, parseDirectorReply, parseScriptReply, salvagePrompt, stripThinking } from "./prompt-recipes";
 import { interpret } from "./studio-intent";
 
 describe("the director's reply, as reasoning models write it", () => {
@@ -44,5 +44,17 @@ describe("the director's reply, as reasoning models write it", () => {
     assert.equal(interpret("/video an instagram story for the salon").meta.aspectRatio, "9:16");
     assert.equal(interpret("/video a vertical clip").meta.aspectRatio, "9:16");
     assert.equal(interpret("/video a wide shot of the shop, square").meta.aspectRatio, "1:1");
+  });
+});
+
+describe("a reply cut off mid-answer", () => {
+  it("salvages the prompt from unfinished JSON and drops the broken last sentence", () => {
+    const cut = '{"prompt": "Baraka, a calm landlord, stands on a balcony at dusk as the lights switch on floor by floor. His phone shows every unit\\"s balance. The scene captures the moment the building powers up just before the';
+    assert.equal(salvagePrompt(cut), 'Baraka, a calm landlord, stands on a balcony at dusk as the lights switch on floor by floor. His phone shows every unit"s balance.');
+    const r = parseDirectorReply(cut, 2000);
+    assert.match(r!.prompt, /^Baraka, a calm landlord/);
+    assert.equal(r?.story, null);
+    assert.equal(salvagePrompt('{"story": "epic", "prompt": "Too short'), null);
+    assert.equal(salvagePrompt("no json"), null);
   });
 });

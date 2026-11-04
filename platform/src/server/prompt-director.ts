@@ -63,7 +63,7 @@ export interface AssetPromptMeta {
  * Reasoning models (NVIDIA's Nemotron) take about 40 s for a picture's prompt and longer when they also
  * write a video's script; renders take minutes, so this wait is affordable. It runs in the worker.
  */
-const DIRECTOR_TIMEOUT_MS = { IMAGE: 60_000, VIDEO: 120_000 } as const;
+const DIRECTOR_TIMEOUT_MS = { IMAGE: 100_000, VIDEO: 160_000 } as const;
 /** /script runs in the worker too (studio.script), so the person's request never waits on it. */
 const SCRIPT_TIMEOUT_MS = 150_000;
 const PREVIOUS_IN_SESSION = 6;
@@ -171,7 +171,8 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
 
   const fallback = async (note: string, cause?: unknown) => {
     // Said out loud: a silent fallback once hid a misconfigured provider for weeks.
-    console.warn(`[director] composed prompt sent for ${asset.id}: ${note}`, cause instanceof Error ? `${cause.name}: ${cause.message}` : "");
+    const detail = cause instanceof Error ? `${cause.name}: ${(cause as { failureDetail?: string }).failureDetail ?? cause.message}` : "";
+    console.warn(`[director] composed prompt sent for ${asset.id}: ${note}`, detail);
     await saveMeta(asset, { promptSource: "composed", directedAt, directorNote: note.slice(0, 200) });
     return asset.prompt;
   };

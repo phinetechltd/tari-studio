@@ -679,6 +679,23 @@ export function parseScriptReply(text: string, seconds?: number | null): VideoSc
   return parsed ? cleanScript(parsed.script ?? parsed, seconds) : null;
 }
 
+/** The "prompt" string of a JSON answer that was cut off before it closed; null when there is no usable one. */
+export function salvagePrompt(text: string): string | null {
+  const m = /"prompt"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(stripThinking(text));
+  if (!m) return null;
+  let s: string;
+  try {
+    s = JSON.parse(`"${m[1]}"`);
+  } catch {
+    s = m[1]!.replace(/\\(["\\/])/g, "$1").replace(/\\n/g, " ");
+  }
+  s = s.replace(/\s+/g, " ").trim();
+  // An unfinished sentence is dropped unless it is all there is.
+  const stop = Math.max(s.lastIndexOf(". "), s.lastIndexOf("! "), s.lastIndexOf("? "));
+  if (stop > 80) s = s.slice(0, stop + 1);
+  return s.length >= 40 ? s : null;
+}
+
 /**
  * Reads the director's answer. Returns null when it is not the JSON asked for,
  * so the caller falls back to the deterministic prompt. Over-long answers are
@@ -687,11 +704,13 @@ export function parseScriptReply(text: string, seconds?: number | null): VideoSc
 export function parseDirectorReply(text: string, maxChars: number, seconds?: number | null): { prompt: string; story: string | null; sessionNotes: string | null; script: VideoScript | null } | null {
   const parsed = jsonObject(text, "prompt");
   const r = parsed ? directorReply.safeParse(parsed) : null;
-  // No JSON at all, but a plain answer of prompt length: a model that ignored the format
-  // still wrote the prompt, and that beats the composed fallback.
-  const plain = !parsed ? stripThinking(text) : "";
-  if (!r?.success && !(plain.length >= 40 && plain.length <= 4000 && !plain.includes("{"))) return null;
-  let prompt = (r?.success ? r.data.prompt : plain).replace(/\s+/g, " ").trim();
+  // No whole object: a reasoning model that spent its budget thinking is cut off mid-answer,
+  // after "prompt" was written. The prompt is salvaged from the unfinished JSON; failing that,
+  // a plain answer of prompt length (a model that ignored the format) still beats the fallback.
+  const cut = !r?.success ? salvagePrompt(text) : null;
+  const plain = !parsed && !cut ? stripThinking(text) : "";
+  if (!r?.success && !cut && !(plain.length >= 40 && plain.length <= 4000 && !plain.includes("{"))) return null;
+  let prompt = (r?.success ? r.data.prompt : (cut ?? plain)).replace(/\s+/g, " ").trim();
   // A prompt wrapped whole in quotes is unwrapped; quoted spoken lines at its end are kept.
   if (/^["“]/.test(prompt) && /["”]$/.test(prompt) && !prompt.slice(1, -1).includes('"')) prompt = prompt.slice(1, -1).trim();
   if (prompt.length > maxChars) {
