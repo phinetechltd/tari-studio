@@ -178,11 +178,24 @@ On the quote you can:
 - switch between **Video** and **Image**
 - pick the **model**, for example *AK1 (African Kontent 1)*
 - change the **length** and **shape**
-- open **Look and feel** to choose a style, shot, camera move, platform, language and things to leave out
+- open **Look and feel** to choose a **story** (how it is told), a style, shot, camera move, platform, language and things to leave out
 - tick **Use my exact words** to skip the AI director
 
 Press **Generate** when you are happy. If you are short of credits, the button offers a top-up instead.`,
         shot: shot("studio-quote", "A Studio quote with the model, length, shape, look and feel, and credits"),
+      },
+      {
+        heading: "Story styles",
+        body: `Every ad is a short story, and the director knows many ways to tell one. Open **Look and feel** on a quote and pick a **Story**, or leave it and the director chooses one that fits your idea, your brand's tone and the length, and varies it from your project's earlier results so a feed never repeats itself.
+
+The styles borrow the craft of well-known cinema directors, reality and documentary television, advertising classics and African storytelling, written as techniques (how the frame is built, how the story moves, how people talk) and localised for East Africa:
+
+- **African storytelling**: Hadithi, the folktale with a proverb; Nairobi hustle; Afrobubblegum joyful colour; Nollywood drama; Ubuntu community heart.
+- **Cinema**: symmetry and whimsy; epic tension with a ticking clock; street poetry spoken to camera; intimate realism; kinetic montage; magical realism; musical spectacle.
+- **Reality and documentary**: nature documentary narration; food and travel host; pressure cooker; before and after; the pitch; day in the life; street interviews; customer story.
+- **Advertising classics**: problem then solution; grit and glory; minimal reveal; comedy skit; offer countdown; living still.
+
+Each result shows the style it was told in under **Prompt we sent**. Thumbs up or down on a result also teaches the Studio which stories work for your brand.`,
       },
       {
         heading: "The AI director",
@@ -522,7 +535,7 @@ claude mcp add --transport http tari-studio https://taristudio.africa/api/mcp --
         body: `Once connected, speak to the assistant in plain words. It uses these tools, each held to your role:
 
 - **Read**: \`who_am_i\`, \`list_brands\`, \`get_brand\`, \`list_products\`, \`list_characters\`, \`list_templates\`, \`list_campaigns\`, \`list_leads\`, \`list_channels\`, \`list_posts\`, \`list_tasks\`, \`list_assets\`, \`get_asset\`, \`get_credits\`, \`list_models\`.
-- **Make ads**: \`create_studio_project\`, \`describe_ad\` (returns a quote with its credits), \`update_quote\` (length, shape, image or video, model), \`generate_from_quote\` (**spends credits**), \`get_studio_message\` to follow progress, \`get_studio_project\` to read a whole project.
+- **Make ads**: \`create_studio_project\`, \`describe_ad\` (returns a quote with its credits; takes a \`story\` and \`language\`), \`list_story_styles\` (how a story can be told), \`update_quote\` (length, shape, image or video, model, and the look-and-feel \`choices\`), \`generate_from_quote\` (**spends credits**), \`get_studio_message\` to follow progress, \`get_studio_project\` to read a whole project.
 - **Change things**: \`create_brand\`, \`update_brand\`, \`create_product\`, \`create_campaign\`, \`create_task\`, \`schedule_post\` (**publishes to your connected accounts**).
 - **Help**: \`how_to_use\` returns this guide.
 

@@ -109,8 +109,8 @@ describe("prompt recipes", () => {
   });
 
   it("reads the director's JSON, trims long answers at a sentence, and refuses anything else", () => {
-    assert.deepEqual(parseDirectorReply('{"prompt": "A sunlit table.", "sessionNotes": "Morning light"}', 100), { prompt: "A sunlit table.", sessionNotes: "Morning light", script: null });
-    assert.deepEqual(parseDirectorReply('```json\n{"prompt": "A sunlit table."}\n```', 100), { prompt: "A sunlit table.", sessionNotes: null, script: null });
+    assert.deepEqual(parseDirectorReply('{"prompt": "A sunlit table.", "sessionNotes": "Morning light"}', 100), { prompt: "A sunlit table.", story: null, sessionNotes: "Morning light", script: null });
+    assert.deepEqual(parseDirectorReply('```json\n{"prompt": "A sunlit table."}\n```', 100), { prompt: "A sunlit table.", story: null, sessionNotes: null, script: null });
     const long = `${"Sentence one is here. ".repeat(10)}And a tail that runs on`;
     const cut = parseDirectorReply(JSON.stringify({ prompt: long }), 120)!;
     assert.ok(cut.prompt.length <= 120 && cut.prompt.endsWith("."), cut.prompt);
@@ -144,7 +144,7 @@ describe("languages, the African models and scripts", () => {
     const ak1 = directorSystem(brief({ mode: "video", family: "wan", seconds: 10, aspectRatio: "9:16", modelKey: "ak1" }));
     const ak2 = directorSystem(brief({ mode: "video", family: "wan", seconds: 10, aspectRatio: "9:16", modelKey: "ak2" }));
     assert.match(ak1, /AK1 \(African Kontent 1\), an AI video model tuned for Africa\./);
-    assert.doesNotMatch(ak1, /Wan/, "the engine behind AK1 is for platform admins only");
+    assert.doesNotMatch(ak1, /\bWan\b/, "the engine behind AK1 is for platform admins only");
     assert.match(ak1, /AFRICAN CONTEXT/);
     assert.match(ak1, /documentary realism/);
     assert.match(ak2, /Afro-cinematic/);

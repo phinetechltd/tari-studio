@@ -48,6 +48,8 @@ export interface AssetPromptMeta {
   directorModel?: string;
   /** Why the composed prompt was sent instead (short, for support) */
   directorNote?: string;
+  /** The story style the director told it in (src/lib/story-styles.ts), chosen or picked */
+  story?: string;
   /** Files the person attached (see studio-attachments.ts) */
   attachments?: Array<{ key: string; mimeType: string; kind: "IMAGE" | "VIDEO" | "AUDIO"; durationSeconds?: number | null }>;
   /** The video's script: the one the person approved, or the one the director wrote */
@@ -167,7 +169,9 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
     return asset.prompt;
   }
 
-  const fallback = async (note: string) => {
+  const fallback = async (note: string, cause?: unknown) => {
+    // Said out loud: a silent fallback once hid a misconfigured provider for weeks.
+    console.warn(`[director] composed prompt sent for ${asset.id}: ${note}`, cause instanceof Error ? `${cause.name}: ${cause.message}` : "");
     await saveMeta(asset, { promptSource: "composed", directedAt, directorNote: note.slice(0, 200) });
     return asset.prompt;
   };
@@ -185,8 +189,8 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
       feature: "prompt_director",
       system: directorSystem(brief),
       tier: "standard",
-      // Reasoning models spend part of this before they answer.
-      maxTokens: 4000,
+      // Reasoning models spend most of this thinking before they answer; the answer itself is under 1,000.
+      maxTokens: 9000,
       brandId: asset.brandId,
       timeoutMs: DIRECTOR_TIMEOUT_MS[MODES[brief.mode].media],
     });
@@ -194,14 +198,25 @@ export async function directAssetPrompt(asset: GeneratedAsset): Promise<string> 
     if (!reply) return fallback("The director's answer was not usable.");
     // The script the person approved stays; otherwise the one the director wrote is kept with the result.
     const script = brief.script ?? reply.script ?? undefined;
-    await saveMeta(asset, { promptSource: "director", directedAt, directorModel: result.model, composedPrompt: asset.prompt, ...(script ? { script } : {}) }, reply.prompt);
+    const story = brief.choices?.story ?? reply.story ?? undefined;
+    await saveMeta(asset, { promptSource: "director", directedAt, directorModel: result.model, composedPrompt: asset.prompt, ...(script ? { script } : {}), ...(story ? { story } : {}) }, reply.prompt);
     if (asset.threadId && reply.sessionNotes) {
       await db.studioThread.updateMany({ where: { id: asset.threadId, organizationId: asset.organizationId }, data: { memory: reply.sessionNotes } });
     }
     return reply.prompt;
   } catch (error) {
     const name = error instanceof Error ? error.name : "Error";
-    return fallback(name === "AiNotConfiguredError" ? "No AI provider is configured." : name === "AiRefusedError" ? "The model declined to rewrite this prompt." : "The AI did not answer in time.");
+    const message = error instanceof Error ? error.message : String(error);
+    return fallback(
+      name === "AiNotConfiguredError"
+        ? "No AI provider is configured."
+        : name === "AiRefusedError"
+          ? "The model declined to rewrite this prompt."
+          : name === "AiUnavailableError"
+            ? `The AI did not answer: ${message.slice(0, 120)}`
+            : `The director failed: ${message.slice(0, 120)}`,
+      error,
+    );
   }
 }
 
@@ -253,7 +268,7 @@ export async function writeScript(
       feature: "prompt_director",
       system: scriptWriterSystem(brief),
       tier: "standard",
-      maxTokens: 5000,
+      maxTokens: 9000,
       brandId: input.brandId ?? null,
       timeoutMs: SCRIPT_TIMEOUT_MS,
     });

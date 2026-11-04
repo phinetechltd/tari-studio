@@ -565,7 +565,7 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
 
 /** A client-safe view of an asset: the file is always served through our route, never the provider URL. */
 export function assetView(a: GeneratedAsset) {
-  const md = (a.metadata ?? {}) as { mode?: string; userPrompt?: string; promptSource?: string; script?: unknown; attachments?: unknown[]; slotAt?: string };
+  const md = (a.metadata ?? {}) as { mode?: string; userPrompt?: string; promptSource?: string; directorNote?: string; story?: string; script?: unknown; attachments?: unknown[]; slotAt?: string };
   const mode = md.mode ?? (a.mediaType === "IMAGE" ? "image" : "video");
   return {
     id: a.id,
@@ -581,6 +581,10 @@ export function assetView(a: GeneratedAsset) {
     userPrompt: md.userPrompt ?? null,
     /** director | composed | exact; null until the worker has picked it up */
     promptSource: (md.promptSource as "director" | "composed" | "exact" | undefined) ?? null,
+    /** When the composed prompt was sent instead of the director's: why, in a few words */
+    promptNote: md.promptSource === "composed" ? (md.directorNote ?? null) : null,
+    /** The story style it was told in (src/lib/story-styles.ts), when the director ran or one was chosen */
+    story: md.story ?? null,
     /** The video's script: the one the person approved, or the one the director wrote */
     script: a.mediaType === "VIDEO" ? cleanScript(md.script) : null,
     /** Files the person attached that were sent with it */

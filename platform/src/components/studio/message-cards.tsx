@@ -8,6 +8,7 @@ import { ASPECT_RATIOS, creditsFor, MODES, secondsLabel, type CustomerModel, typ
 import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS } from "@/lib/pricing";
 import type { Pricing } from "@/lib/pricing";
 import { CAMERA_MOVES, LANGUAGES, PLATFORM_PRESETS, SHOT_TYPES, STYLE_PRESETS, scriptText, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
+import { storyStylesFor } from "@/lib/story-styles";
 import { IMPROVE_IDEAS } from "@/lib/studio-context";
 import { DISLIKE_REASONS, LIKE_REASONS } from "@/lib/studio-feedback";
 import { costOf } from "@/lib/studio-intent";
@@ -136,11 +137,28 @@ function ChoicesPanel({ message, busy, onPatch }: { message: MessageView; busy: 
   useEffect(() => setAvoid(c.avoid ?? ""), [c.avoid]);
   const set = (choices: StudioChoices) => onPatch({ choices });
   const id = (k: string) => `${k}-${message.id}`;
+  const stories = storyStylesFor(isVideo ? "VIDEO" : "IMAGE");
+  const storyOptions = stories.map((x) => ({ key: x.key, label: `${x.label} (${x.group.toLowerCase()})` }));
+  const storyPick = stories.find((x) => x.key === c.story);
 
   return (
     <div className="mt-4 rounded-xl border border-wash/[0.08] bg-wash/[0.02] p-3">
       <p className="text-xs font-medium text-ink/70">Look and feel</p>
       <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        {!derived && (
+          <div className="sm:col-span-2">
+            <ChoiceSelect
+              id={id("story")}
+              label="Story: how it is told"
+              value={c.story}
+              options={storyOptions}
+              disabled={busy}
+              none="Let the director pick a style that fits"
+              onChange={(v) => set({ story: v as StudioChoices["story"] })}
+            />
+            {storyPick ? <p className="mt-1 text-xs text-ink/50">{storyPick.summary} In the spirit of {storyPick.inspiredBy}.</p> : null}
+          </div>
+        )}
         <ChoiceSelect id={id("style")} label="Style" value={c.style} options={STYLE_PRESETS} disabled={busy} onChange={(v) => set({ style: v as StudioChoices["style"] })} />
         <ChoiceSelect id={id("shot")} label="Shot" value={c.shot} options={SHOT_TYPES} disabled={busy} onChange={(v) => set({ shot: v as StudioChoices["shot"] })} />
         {isVideo && (

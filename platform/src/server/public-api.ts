@@ -5,6 +5,8 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { ASPECT_RATIOS } from "@/lib/generation-models";
+import { studioChoicesSchema, type StudioChoices } from "@/lib/prompt-recipes";
+import { STORY_STYLES } from "@/lib/story-styles";
 import { can, permissionsOf, type Permission, type Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
@@ -584,6 +586,33 @@ const listModelsOp = op({
 
 // ── the Studio ────────────────────────────────────────────────────────────
 
+/** Look-and-feel choices a quote takes, as the Studio's panel offers them (src/lib/prompt-recipes.ts). */
+const choicesInput = studioChoicesSchema
+  .extend({
+    story: studioChoicesSchema.shape.story.describe("How the story is told; a key from list_story_styles. Omit to let the director pick one that fits."),
+    camera: studioChoicesSchema.shape.camera.describe("Video only"),
+    language: studioChoicesSchema.shape.language.describe("Language of speech and on-screen words"),
+    avoid: studioChoicesSchema.shape.avoid.describe("Things to leave out, in plain words"),
+    exact: studioChoicesSchema.shape.exact.describe("Send the words exactly, skipping the AI director"),
+  })
+  .strict();
+
+const listStoryStylesOp = op({
+  name: "list_story_styles",
+  method: "GET",
+  path: "/story-styles",
+  summary: "List storytelling styles",
+  description: "The ways the AI director can tell an ad's story: African storytelling, cinema, reality and documentary, and advertising classics. Pass a key as choices.story on update_quote or as story on describe_ad; with none the director picks one that fits and varies it.",
+  permission: "ai:generate",
+  input: z.object({ media: z.enum(["IMAGE", "VIDEO"]).optional() }),
+  readOnly: true,
+  async run(_ctx, input) {
+    return {
+      styles: STORY_STYLES.filter((x) => !input.media || x.media.includes(input.media)).map((x) => ({ key: x.key, label: x.label, group: x.group, summary: x.summary, inspiredBy: x.inspiredBy, media: x.media })),
+    };
+  },
+});
+
 /** What a quote will cost, worked out the same way the Studio's quote card does. */
 async function quoteCredits(m: MessageView | null | undefined): Promise<number | null> {
   if (!m || m.kind !== "QUOTE" || !m.meta) return null;
@@ -651,6 +680,8 @@ const describeAdOp = op({
     templateId: id.optional(),
     campaignId: id.optional(),
     parentAssetId: id.optional().describe("For /animate or /extend: the finished asset to build on"),
+    story: studioChoicesSchema.shape.story.describe("A storytelling style key from list_story_styles; omit to let the director pick"),
+    language: studioChoicesSchema.shape.language.describe("Language of speech and on-screen words"),
   }),
   readOnly: false,
   async run({ organizationId }, input) {
@@ -658,7 +689,13 @@ const describeAdOp = op({
       parentAssetId: input.parentAssetId,
       context: { brandId: input.brandId ?? null, productId: input.productId ?? null, characterIds: input.characterIds ?? [], templateId: input.templateId ?? null, campaignId: input.campaignId ?? null },
     });
-    const quote = messages.find((m) => m.kind === "QUOTE") ?? null;
+    let quote = messages.find((m) => m.kind === "QUOTE") ?? null;
+    if (quote && (input.story || input.language)) {
+      const choices: StudioChoices = { ...(input.story ? { story: input.story } : {}), ...(input.language ? { language: input.language } : {}) };
+      quote = await updateQuote(organizationId, quote.id, { choices });
+      const i = messages.findIndex((m) => m.id === quote!.id);
+      if (i >= 0) messages[i] = quote;
+    }
     return { messages, quoteId: quote?.id ?? null, credits: await quoteCredits(quote) };
   },
 });
@@ -668,7 +705,7 @@ const updateQuoteOp = op({
   method: "PATCH",
   path: "/studio/quotes/{id}",
   summary: "Change a quote",
-  description: "Changes a quote before generating: switch image/video, length in seconds (video, 4 to 30), shape, or the model (a key from list_models). Returns the new quote with its credits.",
+  description: "Changes a quote before generating: switch image/video, length in seconds (video, 4 to 30), shape, the model (a key from list_models), or the look-and-feel choices (story style, visual style, shot, camera, platform, language, things to avoid). Returns the new quote with its credits.",
   permission: "ai:generate",
   input: z.object({
     id: id.describe("The quote's message id"),
@@ -677,6 +714,7 @@ const updateQuoteOp = op({
     aspectRatio: z.enum(ASPECT_RATIOS).optional(),
     modelKey: text(80).optional(),
     prompt: text(2000).optional(),
+    choices: choicesInput.optional(),
   }),
   readOnly: false,
   async run({ organizationId }, input) {
@@ -740,6 +778,7 @@ export const OPERATIONS: readonly Operation[] = [
   getAssetOp,
   getCreditsOp,
   listModelsOp,
+  listStoryStylesOp,
   listProjectsOp,
   createProjectOp,
   getProjectOp,

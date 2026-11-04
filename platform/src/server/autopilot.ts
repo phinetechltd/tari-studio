@@ -11,6 +11,7 @@ import { MODULE_KEYS } from "@/lib/modules";
 import { pageRequest, type PageRequest } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { describeSchedule, nextRunAt, normaliseSchedule, scheduleProblem, validTimeZone, type Schedule } from "@/lib/schedule";
+import { storyForRotation } from "@/lib/story-styles";
 import { orgIdOf } from "@/lib/tenant";
 
 import { resolveModel } from "./ai-models";
@@ -513,7 +514,9 @@ export async function runAutopilot(autopilotId: string, slot: string, manual = f
   const product = productId ? await db.catalogueItem.findUnique({ where: { id: productId }, select: { name: true } }) : null;
   const ownWords = a.guidance.trim() || `A fresh social media ${a.contentKind === "VIDEO" ? "video" : "picture"} for ${brandName}${product ? `, showing ${product.name}` : ""}`;
   const resolved = await resolveContext(org, { brandId: a.brandId, productId, characterIds: a.characterIds, templateId: a.templateId });
-  const meta: QuoteMeta = { mode, prompt: ownWords, seconds: a.seconds, aspectRatio: a.aspectRatio as QuoteMeta["aspectRatio"], parentAssetId: null, ...resolved };
+  // A different story style each run, so a feed of posts reads like different stories by one brand.
+  const choices = { story: storyForRotation(a.rotation, a.contentKind === "VIDEO" ? "VIDEO" : "IMAGE").key, platform: a.channelIds.length ? ("feed" as const) : null };
+  const meta: QuoteMeta = { mode, prompt: ownWords, seconds: a.seconds, aspectRatio: a.aspectRatio as QuoteMeta["aspectRatio"], parentAssetId: null, ...resolved, choices };
   const prompt = await composePrompt(org, meta);
 
   try {
@@ -534,6 +537,7 @@ export async function runAutopilot(autopilotId: string, slot: string, manual = f
       },
       // The prompt director starts from the autopilot's own words, like a Studio request.
       userPrompt: ownWords,
+      choices,
     });
     await db.autopilotRun.update({ where: { id: run.id }, data: { status: "GENERATING", assetId: asset.id, creditsSpent: asset.tokensCharged } });
     await db.autopilot.update({ where: { id: a.id }, data: { rotation: { increment: 1 }, lastRunAt: now } });

@@ -284,11 +284,22 @@ async function callNvidia({ prompt, model, maxTokens, system, timeoutMs }: Provi
   const json = (await response.json()) as {
     id: string;
     model?: string;
-    choices: Array<{ message: { content: string | null } }>;
+    choices: Array<{ message: { content: string | null; reasoning_content?: string | null }; finish_reason?: string | null }>;
     usage?: { prompt_tokens: number; completion_tokens: number };
   };
+  const choice = json.choices[0];
+  let text = (choice?.message.content ?? "").trim();
+  if (!text) {
+    // A reasoning model that ran out of tokens while thinking returns no answer, only its
+    // reasoning. That is an outage for this call, not a refusal: the chain moves on, and the
+    // director sends its composed prompt rather than nothing. When the thinking already holds
+    // the JSON that was asked for, it is used.
+    const thinking = (choice?.message.reasoning_content ?? "").trim();
+    if (thinking && thinking.includes("{") && thinking.lastIndexOf("}") > thinking.indexOf("{")) text = thinking;
+    else throw new AiUnavailableError(`${resolved} answered with no content${choice?.finish_reason === "length" ? ": the reply ran out of tokens while reasoning" : ""}.`);
+  }
   return {
-    text: (json.choices[0]?.message.content ?? "").trim(),
+    text,
     requestId: json.id,
     model: json.model ?? resolveModel(model),
     inputTokens: json.usage?.prompt_tokens ?? 0,
