@@ -9,9 +9,11 @@ import { Badge } from "@/components/ui";
 import { byKey, formatOf, GENRES, STRUCTURES, TECHNIQUES } from "@/lib/narrative";
 import type { SceneView, StoryView } from "@/server/stories";
 
+import { FilmPanel } from "./film-panel";
+
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
 const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
-const rendering = (s: StoryView) => s.scenes.some((x) => x.asset && x.asset.status === "GENERATING");
+const rendering = (s: StoryView) => s.scenes.some((x) => x.asset && x.asset.status === "GENERATING") || s.film?.status === "ASSEMBLING";
 
 function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink/75">{children}</span>;
@@ -494,7 +496,12 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
                 <div key={k}><dt className="font-semibold">{k}</dt><dd className="text-muted">{v}</dd></div>
               ))}
             </dl>
-            <p className="mt-4 text-xs text-muted">Each scene is made as its own clip. Joining the clips into one film, captions and a timeline editor are coming next.</p>
+            <p className="mt-4 text-xs text-muted">Each scene is made as its own clip; the next page joins them into one film.</p>
+          </Page>
+
+          <Page n={8} title="The film" id="film">
+            <p className="mb-4 text-sm text-muted">Choose which scenes go in and trim their ends, then put the film together. The clips are joined in scene order, framed for {f.aspectRatio}, with captions from the script.</p>
+            <FilmPanel story={story} onStory={setStory} setError={setError} />
           </Page>
         </div>
       ) : null}

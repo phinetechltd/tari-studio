@@ -21,6 +21,7 @@ import { assetView, creditsFor } from "./generation";
 import { createProduct, listProducts } from "./products";
 import { listChannels, listPosts, schedulePosts } from "./social";
 import { getPricing } from "./pricing-store";
+import { requestFilm } from "./film";
 import { chooseDirection, createStory, getStory, listStories, produceScene, rewriteScene } from "./stories";
 import { createThread, generateFromQuote, listThreads, messageDetail, postMessage, threadDetail, updateQuote, type MessageView } from "./studio";
 import { listForOrganization } from "./templates";
@@ -879,6 +880,22 @@ const produceSceneOp = op({
   },
 });
 
+const assembleFilmOp = op({
+  name: "assemble_story_film",
+  method: "POST",
+  path: "/stories/{id}/film",
+  summary: "Join a story's scene clips into one film",
+  description:
+    "Joins every scene that is in the film (each must have a finished clip; see get_story) into one MP4 with captions written from the script, in the background. Costs no credits. Poll get_story until film.status is READY; the film is a library asset (film.asset.id) you can download or post with schedule_post. burnCaptions=true also draws the captions onto the video.",
+  permission: "ai:generate",
+  input: z.object({ id, burnCaptions: z.boolean().optional() }),
+  readOnly: false,
+  async run({ principal, request }, input) {
+    const film = await requestFilm(principal, input.id, { burnCaptions: input.burnCaptions }, request);
+    return { film: { status: film.status, burnCaptions: film.burnCaptions ?? false } };
+  },
+});
+
 // ── the table ─────────────────────────────────────────────────────────────
 
 export const OPERATIONS: readonly Operation[] = [
@@ -918,6 +935,7 @@ export const OPERATIONS: readonly Operation[] = [
   chooseDirectionOp,
   rewriteSceneOp,
   produceSceneOp,
+  assembleFilmOp,
 ] as unknown as readonly Operation[];
 
 export const OPERATION_BY_NAME: ReadonlyMap<string, Operation> = new Map(OPERATIONS.map((o) => [o.name, o]));

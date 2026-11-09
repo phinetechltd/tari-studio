@@ -235,3 +235,6 @@ Customers can let AI assistants and their own software act in their team. Nothin
 ## 15. Story Studio
 
 Stories are developed by the **worker** (`story.directions`, `story.develop`), so it must be running; a story whose writer cannot finish ends `FAILED` with a reason and a Try again button, never stuck. Migration `20261107120000_story_studio` adds `Story` and `StoryScene`. Writing uses the plan's AI writing allowance (AiUsage features `story_directions`, `story_develop`, `story_scene`); producing a scene creates an ordinary Studio quote, so credits, refunds and generation limits work as they always have. The roadmap for the rest of the creative platform, and what needs third-party approval, is in `docs/creative-platform-roadmap.md`.
+
+**Films** (`story.assemble`, src/server/film.ts) are joined by the worker with **ffmpeg and ffprobe**, which must be installed on the server (`sudo apt install ffmpeg`; `FFMPEG_PATH` and `FFPROBE_PATH` override the binaries). Without them a film fails with a message saying so; nothing else depends on ffmpeg. Burned-in captions need ffmpeg built with libass (the Ubuntu package is). Films are written under `STORAGE_DIR/films/<org>/<story>/` with their `.srt` and `.vtt`, and saved as library assets (model `tari/film-assembly`, no credits). Migration `20261109120000_story_film` adds `Story.film` and `StoryScene.edit`.
+

@@ -29,6 +29,7 @@ import {
   type StoryInput,
   type StoryScene,
 } from "@/lib/narrative";
+import { editOf, type SceneEdit } from "@/lib/film";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
@@ -101,7 +102,19 @@ export interface SceneView extends StoryScene {
   estimateCredits: number;
   /** The scene's quote in the Studio: what Generate will cost, and whether it was generated */
   quote: { messageId: string; generated: boolean; credits: number | null; model: string | null; seconds: number | null } | null;
-  asset: { id: string; status: string; fileUrl: string | null; error: string | null; mediaType: string } | null;
+  asset: { id: string; status: string; fileUrl: string | null; error: string | null; mediaType: string; durationSeconds: number | null } | null;
+  /** In the film or not, and the trims */
+  edit: SceneEdit;
+}
+
+export interface FilmView {
+  status: "ASSEMBLING" | "READY" | "FAILED";
+  error: string | null;
+  seconds: number | null;
+  burnCaptions: boolean;
+  builtAt: string | null;
+  asset: { id: string; fileUrl: string | null } | null;
+  hasCaptions: boolean;
 }
 
 export interface StoryView {
@@ -126,6 +139,7 @@ export interface StoryView {
   totalSeconds: number;
   estimateCredits: number;
   threadId: string | null;
+  film: FilmView | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -169,10 +183,24 @@ async function storyView(s: Story): Promise<StoryView> {
       position: r.position,
       estimateCredits: creditsFor(pricing, "video", data.seconds, model ?? undefined),
       quote: q ? { messageId: q.id, generated: Boolean(q.assetId), ...(quoteCost.get(q.id) ?? { credits: null, model: null, seconds: null }) } : null,
-      asset: a ? { id: a.id, status: a.status, fileUrl: a.fileUrl, error: a.error, mediaType: a.mediaType } : null,
+      asset: a ? { id: a.id, status: a.status, fileUrl: a.fileUrl, error: a.error, mediaType: a.mediaType, durationSeconds: a.durationSeconds } : null,
+      edit: editOf(r.edit),
     };
   });
   const directions = Array.isArray(s.directions) ? (s.directions as unknown as StoryDirection[]) : [];
+  const f = s.film && typeof s.film === "object" && !Array.isArray(s.film) ? (s.film as { status?: string; error?: string | null; seconds?: number | null; burnCaptions?: boolean; builtAt?: string | null; assetId?: string | null; captionsKey?: string | null }) : null;
+  const filmAsset = f?.assetId ? await db.generatedAsset.findFirst({ where: { id: f.assetId, organizationId: s.organizationId } }) : null;
+  const film: FilmView | null = f?.status
+    ? {
+        status: f.status as FilmView["status"],
+        error: f.error ?? null,
+        seconds: f.seconds ?? null,
+        burnCaptions: Boolean(f.burnCaptions),
+        builtAt: f.builtAt ?? null,
+        asset: filmAsset ? { id: filmAsset.id, fileUrl: assetView(filmAsset).fileUrl } : null,
+        hasCaptions: Boolean(f.captionsKey),
+      }
+    : null;
   return {
     id: s.id,
     title: s.title,
@@ -195,6 +223,7 @@ async function storyView(s: Story): Promise<StoryView> {
     totalSeconds: bookSeconds(scenes),
     estimateCredits: scenes.reduce((n, x) => n + x.estimateCredits, 0),
     threadId: s.threadId,
+    film,
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
   };

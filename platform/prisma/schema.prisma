@@ -2351,6 +2351,8 @@ model Story {
   book           Json?
   /// The Studio project its scenes are produced in
   threadId       String?
+  /// The assembled film: { status: ASSEMBLING|READY|FAILED, assetId, captionsKey, vttKey, seconds, burnCaptions, error, builtAt }
+  film           Json?
   archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -2372,6 +2374,8 @@ model StoryScene {
   position       Int
   /// The fields of src/lib/narrative.ts StoryScene (title, beat, visual, dialogue, camera...)
   data           Json
+  /// Film edit: { include, trimStart, trimEnd } (src/lib/film.ts)
+  edit           Json?
   /// The Studio quote it was turned into, and the clip generated from it
   quoteMessageId String?
   assetId        String?

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -9,7 +10,9 @@ import { resetEnvCache } from "@/lib/env";
 import { MODULE_KEYS } from "@/lib/modules";
 import type { Principal } from "@/lib/rbac";
 import { grantCredits, wallet } from "@/server/credits";
+import { requestFilm, runAssemble, updateSceneEdit } from "@/server/film";
 import { pollGeneration, submitGeneration } from "@/server/generation";
+import { resolveKey } from "@/server/storage";
 import { operation, runOperation } from "@/server/public-api";
 import {
   chooseDirection,
@@ -146,6 +149,62 @@ describe("Story Studio: idea, directions, storybook, scenes, production", () => 
     const list = await listStories(t.org.id);
     assert.equal(list[0]?.id, created.id);
     assert.equal(list[0]?.scenes, 3);
+  });
+
+  const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+  it("joins the scene clips into one film with captions, trims and a library asset", { skip: hasFfmpeg ? false : "ffmpeg is not installed here" }, async () => {
+    const t = await tenant();
+    const s = await createStory(t.p, { idea: IDEA, genres: ["african-comedy"], format: "ad", language: "sw-en" });
+    await runDirections(s.id, false);
+    await chooseDirection(t.p, s.id, { index: 0 });
+    await runDevelop(s.id, false);
+    const ready = await getStory(t.p, s.id);
+    assert.equal(ready.scenes.length, 2);
+
+    // Not every included scene has a clip yet: refused, with the scene named.
+    const refusedFilm = (await rejection(() => requestFilm(t.p, s.id))) as Error;
+    assert.match(refusedFilm.message, /scenes? 1, 2/);
+
+    for (const sc of ready.scenes) {
+      const q = await produceScene(t.p, s.id, sc.id);
+      const g = await generateFromQuote(t.org.id, t.user.id, q.quoteMessageId);
+      await submitGeneration(g.asset!.id, false);
+      await pollGeneration(g.asset!.id, 0);
+    }
+    await updateSceneEdit(t.p, s.id, ready.scenes[0]!.id, { trimStart: 1 });
+    const before = await credits(t.org.id);
+
+    const queued = await requestFilm(t.p, s.id, { burnCaptions: true });
+    assert.equal(queued.status, "ASSEMBLING");
+    await refused(() => requestFilm(t.p, s.id), 409);
+    await runAssemble(s.id, false);
+
+    const done = await getStory(t.p, s.id);
+    assert.equal(done.film?.status, "READY", done.film?.error ?? "");
+    assert.ok(done.film?.asset?.fileUrl);
+    assert.equal(done.film?.hasCaptions, true);
+    assert.equal(done.film?.burnCaptions, true);
+    assert.ok(Math.abs((done.film?.seconds ?? 0) - 9) < 0.3, `two 5-second clips, 1 s trimmed from the first: ${done.film?.seconds}`);
+    const asset = await db.generatedAsset.findUniqueOrThrow({ where: { id: done.film!.asset!.id } });
+    assert.equal(asset.status, "READY");
+    assert.equal(asset.tokensCharged, 0);
+    assert.equal(asset.aspectRatio, "9:16");
+    assert.ok((await stat(resolveKey(asset.storageKey!))).size > 10_000);
+    const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=width,height:format=duration", "-of", "json", resolveKey(asset.storageKey!)], { encoding: "utf8" });
+    const j = JSON.parse(probe.stdout) as { streams: Array<{ width?: number; height?: number }>; format: { duration: string } };
+    assert.ok(j.streams.some((x) => x.width === 1080 && x.height === 1920), "framed vertical");
+    assert.ok(Math.abs(Number(j.format.duration) - 9) < 0.5, `about 9 seconds, got ${j.format.duration}`);
+    const md = asset.metadata as { captionsKey: string; vttKey: string };
+    assert.match(await import("node:fs/promises").then((fs) => fs.readFile(resolveKey(md.vttKey), "utf8")), /^WEBVTT/);
+    assert.equal(await credits(t.org.id), before, "a film costs no credits");
+
+    // Leaving a scene out is a new, shorter cut.
+    await updateSceneEdit(t.p, s.id, ready.scenes[1]!.id, { include: false });
+    await requestFilm(t.p, s.id);
+    await runAssemble(s.id, false);
+    const cut2 = await getStory(t.p, s.id);
+    assert.ok(Math.abs((cut2.film?.seconds ?? 0) - 4) < 0.3, `one trimmed clip: ${cut2.film?.seconds}`);
+    assert.notEqual(cut2.film?.asset?.id, done.film?.asset?.id);
   });
 
   it("keeps one team's stories from another and refuses bad input", async () => {

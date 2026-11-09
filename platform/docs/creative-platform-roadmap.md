@@ -34,8 +34,8 @@ Status: **Built** (works today), **Partial** (some of it works), **Missing**, **
 | A. Character creator | Partial | Characters exist; phase 2 adds "save this story character". Voice per character and consistency models are phase 3 |
 | B. AI video and image generation | Built | Voice generation, music, lip-sync and upscaling models are missing from the model registry |
 | B. Scene generator | **Built in phase 2**: each scene becomes a quote and a clip in a Studio project | Shot-level regeneration and camera variants |
-| B. Video editor (timeline) | Missing | Multi-track editor, captions, transitions, export. Phase 3; needs a server-side render path (ffmpeg) |
-| B. Audio studio, subtitles | Missing | Phase 3 |
+| B. Video editor (timeline) | Partial (phase 3 started) | Film assembly is built: scenes in or out, trims, captions burned in or as .srt/.vtt, MP4 export into the Library. Still missing: transitions, text and logo overlays, music tracks, speed and colour |
+| B. Audio studio, subtitles | Partial | Subtitles from the script are built; voice, music and audio mixing are not |
 | C. Content hub, versions, collections | Partial | Library and projects exist; versions, folders, tags, licensing and distribution history per asset are missing |
 | C. Approval workflows | Partial | Content tasks and Autopilot approvals exist; a general approval step for any asset is missing |
 | D. Facebook, Instagram, TikTok publishing | Built | Reels-specific options, carousels, insights retrieval |
@@ -71,7 +71,7 @@ Each phase ends with the regression suite (typecheck, unit, integration, encodin
 
 1. **Foundation** (this release): this audit and roadmap; the Narrative DNA library; the data model for stories and scenes; worker jobs for long AI work.
 2. **Story intelligence** (this release): Story Studio with genres combined, structures, techniques and controls; several story directions before committing; the developed storybook with characters, setting, conflict, scene-by-scene breakdown (who, action, dialogue, what we see, camera, light, sound, length, transition, emotion), climax, resolution and a production blueprint; editing scenes; saving story characters; producing any scene as a priced quote in the Studio; the same through the API and MCP.
-3. **Production studio**: join produced scenes into one film on the server (ffmpeg); captions and subtitles; voice and music models in the registry; a timeline editor with trimming, text, transitions and export presets; versions and autosave.
+3. **Production studio**: *started 9 Nov 2026*: films assembled on the server with ffmpeg (scene selection, trims, captions burned in or as sidecar files, MP4 into the Library). Next: transitions, text and logo overlays, music and voice-over tracks, voice and music models in the registry, versions.
 4. **Distribution studio**: the connector interface (`authorize`, `callback`, `refreshToken`, `revoke`, `getAccount`, `getCapabilities`, `publish`, `getPublishStatus`, `getAnalytics`, `validatePermissions`) wrapping today's Meta and TikTok code; "My Connected Platforms" with token health; YouTube, LinkedIn, Pinterest and X connectors behind their approvals; the multi-platform composer with per-platform packages; calendar and queue views.
 5. **Advertising studio**: Google Ads (Demand Gen with YouTube assets), Meta, TikTok and LinkedIn ads, each behind an explicit spend confirmation; advertising spend never touches Tari credits.
 6. **Growth intelligence**: insights sync per connector, a cross-platform dashboard that separates platform metrics from Tari estimates, the distribution planner, SEO packages, repurposing long videos into clips.

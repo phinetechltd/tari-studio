@@ -1,4 +1,5 @@
 import "server-only";
+import { runAssemble } from "@/server/film";
 import { runDevelop, runDirections } from "@/server/stories";
 
 import type { JobRow } from "@/server/jobs";
@@ -106,6 +107,13 @@ export const handlers: Record<string, JobHandler> = {
     const id = (job.payload as { storyId?: unknown } | null)?.storyId;
     if (typeof id !== "string") throw new Error(`story.develop job ${job.id} has no storyId`);
     await runDevelop(id, job.attempts >= job.maxAttempts);
+  },
+
+  /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */
+  "story.assemble": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.assemble job ${job.id} has no storyId`);
+    await runAssemble(id, job.attempts >= job.maxAttempts);
   },
 
   /** Writes a Studio /script into its message (src/server/studio.ts). */

@@ -254,9 +254,22 @@ Each scene is a panel: what the audience sees, the action, the dialogue in speec
         heading: "Producing the scenes",
         body: `Press **Make this scene** on a scene. It becomes a quote in the story's own Studio project, and the clip follows the scene word for word: what we see, who says what, the narration and the sound. The panel then shows the exact credits; press **Generate** to make the clip. Open the Studio project to change the model or length first.
 
-Each scene is one clip of 4 to 30 seconds, the longest the video models make. Joining the clips into one film, captions and a timeline editor are coming next.
+Each scene is one clip of 4 to 30 seconds, the longest the video models make. The next section joins them into one film.
 
 **Costs**: writing directions, storybooks and rewrites uses your plan's monthly AI writing allowance. Only making a scene into video spends credits, and you always see the price first. Failed clips are refunded.`,
+      },
+      {
+        heading: "Putting the film together",
+        body: `Page 8 of the storybook, **The film**, joins your scene clips into one video:
+
+1. Tick the scenes that go in (all of them by default). Each needs a finished clip.
+2. Trim a clip by cutting seconds from its start or end, for example to drop a slow first second.
+3. Choose **Draw the captions onto the video** if you want the words on screen; captions are written from the script's dialogue and narration either way.
+4. Press **Put the film together**. It usually takes under a minute and costs no credits.
+
+The clips are joined in scene order, framed for the story's shape (vertical for ads and shorts, widescreen for films and episodes, with black bars rather than stretching), at 30 frames a second with the sound kept.
+
+When it is ready you can watch it on the page, **Download MP4**, download the captions as **.srt** or **.vtt** for YouTube and other players, or post it: the film is in your **Library**, so it appears in the Social composer like any other video. Change a scene or a trim and press **Put the film together again** for a new cut; earlier cuts stay in the Library.`,
       },
       {
         heading: "Originality",
@@ -581,7 +594,7 @@ claude mcp add --transport http tari-studio https://taristudio.africa/api/mcp --
 
 - **Read**: \`who_am_i\`, \`list_brands\`, \`get_brand\`, \`list_products\`, \`list_characters\`, \`list_templates\`, \`list_campaigns\`, \`list_leads\`, \`list_channels\`, \`list_posts\`, \`list_tasks\`, \`list_assets\`, \`get_asset\`, \`get_credits\`, \`list_models\`.
 - **Make ads**: \`create_studio_project\`, \`describe_ad\` (returns a quote with its credits; takes a \`story\` and \`language\`), \`list_story_styles\` (how a story can be told), \`update_quote\` (length, shape, image or video, model, and the look-and-feel \`choices\`), \`generate_from_quote\` (**spends credits**), \`get_studio_message\` to follow progress, \`get_studio_project\` to read a whole project.
-- **Stories**: \`list_story_options\`, \`create_story\` (returns directions in the background), \`get_story\`, \`list_stories\`, \`choose_story_direction\` (develops the storybook), \`rewrite_story_scene\`, \`produce_story_scene\` (a priced quote you then generate).
+- **Stories**: \`list_story_options\`, \`create_story\` (returns directions in the background), \`get_story\`, \`list_stories\`, \`choose_story_direction\` (develops the storybook), \`rewrite_story_scene\`, \`produce_story_scene\` (a priced quote you then generate), \`assemble_story_film\` (joins the clips into one film with captions, free).
 - **Change things**: \`create_brand\`, \`update_brand\`, \`create_product\`, \`create_campaign\`, \`create_task\`, \`schedule_post\` (**publishes to your connected accounts**).
 - **Help**: \`how_to_use\` returns this guide.
 
