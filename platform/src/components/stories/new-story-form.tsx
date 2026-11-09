@@ -42,6 +42,7 @@ function Chips({ list, picked, max, onChange, label }: { list: readonly Craft[];
             key={g.key}
             type="button"
             title={g.summary}
+            aria-label={on && max > 1 ? `${g.label} (${n + 1})` : g.label}
             aria-pressed={on}
             className={pill(on)}
             onClick={() => onChange(on ? picked.filter((k) => k !== g.key) : picked.length < max ? [...picked, g.key] : picked)}

@@ -223,6 +223,15 @@ export async function listStories(organizationId: string, opts: { q?: string; ta
 
 // ── creating and choosing ───────────────────────────────────────────────
 
+/** The idea as a title until the writer names the story: whole words, at most 80 characters. */
+export function workingTitle(idea: string): string {
+  const flat = idea.replace(/\s+/g, " ").trim();
+  if (flat.length <= 80) return flat;
+  const cut = flat.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[,.;:!?-]+$/, "")}…`;
+}
+
 export async function createStory(principal: Principal, raw: unknown, request?: Request): Promise<StoryView> {
   const organizationId = orgIdOf(principal);
   const input = storyInputSchema.parse(raw);
@@ -242,7 +251,7 @@ export async function createStory(principal: Principal, raw: unknown, request?: 
       organizationId,
       brandId: input.brandId ?? null,
       createdById: principal.userId,
-      title: input.idea.replace(/\s+/g, " ").slice(0, 80),
+      title: workingTitle(input.idea),
       idea: input.idea,
       genres: input.genres,
       structure: input.structure,
