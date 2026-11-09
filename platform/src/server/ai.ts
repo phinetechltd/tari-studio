@@ -359,7 +359,72 @@ function fixtureScript(idea: string, system: string) {
   };
 }
 
+/** Story Studio stand-ins: directions, a storybook within the asked format, a rewritten scene. */
+function fixtureStory(prompt: string, system: string): string | null {
+  const idea = tagged(prompt, "idea").replace(/\s+/g, " ").slice(0, 160);
+  if (/story developer/i.test(system)) {
+    if (!idea || idea.includes("[story-fail]")) return null;
+    const one = (n: number, genre: string, structure: string) => ({
+      title: `${["The Ledger", "Silent Partner", "Kesho Kutwa"][n]}`,
+      logline: `A Nairobi founder discovers ${idea.toLowerCase()} and must decide who to trust before Friday.`,
+      genres: [genre],
+      structure,
+      techniques: ["delayed-revelation"],
+      hook: "A phone buzzes at 5 a.m. with a payment she never made.",
+      twist: "The saboteur is protecting her from a bigger threat.",
+      ending: "uplifting",
+      tone: "tense and warm",
+      whyItWorks: "Relatable stakes for young business owners.",
+    });
+    return JSON.stringify({ directions: [one(0, "psychological-thriller", "three-act"), one(1, "social-satire", "nonlinear"), one(2, "inspirational", "heros-journey")] });
+  }
+  if (/head writer/i.test(system) && /Rewrite ONE scene/.test(system)) {
+    const change = tagged(prompt, "change");
+    return JSON.stringify({ scene: { title: "The rewrite", beat: "Midpoint", summary: change, characters: ["Amina"], action: `Amina reacts: ${change}`, dialogue: [{ speaker: "Amina", line: "Sasa nimeelewa." }], narration: "", visual: `Amina in her office at dusk; ${change}`, camera: "slow push-in", lighting: "warm practical light", audio: "city hum", onScreenText: [], seconds: 9, transition: "cut", emotion: "resolve" } });
+  }
+  if (/head writer/i.test(system)) {
+    if (!idea || idea.includes("[story-fail]")) return null;
+    const scenes = Number(/(\d+) to \d+ scenes/.exec(system)?.[1] ?? 3);
+    return JSON.stringify({
+      title: "Silent Partner",
+      logline: "A founder suspects her partner; the truth is stranger.",
+      premise: `Amina runs a growing juice business in Nairobi. ${idea}`,
+      theme: "Trust is earned in small moments.",
+      setting: { place: "Nairobi, Kilimani and Gikomba", time: "Present day, one week", world: "Busy small-business life" },
+      characters: [
+        { name: "Amina", role: "Founder", want: "Save her company", flaw: "Trusts no one", look: "28, dark skin, short natural hair, green kitenge blazer", voice: "Quick, warm, Sheng when stressed", arc: "Learns to ask for help" },
+        { name: "Otieno", role: "Business partner", want: "Protect Amina", flaw: "Keeps secrets", look: "32, tall, beard, grey shirt, silver watch", voice: "Calm, few words", arc: "Tells the truth" },
+      ],
+      conflict: "Money disappears and the evidence points at Otieno.",
+      progression: [{ beat: "Setup", summary: "The business is thriving." }, { beat: "Crisis", summary: "Money goes missing." }],
+      scenes: Array.from({ length: scenes }, (_, i) => ({
+        title: `Scene ${i + 1}`,
+        beat: i === 0 ? "Setup" : i === scenes - 1 ? "Resolution" : "Rising conflict",
+        summary: `Beat ${i + 1} of the story.`,
+        characters: ["Amina", "Otieno"],
+        action: "Amina checks her phone and frowns.",
+        dialogue: [{ speaker: "Amina", line: "Pesa iko wapi?" }],
+        narration: "",
+        visual: "A small juice bar in Kilimani at dawn, Amina behind the counter holding her phone.",
+        camera: "medium shot, slow push-in",
+        lighting: "soft morning light",
+        audio: "street ambience, blender hum",
+        onScreenText: [],
+        seconds: 10,
+        transition: "cut",
+        emotion: "worry",
+      })),
+      climax: "Otieno reveals the fraud he was hiding her from.",
+      resolution: "They rebuild together.",
+      tagline: "Trust, but check.",
+      blueprint: { look: "Warm, natural Nairobi light", music: "Soft benga guitar", notes: "Keep Amina's blazer in every scene" },
+    });
+  }
+  return null;
+}
+
 function fixtureJson(prompt: string, system: string): string | null {
+  if (/story developer|head writer/i.test(system)) return fixtureStory(prompt, system);
   if (/script writer/i.test(system)) {
     const idea = tagged(prompt, "idea").replace(/\s+/g, " ");
     return idea && !idea.includes("[director-fail]") ? JSON.stringify({ script: fixtureScript(idea, system) }) : null;

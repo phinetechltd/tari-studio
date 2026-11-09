@@ -42,7 +42,8 @@ export type NavIcon =
   | "bell"
   | "profile"
   | "blog"
-  | "setup";
+  | "setup"
+  | "story";
 
 export interface NavItem {
   href: string;
@@ -58,6 +59,7 @@ export const NAV: NavItem[] = [
   // What you make — the daily loop.
   { href: "/app", label: "Home", icon: "home", group: "Create", scope: "tenant" },
   { href: "/content", label: "Studio", icon: "studio", group: "Create", permission: "ai:generate", scope: "tenant", tag: "HOT" },
+  { href: "/app/stories", label: "Stories", icon: "story", group: "Create", permission: "ai:generate", scope: "tenant", tag: "NEW" },
   { href: "/app/assistant", label: "Assistant", icon: "ai", group: "Create", permission: "assistant:use", scope: "tenant", tag: "NEW" },
   { href: "/content/assets", label: "Library", icon: "library", group: "Create", permission: "ai:generate", scope: "tenant" },
   // Where it goes out and gets answered.

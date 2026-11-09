@@ -67,6 +67,8 @@ model Organization {
   brandMemoryNotes   BrandMemoryNote[]
   studioAttachments  StudioAttachment[]
   apiKeys            ApiKey[]
+  stories            Story[]
+  storyScenes        StoryScene[]
 }
 
 /// The licensing gate: a module the tenant has bought. Read on every request,
@@ -147,6 +149,7 @@ model User {
   generationFeedback      GenerationFeedback[]
   brandMemoryNotes        BrandMemoryNote[]        @relation("BrandMemoryNoteAuthor")
   apiKeys                 ApiKey[]
+  stories                 Story[]                  @relation("StoryCreator")
 }
 
 model Membership {
@@ -425,6 +428,7 @@ model Brand {
   automations     Automation[]
   characters      Character[]
   memoryNotes     BrandMemoryNote[]
+  stories         Story[]
 
   @@unique([organizationId, slug])
   @@unique([organizationId, brandNumber])
@@ -1405,6 +1409,7 @@ model StudioThread {
   messages       StudioMessage[]
   assets         GeneratedAsset[]
   attachments    StudioAttachment[]
+  stories        Story[]
 
   @@index([organizationId, archivedAt, updatedAt])
   @@index([orderId])
@@ -2311,4 +2316,70 @@ model ApiKey {
 
   @@index([organizationId])
   @@index([userId])
+}
+
+/// Story Studio (src/server/stories.ts, src/lib/narrative.ts): an idea developed into a storybook.
+/// DIRECTIONS (the worker is writing options) -> CHOOSING -> DEVELOPING -> READY; FAILED says why in `error`.
+model Story {
+  id             String       @id @default(cuid())
+  organizationId String
+  brandId        String?
+  createdById    String
+  title          String
+  idea           String
+  /// Genre keys, the first leads (src/lib/narrative.ts GENRES)
+  genres         String[]
+  structure      String
+  techniques     String[]     @default([])
+  /// Pacing, intensity, chronology, ending, narration, audience, culture
+  controls       Json
+  /// ad | short | short-film | episode
+  format         String
+  /// A LANGUAGES key (src/lib/prompt-recipes.ts)
+  language       String       @default("en-KE")
+  /// Characters from the team's library the story must use
+  characterIds   String[]     @default([])
+  status         String       @default("DIRECTIONS")
+  error          String?
+  /// The options the developer proposed: StoryDirection[]
+  directions     Json?
+  /// Index into directions of the one the person developed
+  chosen         Int?
+  /// The person's note when they chose
+  chosenNote     String?
+  /// The storybook without its scenes (premise, characters, setting, conflict, climax...): StoryBook minus scenes
+  book           Json?
+  /// The Studio project its scenes are produced in
+  threadId       String?
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand          Brand?       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  creator        User         @relation("StoryCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  thread         StudioThread? @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  scenes         StoryScene[]
+
+  @@index([organizationId, archivedAt, updatedAt])
+  @@index([brandId])
+}
+
+/// One scene of a storybook; editable, and produced as one Studio quote and clip.
+model StoryScene {
+  id             String       @id @default(cuid())
+  storyId        String
+  organizationId String
+  position       Int
+  /// The fields of src/lib/narrative.ts StoryScene (title, beat, visual, dialogue, camera...)
+  data           Json
+  /// The Studio quote it was turned into, and the clip generated from it
+  quoteMessageId String?
+  assetId        String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  story          Story        @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, position])
+  @@index([organizationId])
 }

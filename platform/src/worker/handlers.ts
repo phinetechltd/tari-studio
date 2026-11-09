@@ -1,4 +1,5 @@
 import "server-only";
+import { runDevelop, runDirections } from "@/server/stories";
 
 import type { JobRow } from "@/server/jobs";
 import { pruneFinished } from "@/server/jobs";
@@ -91,6 +92,20 @@ export const handlers: Record<string, JobHandler> = {
     const id = (job.payload as { campaignId?: unknown } | null)?.campaignId;
     if (typeof id !== "string") throw new Error(`marketing.send job ${job.id} has no campaignId`);
     await runCampaignJob(id);
+  },
+
+  /** Story Studio: the story directions for a new idea (src/server/stories.ts). */
+  "story.directions": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.directions job ${job.id} has no storyId`);
+    await runDirections(id, job.attempts >= job.maxAttempts);
+  },
+
+  /** Story Studio: develops the chosen direction into the storybook and its scenes. */
+  "story.develop": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.develop job ${job.id} has no storyId`);
+    await runDevelop(id, job.attempts >= job.maxAttempts);
   },
 
   /** Writes a Studio /script into its message (src/server/studio.ts). */

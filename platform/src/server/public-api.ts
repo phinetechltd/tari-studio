@@ -5,7 +5,8 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { ASPECT_RATIOS } from "@/lib/generation-models";
-import { studioChoicesSchema, type StudioChoices } from "@/lib/prompt-recipes";
+import { LANGUAGES, studioChoicesSchema, type StudioChoices } from "@/lib/prompt-recipes";
+import { AUDIENCES, CHRONOLOGY, ENDINGS, GENRES, NARRATION, STORY_FORMATS, storyInputSchema, STRUCTURES, TECHNIQUES } from "@/lib/narrative";
 import { STORY_STYLES } from "@/lib/story-styles";
 import { can, permissionsOf, type Permission, type Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
@@ -20,6 +21,7 @@ import { assetView, creditsFor } from "./generation";
 import { createProduct, listProducts } from "./products";
 import { listChannels, listPosts, schedulePosts } from "./social";
 import { getPricing } from "./pricing-store";
+import { chooseDirection, createStory, getStory, listStories, produceScene, rewriteScene } from "./stories";
 import { createThread, generateFromQuote, listThreads, messageDetail, postMessage, threadDetail, updateQuote, type MessageView } from "./studio";
 import { listForOrganization } from "./templates";
 import { listContacts } from "./whatsapp";
@@ -754,6 +756,129 @@ const getMessageOp = op({
   },
 });
 
+// ── Story Studio ──────────────────────────────────────────────────────────
+
+const listStoryOptionsOp = op({
+  name: "list_story_options",
+  method: "GET",
+  path: "/stories/options",
+  summary: "Story genres, structures, techniques and formats",
+  description: "Everything create_story accepts: genres (combine up to three; the first leads), structures, storytelling techniques (up to four), formats with their length and scene counts, languages and the story controls.",
+  permission: "ai:generate",
+  input: z.object({}),
+  readOnly: true,
+  async run() {
+    const pick = (list: ReadonlyArray<{ key: string; label: string; summary: string }>) => list.map((x) => ({ key: x.key, label: x.label, summary: x.summary }));
+    return {
+      genres: pick(GENRES),
+      structures: STRUCTURES.map((x) => ({ key: x.key, label: x.label, summary: x.summary, beats: x.beats })),
+      techniques: pick(TECHNIQUES),
+      formats: STORY_FORMATS,
+      languages: LANGUAGES.map((l) => ({ key: l.key, label: l.label })),
+      controls: {
+        dials: ["pacing", "emotion", "comedy", "suspense", "complexity", "dialogue"],
+        dialRange: [1, 5],
+        chronology: CHRONOLOGY,
+        ending: ENDINGS,
+        narration: NARRATION,
+        audience: AUDIENCES,
+        culture: "free text, for example Contemporary Kenya",
+      },
+    };
+  },
+});
+
+const createStoryOp = op({
+  name: "create_story",
+  method: "POST",
+  path: "/stories",
+  summary: "Start a story from an idea",
+  description:
+    "Starts Story Studio on an idea. The writer proposes three to five story directions in the background (usually under a minute); poll get_story until status is CHOOSING, then call choose_story_direction. Uses the plan's AI writing allowance, never credits. See list_story_options for the keys.",
+  permission: "ai:generate",
+  input: storyInputSchema,
+  readOnly: false,
+  async run({ principal, request }, input) {
+    const story = await createStory(principal, input, request);
+    return { story: { id: story.id, title: story.title, status: story.status, consoleUrl: `/app/stories/${story.id}` } };
+  },
+});
+
+const listStoriesOp = op({
+  name: "list_stories",
+  method: "GET",
+  path: "/stories",
+  summary: "List stories",
+  description: "The team's stories with their status (DIRECTIONS, CHOOSING, DEVELOPING, READY, FAILED), format, genres and scene count, newest first.",
+  permission: "ai:generate",
+  input: z.object({ q: text(100).optional() }),
+  readOnly: true,
+  async run({ organizationId }, input) {
+    return { stories: await listStories(organizationId, { q: input.q || undefined }) };
+  },
+});
+
+const getStoryOp = op({
+  name: "get_story",
+  method: "GET",
+  path: "/stories/{id}",
+  summary: "Get a story",
+  description:
+    "One story: its directions while CHOOSING; once READY the storybook (premise, characters, setting, conflict, progression, climax, resolution, blueprint) and every scene (what we see, action, dialogue, narration, camera, lighting, sound, seconds, transition, emotion) with its production state, the exact credits of its quote, and the clip once made.",
+  permission: "ai:generate",
+  input: z.object({ id }),
+  readOnly: true,
+  async run({ principal }, input) {
+    return { story: await getStory(principal, input.id) };
+  },
+});
+
+const chooseDirectionOp = op({
+  name: "choose_story_direction",
+  method: "POST",
+  path: "/stories/{id}/develop",
+  summary: "Develop a story direction",
+  description: "Picks one of a story's directions (index from get_story, starting at 0) and has the writer develop it into the full storybook in the background, usually in one to three minutes. Poll get_story until READY. An optional note steers the writer.",
+  permission: "ai:generate",
+  input: z.object({ id, index: z.coerce.number().int().min(0).max(9), note: text(1000).optional() }),
+  readOnly: false,
+  async run({ principal, request }, input) {
+    const story = await chooseDirection(principal, input.id, { index: input.index, note: input.note ?? null }, request);
+    return { story: { id: story.id, status: story.status } };
+  },
+});
+
+const rewriteSceneOp = op({
+  name: "rewrite_story_scene",
+  method: "POST",
+  path: "/stories/{id}/scenes/{sceneId}/rewrite",
+  summary: "Rewrite one scene",
+  description: "Has the writer rewrite one scene as asked (\"make it funnier\", \"add a twist where Otieno lies\"), keeping characters and continuity. Answers with the updated story. Uses the AI writing allowance.",
+  permission: "ai:generate",
+  input: z.object({ id, sceneId: id, change: text(1000).min(3) }),
+  readOnly: false,
+  async run({ principal }, input) {
+    return { story: await rewriteScene(principal, input.id, input.sceneId, input.change) };
+  },
+});
+
+const produceSceneOp = op({
+  name: "produce_story_scene",
+  method: "POST",
+  path: "/stories/{id}/scenes/{sceneId}/produce",
+  summary: "Make a scene into a priced quote",
+  description:
+    "Turns one READY scene into a quote in the story's Studio project; the clip follows the scene word for word. Nothing is charged. Read quote.credits from the returned scene, confirm with the person, then call generate_from_quote with quoteMessageId. Pass again=true for another take of a scene already made.",
+  permission: "ai:generate",
+  input: z.object({ id, sceneId: id, again: z.boolean().optional() }),
+  readOnly: false,
+  async run({ principal }, input) {
+    const r = await produceScene(principal, input.id, input.sceneId, { again: input.again });
+    const scene = r.story.scenes.find((s) => s.id === input.sceneId) ?? null;
+    return { quoteMessageId: r.quoteMessageId, credits: scene?.quote?.credits ?? null, scene };
+  },
+});
+
 // ── the table ─────────────────────────────────────────────────────────────
 
 export const OPERATIONS: readonly Operation[] = [
@@ -786,6 +911,13 @@ export const OPERATIONS: readonly Operation[] = [
   updateQuoteOp,
   generateOp,
   getMessageOp,
+  listStoryOptionsOp,
+  createStoryOp,
+  listStoriesOp,
+  getStoryOp,
+  chooseDirectionOp,
+  rewriteSceneOp,
+  produceSceneOp,
 ] as unknown as readonly Operation[];
 
 export const OPERATION_BY_NAME: ReadonlyMap<string, Operation> = new Map(OPERATIONS.map((o) => [o.name, o]));

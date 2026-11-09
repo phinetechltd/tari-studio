@@ -220,6 +220,51 @@ If a generation fails, its credits go back to your wallet automatically.`,
     ],
   },
   {
+    slug: "story-studio",
+    title: "Story Studio",
+    summary: "Turn an idea into a story, read it as a storybook, then produce it scene by scene.",
+    group: "Make ads",
+    sections: [
+      {
+        heading: "From idea to storybook",
+        body: `Open **Stories** in the menu and press **New story**. Describe your idea in a sentence or two, for example *"A young Kenyan entrepreneur discovers that her business partner is secretly sabotaging her company."*
+
+Then choose the kind of story:
+
+- **Genres**: up to three, and they combine; the first leads. *African comedy* with *mystery* and *social satire* is a real choice.
+- **Structure**: three acts, five acts, hero's journey, a blockbuster beat sheet, mystery investigation, nonlinear, parallel, circular, episodic, anthology, hook to payoff, or documentary.
+- **Techniques** (optional, up to four): small incident to big crisis, nonlinear chronology, delayed revelation, dramatic irony, foreshadowing, reversal, twist, multiple perspectives, moral dilemma, situational comedy and more.
+- **Story controls**: pacing, emotional intensity, comedy, suspense, complexity and dialogue on a dial, plus chronology, ending, narration, audience and the cultural context.
+- **Format**: an ad (15 to 30 seconds), a social short (30 to 90 seconds), a short film (2 to 4 minutes) or an episode (4 to 7 minutes).
+
+Press **Propose story directions**. In about a minute the writer offers three to five different ways to tell the story, each with a logline, hook, turn, ending and why it works. Pick one, add a note if you like, and press **Develop this story**. One to three minutes later you have the storybook.`,
+      },
+      {
+        heading: "Reading the storybook",
+        body: `The storybook reads page by page: the cover, the premise and theme, the characters (what each wants, their flaw, how they look and sound), the world, the conflict and the beats, every scene, the climax and resolution, and the production blueprint.
+
+Each scene is a panel: what the audience sees, the action, the dialogue in speech bubbles, the narration, the camera, lighting, sound, length, the emotion and the transition. The timeline at the top shows every scene at its length; click one to jump to it.
+
+- **Edit** changes a scene's words directly.
+- **Rewrite** asks the writer to change it ("make it funnier", "add a twist"); characters and continuity stay the same.
+- **Save to characters** keeps a story character in your character library, so later ads and stories use the same person.
+- **Choose another direction** develops a different direction instead.`,
+      },
+      {
+        heading: "Producing the scenes",
+        body: `Press **Make this scene** on a scene. It becomes a quote in the story's own Studio project, and the clip follows the scene word for word: what we see, who says what, the narration and the sound. The panel then shows the exact credits; press **Generate** to make the clip. Open the Studio project to change the model or length first.
+
+Each scene is one clip of 4 to 30 seconds, the longest the video models make. Joining the clips into one film, captions and a timeline editor are coming next.
+
+**Costs**: writing directions, storybooks and rewrites uses your plan's monthly AI writing allowance. Only making a scene into video spends credits, and you always see the price first. Failed clips are refunded.`,
+      },
+      {
+        heading: "Originality",
+        body: `The writer learns technique from great storytelling, from the time play of nonlinear thrillers to everyday Kenyan sketch comedy, but every story it writes is original. It never copies the plots, scenes, dialogue or characters of real films, shows or creators, never uses real public figures, and never invents prices or claims about your brand.`,
+      },
+    ],
+  },
+  {
     slug: "african-kontent-models",
     title: "AK1 and AK2: African Kontent models",
     summary: "When to use AK1 or AK2, and how to set the language of speech and on-screen words.",
@@ -536,6 +581,7 @@ claude mcp add --transport http tari-studio https://taristudio.africa/api/mcp --
 
 - **Read**: \`who_am_i\`, \`list_brands\`, \`get_brand\`, \`list_products\`, \`list_characters\`, \`list_templates\`, \`list_campaigns\`, \`list_leads\`, \`list_channels\`, \`list_posts\`, \`list_tasks\`, \`list_assets\`, \`get_asset\`, \`get_credits\`, \`list_models\`.
 - **Make ads**: \`create_studio_project\`, \`describe_ad\` (returns a quote with its credits; takes a \`story\` and \`language\`), \`list_story_styles\` (how a story can be told), \`update_quote\` (length, shape, image or video, model, and the look-and-feel \`choices\`), \`generate_from_quote\` (**spends credits**), \`get_studio_message\` to follow progress, \`get_studio_project\` to read a whole project.
+- **Stories**: \`list_story_options\`, \`create_story\` (returns directions in the background), \`get_story\`, \`list_stories\`, \`choose_story_direction\` (develops the storybook), \`rewrite_story_scene\`, \`produce_story_scene\` (a priced quote you then generate).
 - **Change things**: \`create_brand\`, \`update_brand\`, \`create_product\`, \`create_campaign\`, \`create_task\`, \`schedule_post\` (**publishes to your connected accounts**).
 - **Help**: \`how_to_use\` returns this guide.
 

@@ -2,6 +2,7 @@
 
 import {
   Bell,
+  BookOpenText,
   Building,
   CircleUserRound,
   Clapperboard,
@@ -55,6 +56,7 @@ const COLLAPSED_KEY = "console-sidebar-collapsed";
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
   studio: Clapperboard,
+  story: BookOpenText,
   library: Images,
   campaigns: Megaphone,
   social: Share2,

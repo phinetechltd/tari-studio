@@ -92,6 +92,7 @@ const TOOL_GROUPS: Array<{ name: string; blurb: string; tools: Tool[] }> = [
     name: "Create",
     blurb: "Ads that look, sound and speak like your market.",
     tools: [
+      { title: "Story Studio", body: "Idea to story directions to an illustrated storybook, then every scene made into a clip", icon: BookOpen, accent: "red", tag: "New" },
       { title: "AK1 & AK2 video", body: `African Kontent video models, up to ${VIDEO_MAX_SECONDS} seconds, with sound`, icon: Clapperboard, accent: "gold", tag: "New" },
       { title: "Scripts by the AI director", body: "Type /script for timed scenes, lines and on-screen words you can edit", icon: ScrollText, accent: "clay", tag: "New" },
       { title: "Your photos, clips and audio", body: "Attach them; pictures, edits and references are routed for you", icon: Paperclip, accent: "green", tag: "New" },

@@ -679,6 +679,12 @@ export function parseScriptReply(text: string, seconds?: number | null): VideoSc
   return parsed ? cleanScript(parsed.script ?? parsed, seconds) : null;
 }
 
+/**
+ * Plain answers that are about the request rather than a prompt for it: a refusal, an apology,
+ * a note on the format, or a stand-in. Sent to a video model they would be filmed literally.
+ */
+const NOT_A_PROMPT = /^\s*(\[|(i'?m|i am) (sorry|unable|not able)|i can(no|')t|i cannot|sorry\b|unfortunately\b|as an ai\b|here (is|are)\b|sure\b|certainly\b|okay\b|ok\b)|\bjson\b/i;
+
 /** The "prompt" string of a JSON answer that was cut off before it closed; null when there is no usable one. */
 export function salvagePrompt(text: string): string | null {
   const m = /"prompt"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(stripThinking(text));
@@ -709,7 +715,7 @@ export function parseDirectorReply(text: string, maxChars: number, seconds?: num
   // a plain answer of prompt length (a model that ignored the format) still beats the fallback.
   const cut = !r?.success ? salvagePrompt(text) : null;
   const plain = !parsed && !cut ? stripThinking(text) : "";
-  if (!r?.success && !cut && !(plain.length >= 40 && plain.length <= 4000 && !plain.includes("{"))) return null;
+  if (!r?.success && !cut && !(plain.length >= 40 && plain.length <= 4000 && !plain.includes("{") && !NOT_A_PROMPT.test(plain))) return null;
   let prompt = (r?.success ? r.data.prompt : (cut ?? plain)).replace(/\s+/g, " ").trim();
   // A prompt wrapped whole in quotes is unwrapped; quoted spoken lines at its end are kept.
   if (/^["“]/.test(prompt) && /["”]$/.test(prompt) && !prompt.slice(1, -1).includes('"')) prompt = prompt.slice(1, -1).trim();

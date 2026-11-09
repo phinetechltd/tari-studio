@@ -58,3 +58,19 @@ describe("a reply cut off mid-answer", () => {
     assert.equal(salvagePrompt("no json"), null);
   });
 });
+
+describe("a plain answer that is not a prompt", () => {
+  it("is refused, so the composed prompt is sent instead of a refusal or a stand-in", () => {
+    for (const reply of [
+      "[fixtures] A short answer from the stand-in provider, long enough to pass a length check.",
+      "I'm sorry, but I can't help with creating that particular advertisement for you today.",
+      "Sure! Here is a production-ready prompt for your Nairobi juice bar advert, as requested.",
+      "Unfortunately the brand notes conflict with the idea, so I cannot write this prompt.",
+      "The answer must be JSON, so here it is without the JSON wrapper as you can see clearly.",
+    ]) {
+      assert.equal(parseDirectorReply(reply, 2000), null, reply);
+    }
+    assert.match(parseDirectorReply("A slow push-in on a boda rider at a Nairobi stage at sunrise, warm gold light, 9:16.", 2000)!.prompt, /^A slow push-in/);
+  });
+});
+
