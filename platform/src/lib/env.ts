@@ -94,6 +94,15 @@ const schema = z.object({
   PAYSTACK_SECRET_KEY: z.string().optional(),
   /** pk_live_… / pk_test_… — Paystack's public key, for card fields embedded in our pages */
   PAYSTACK_PUBLIC_KEY: z.string().optional(),
+  /**
+   * Card payments in US dollars through Paystack. Leave "false" until Paystack has
+   * enabled USD on the account (international payments request, 18 Dec 2026):
+   * until then only shillings are charged and dollar prices are shown as a guide.
+   */
+  PAYSTACK_USD_ENABLED: z
+    .string()
+    .transform((v) => v === "1" || v.toLowerCase() === "true")
+    .default("false"),
   /** Image and video generation. "simulator" returns sample media; production refuses it. */
   /**
    * TikTok: Login Kit + Content Posting API (developers.tiktok.com) for posting,

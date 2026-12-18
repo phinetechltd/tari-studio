@@ -69,6 +69,12 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
           <div className="space-y-3">
             {google ? <GoogleButton label="Sign up with Google" /> : null}
             {tiktokOn ? <TiktokButton label="Sign up with TikTok" /> : null}
+            <p className="text-center text-xs text-muted">
+              By continuing with Google or TikTok you confirm you are 18 or over and accept the{" "}
+              <Link href="/terms" className="text-primary hover:underline">terms</Link>,{" "}
+              <Link href="/refunds" className="text-primary hover:underline">refund policy</Link> and{" "}
+              <Link href="/acceptable-use" className="text-primary hover:underline">acceptable use policy</Link>.
+            </p>
           </div>
           <OrDivider />
         </>

@@ -32,7 +32,7 @@ export const PLATFORM_GROUPS: Array<{ id: PlatformGroup; name: string; summary: 
   { id: "paystack", name: "Paystack", summary: "Cards, M-Pesa and Apple Pay on Paystack's checkout, and card renewals for plans." },
   { id: "email", name: "Email (SMTP)", summary: "Invitations, receipts and notification emails, sent through your SMTP account." },
   { id: "google", name: "Google sign-in", summary: "Lets people sign in or sign up with their Google account. Create an OAuth client in Google Cloud and paste its id and secret here." },
-  { id: "sms", name: "SMS (Bonga)", summary: "Urgent notifications by text: failed renewals, plans ending, empty wallets, AI credits." },
+  { id: "sms", name: "SMS (Bonga)", summary: "Urgent notifications by text: failed renewals, plans ending, empty credit balances, AI credits." },
   { id: "tiktok", name: "TikTok", summary: "Post videos and photos to TikTok, and (with TikTok's Business API) answer comments automatically." },
   { id: "pinterest", name: "Pinterest", summary: "Let organisations search their own Pinterest pins and boards for template ideas." },
   { id: "seo", name: "Search engines", summary: "Google Search Console and Bing verification, and the official profiles search engines link to the site." },

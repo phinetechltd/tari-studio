@@ -79,6 +79,7 @@ export type AuditAction =
   | "GENERATION_REQUEST"
   | "GENERATION_READY"
   | "GENERATION_FAILED"
+  | "GENERATION_REFUSED"
   // AI models and the platform's provider credits
   | "AI_MODEL_UPDATE"
   | "AI_CREDITS_TOPUP"

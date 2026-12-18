@@ -290,7 +290,7 @@ export function AutopilotWizard({ options, pricing, start }: { options: WizardOp
             </dl>
             <div className="rounded-xl bg-surface p-3">
               <p className="text-ink">About <strong>{perPost} credits</strong> a post ({formatKES(creditsToCents(pricing, perPost))}), roughly <strong>{monthly} credits</strong> a month.</p>
-              <p className="mt-1 text-muted">If the wallet runs short, Autopilot skips that post and tells you; it never goes into debt.</p>
+              <p className="mt-1 text-muted">If your credits run short, Autopilot skips that post and tells you; it never goes into debt.</p>
             </div>
           </div>
         )}

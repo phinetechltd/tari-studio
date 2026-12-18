@@ -115,7 +115,7 @@ export default async function PricingPage() {
             <div>
               <h2 className="font-poppins text-3xl font-extrabold uppercase tracking-tight">What a credit buys</h2>
               <p className="mt-3 text-muted">
-                One wallet for everything. An image is {pricing.imageCredits} credits and video is {pricing.videoCreditsPerStep} credits per started {pricing.videoStepSeconds} seconds. You see the cost before anything is made, and a failed generation is refunded.
+                One credit balance for everything. Credits have no cash value and are not a wallet or stored value. An image is {pricing.imageCredits} credits and video is {pricing.videoCreditsPerStep} credits per started {pricing.videoStepSeconds} seconds. You see the cost before anything is made, and a failed generation is refunded.
               </p>
             </div>
             <div className="overflow-x-auto rounded-3xl border border-wash/[0.08]">

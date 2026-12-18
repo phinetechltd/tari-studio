@@ -14,6 +14,7 @@ const payBody = z.object({
   plan: z.enum(["BASIC", "PRO", "MAX"]),
   cycle: z.enum(BILLING_CYCLES),
   method: z.enum(["MPESA", "PAYSTACK"]),
+  currency: z.enum(["KES", "USD"]).optional(),
   phone: z.string().trim().max(20).optional(),
   email: z.string().trim().max(254).optional(),
 });

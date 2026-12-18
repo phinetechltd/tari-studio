@@ -856,7 +856,7 @@ export function GenerationCard({
           <div>
             <p className="text-ink/90">This one did not work.</p>
             <p className="mt-1 text-ink/60">{asset.error ?? "The generation failed."}</p>
-            {asset.tokensCharged > 0 && <p className="mt-1 text-xs text-ink/40">Its credits were returned to your wallet.</p>}
+            {asset.tokensCharged > 0 && <p className="mt-1 text-xs text-ink/40">Its credits were returned to your credit balance.</p>}
           </div>
         </div>
       )}

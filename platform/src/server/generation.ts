@@ -17,6 +17,7 @@ import {
   type GenerationMode,
   type ModelFamily,
 } from "@/lib/generation-models";
+import { moderatePrompt } from "@/lib/moderation";
 import { isPaidPlan, PricingError, videoCreditsFor, type Pricing } from "@/lib/pricing";
 import { cleanScript, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
 import type { StartImageRef } from "@/lib/studio-context";
@@ -31,6 +32,7 @@ import { attachGeneratedPicture } from "./picture-attach";
 import { directAssetPrompt } from "./prompt-director";
 import { providerUrlFor } from "./reference-images";
 import { providerUrlsFor, type StoredAttachment } from "./studio-attachments";
+import { labelStoredVideo } from "./ai-label";
 import { saveFromUrl } from "./storage";
 import { refund, spend, wallet } from "./credits";
 import { getPricing } from "./pricing-store";
@@ -145,6 +147,12 @@ export async function requestGeneration(
   const prompt = req.prompt.trim();
   if (prompt.length < 3) throw new ApiError(422, "VALIDATION_FAILED", "Describe what you want in a few words.");
   if (prompt.length > 2000) throw new ApiError(422, "VALIDATION_FAILED", "Keep the prompt under 2,000 characters.");
+  // Acceptable Use and Responsible AI Policy: refused before anything is charged or sent to a model.
+  const verdict = moderatePrompt(prompt, req.script ? JSON.stringify(req.script) : null);
+  if (!verdict.allowed) {
+    await audit({ organizationId: req.organizationId, userId: req.userId, action: "GENERATION_REFUSED", entity: "GeneratedAsset", changes: { category: verdict.category, mode: req.mode } });
+    throw new ApiError(422, "CONTENT_REFUSED", verdict.message!, { category: verdict.category });
+  }
   const pricing = await getPricing();
   const model = await resolveModel(req.mode, req.modelKey);
   const cost = creditsFor(pricing, req.mode, req.seconds, model);
@@ -388,6 +396,13 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
   try {
     // The prompt director rewrites the request once (or the composed prompt is kept); never blocks the generation.
     const prompt = await directAssetPrompt(asset);
+    // The director's rewrite is checked too: a refusal here returns the credits like any other failure.
+    const checked = moderatePrompt(prompt);
+    if (!checked.allowed) {
+      await audit({ organizationId: asset.organizationId, action: "GENERATION_REFUSED", entity: "GeneratedAsset", entityId: asset.id, changes: { category: checked.category, stage: "director" } });
+      await failGeneration(asset.id, `${checked.message} Your credits were returned.`);
+      return;
+    }
 
     // A free slot for this model, and on the platform (src/server/generation-limits.ts). A busy model is
     // not a failure: the job waits in the queue and tries again, for up to QUEUE_WAIT_MS.
@@ -529,6 +544,16 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     return;
   }
 
+  // Every video carries the "Made with AI" label and AI metadata (/acceptable-use#labels).
+  let aiLabelled = false;
+  if (asset.mediaType === "VIDEO" && saved.key.toLowerCase().endsWith(".mp4")) {
+    const size = await labelStoredVideo(saved.key);
+    if (size !== null) {
+      saved = { ...saved, bytes: size };
+      aiLabelled = true;
+    }
+  }
+
   const won = await db.generatedAsset.updateMany({
     where: { id: asset.id, status: "GENERATING" },
     data: {
@@ -538,6 +563,9 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
       mimeType: saved.mimeType,
       fileSizeBytes: saved.bytes,
       readyAt: new Date(),
+      ...(asset.mediaType === "VIDEO"
+        ? { metadata: { ...((asset.metadata ?? {}) as Prisma.JsonObject), aiLabelled } as Prisma.InputJsonObject }
+        : {}),
     },
   });
   if (won.count === 1) {

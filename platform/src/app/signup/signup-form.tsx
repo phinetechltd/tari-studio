@@ -63,7 +63,10 @@ export function SignupForm() {
       <label className="flex items-start gap-3 text-sm text-muted">
         <input type="checkbox" name="acceptTerms" className="mt-1 accent-[rgb(var(--c-primary))]" />
         <span>
-          I have read the{" "}
+          I am 18 or over, and I accept the{" "}
+          <Link href="/terms" target="_blank" className="text-primary hover:underline">terms of service</Link>,{" "}
+          <Link href="/refunds" target="_blank" className="text-primary hover:underline">refund policy</Link> and{" "}
+          <Link href="/acceptable-use" target="_blank" className="text-primary hover:underline">acceptable use and AI policy</Link>. I have read the{" "}
           <Link href="/privacy" target="_blank" className="text-primary hover:underline">privacy policy</Link> and{" "}
           <Link href="/cookies" target="_blank" className="text-primary hover:underline">cookie policy</Link>.
         </span>

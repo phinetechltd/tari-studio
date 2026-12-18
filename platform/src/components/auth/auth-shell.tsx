@@ -29,6 +29,14 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
         </div>
         {footer ? <div className="mt-6 text-center text-sm text-muted">{footer}</div> : null}
         <p className="mt-6 text-center text-xs text-muted">
+          <Link href="/terms" className="hover:text-ink hover:underline">
+            Terms
+          </Link>{" "}
+          ·{" "}
+          <Link href="/refunds" className="hover:text-ink hover:underline">
+            Refunds
+          </Link>{" "}
+          ·{" "}
           <Link href="/privacy" className="hover:text-ink hover:underline">
             Privacy
           </Link>{" "}

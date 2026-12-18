@@ -37,7 +37,7 @@ export function PromptBar({ tokens }: { tokens: { credits: number; unmetered: bo
           className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-muted focus:outline-none"
         />
         {tokens ? (
-          <span className="pill-gradient hidden h-8 text-sm sm:inline-flex" title="Credits in your wallet">
+          <span className="pill-gradient hidden h-8 text-sm sm:inline-flex" title="Your credit balance">
             <Sparkles className="h-3.5 w-3.5" aria-hidden />
             {tokens.unmetered ? "∞" : tokens.credits.toLocaleString("en-KE")}
           </span>

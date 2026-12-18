@@ -1365,6 +1365,8 @@ model Subscription {
   /// What the customer agreed to when they bought or last changed the plan:
   /// renewals charge this and grant this, whatever the admin's price list says now
   priceCents            Int          @default(0)
+  /// KES or USD: the currency priceCents is in, and the one renewals charge
+  currency              String       @default("KES")
   creditsPerMonth       Int          @default(0)
   /// Yearly plans grant their credits month by month; when the next grant is due
   nextGrantAt           DateTime?

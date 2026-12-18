@@ -117,7 +117,7 @@ const TOOL_GROUPS: Array<{ name: string; blurb: string; tools: Tool[] }> = [
     tools: [
       { title: "Brand memory", body: "Thumbs up or down teaches the Studio your brand; read and edit what it learned", icon: Brain, accent: "green" },
       { title: "AI assistant", body: "Fill in brands from a photo, set up products and prepare prompts", icon: Bot, accent: "gold" },
-      { title: "One credit wallet", body: "Quotes before every generation; pay by M-Pesa or card", icon: Coins, accent: "clay" },
+      { title: "One credit balance", body: "Quotes before every generation; pay by M-Pesa or card", icon: Coins, accent: "clay" },
       { title: "Help & guides", body: "Step-by-step docs with screenshots, and a blog of tips", icon: BookOpen, accent: "red" },
       { title: "Works with Claude & your software", body: "An MCP server for AI assistants and a REST API, with keys you control", icon: Plug, accent: "gold", tag: "New" },
     ],

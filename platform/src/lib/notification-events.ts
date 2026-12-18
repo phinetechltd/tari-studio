@@ -62,6 +62,15 @@ export const EVENTS = [
     defaults: on(true, true),
   },
   {
+    key: "plan.renewing",
+    label: "Yearly plan renewing",
+    description: "Seven days before a yearly plan renews itself on the saved card, with the date and amount.",
+    group: "Billing",
+    audience: "owners",
+    essential: true,
+    defaults: on(true, false),
+  },
+  {
     key: "plan.ending",
     label: "Plan ending soon",
     description: "Three days before a plan that does not renew itself ends.",
@@ -73,7 +82,7 @@ export const EVENTS = [
   {
     key: "plan.ended",
     label: "Plan ended",
-    description: "A plan ended; credits stay in the wallet.",
+    description: "A plan ended; credits stay in the balance.",
     group: "Billing",
     audience: "owners",
     essential: true,
@@ -82,7 +91,7 @@ export const EVENTS = [
   {
     key: "credits.empty",
     label: "Credits used up",
-    description: "The wallet no longer covers an image.",
+    description: "The credit balance no longer covers an image.",
     group: "Billing",
     audience: "owners",
     essential: true,

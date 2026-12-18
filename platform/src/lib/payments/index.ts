@@ -28,6 +28,11 @@ export function paystackAvailable(): boolean {
  * production is still pointed at the simulator. With it off, M-Pesa is still one of the
  * ways to pay on Paystack's page.
  */
+/** Dollar card payments: Paystack is available and USD has been switched on for the account. */
+export function usdCheckoutAvailable(): boolean {
+  return paystackAvailable() && env().PAYSTACK_USD_ENABLED;
+}
+
 export function mpesaAvailable(): boolean {
   const name = configuredProviderName("PAYMENT");
   if (name === "off") return false;

@@ -154,7 +154,7 @@ export const HOW_IT_WORKS = [
 export const faqFor = (p: Pricing) => [
   {
     q: "What is a credit?",
-    a: `Everything in the Studio is paid with credits from one wallet. An image is ${p.imageCredits} credits; video is ${p.videoCreditsPerStep} credits per started ${p.videoStepSeconds} seconds, so a 10-second clip is ${videoCreditsFor(p, 10)} credits. Credits never expire.`,
+    a: `Everything in the Studio is paid with credits from one balance. An image is ${p.imageCredits} credits; video is ${p.videoCreditsPerStep} credits per started ${p.videoStepSeconds} seconds, so a 10-second clip is ${videoCreditsFor(p, 10)} credits. Credits never expire.`,
   },
   {
     q: "How do I pay?",
@@ -166,7 +166,7 @@ export const faqFor = (p: Pricing) => [
   },
   {
     q: "What happens to my credits if my plan ends?",
-    a: "They stay in your wallet. A plan ending only stops new monthly credits; you can keep using what you have or top up.",
+    a: "They stay in your credit balance. A plan ending only stops new monthly credits; you can keep using what you have or top up.",
   },
   {
     q: "Can you make it for me?",

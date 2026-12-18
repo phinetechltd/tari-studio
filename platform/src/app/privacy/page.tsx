@@ -3,11 +3,11 @@ import type { Metadata } from "next";
 import { pageMetadata } from "@/lib/seo";
 
 import { LegalPage, Section } from "@/components/legal/legal-page";
-import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, SUPPORT_EMAIL } from "@/lib/brand";
+import { BUILDER_NAME, OPERATOR_ADDRESS, OPERATOR_NAME, OPERATOR_REG_NO, OPERATOR_URL, PRODUCT_NAME, SUPPORT_EMAIL, SUPPORT_PHONE } from "@/lib/brand";
 
 export const metadata: Metadata = pageMetadata({
   title: "Privacy policy",
-  description: `How ${PRODUCT_NAME}, managed by ${OPERATOR_NAME}, collects, uses and protects personal data under the Kenya Data Protection Act, 2019.`,
+  description: `How ${PRODUCT_NAME}, sold and operated by ${OPERATOR_NAME}, collects, uses and protects personal data under the Kenya Data Protection Act, 2019.`,
   path: "/privacy",
   siteName: PRODUCT_NAME,
 });
@@ -21,14 +21,14 @@ export const dynamic = "force-static";
  */
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy policy" updated="11 October 2026">
+    <LegalPage title="Privacy policy" updated="18 December 2026">
       <p>
-        {PRODUCT_NAME} (&ldquo;we&rdquo;, &ldquo;the service&rdquo;) is managed by{" "}
+        {PRODUCT_NAME} (&ldquo;we&rdquo;, &ldquo;the service&rdquo;) is sold and operated by{" "}
         <a href={OPERATOR_URL} target="_blank" rel="noopener noreferrer">
           {OPERATOR_NAME}
         </a>
-        , a company in Kenya. This policy explains what personal data we handle, why, who we share it with, how long we keep it, how we protect it and the rights you have. We
-        follow the Kenya Data Protection Act, 2019 (the &ldquo;Act&rdquo;) and its regulations.
+        , a company incorporated in Kenya (Registration No. {OPERATOR_REG_NO}, {OPERATOR_ADDRESS}). This policy explains what personal data we handle, why, who we share it with, how long we keep it, how we protect it and the rights you have. We
+        follow the Kenya Data Protection Act, 2019 (the &ldquo;Act&rdquo;) and its regulations and, for people in the United Kingdom and the European Union, the GDPR.
       </p>
 
       <Section title="Who is responsible">
@@ -81,6 +81,14 @@ export default function PrivacyPage() {
         </p>
       </Section>
 
+      <Section title="Sensitive personal data">
+        <p>
+          Under the Act, data revealing a person&apos;s race or ethnic origin, health or biometric data is sensitive personal data. We do not ask you for it. Pictures, video
+          and voice recordings of people can reveal it, so we process them only to make the content your team asks for, only from teams that have confirmed they have the
+          consent of the people shown, never to identify anyone, and never to train AI models unless you separately agree in writing.
+        </p>
+      </Section>
+
       <Section title="Why we use it, and on what basis">
         <ul>
           <li>To create your account, sign you in and keep it secure, including one-time codes and recovery by email or SMS (performing our contract with you; our legitimate interest in security).</li>
@@ -109,7 +117,7 @@ export default function PrivacyPage() {
           <li>Meta (Facebook, Instagram, WhatsApp), TikTok and Pinterest, only for the accounts you connect and the posts you publish.</li>
           <li>Bonga SMS and our email provider, to send one-time codes and notifications.</li>
           <li>Google and TikTok, if you choose to sign in with them.</li>
-          <li>Our hosting provider, which stores the database, uploaded files and backups.</li>
+          <li>{BUILDER_NAME}, which builds and runs the platform for us, and our hosting provider, which stores the database, uploaded files and backups.</li>
         </ul>
         <p>We do not sell personal data or share it for advertising. We disclose it to authorities only when the law requires it.</p>
       </Section>
@@ -156,9 +164,10 @@ export default function PrivacyPage() {
           <li>withdraw consent where processing is based on it.</li>
         </ul>
         <p>
-          Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> (our data protection contact). We may ask you to confirm who you are, and we answer within the time
-          the law allows. If the request is about data your team holds about you, we pass it to the team, which decides as controller. You may also complain to the Office of the
-          Data Protection Commissioner of Kenya (
+          Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> (our data protection contact) with the subject &ldquo;Privacy request&rdquo;. We acknowledge
+          within 2 business days, may ask you to confirm who you are, and complete the request within 7 days; if it is complex we tell you why within that time and finish
+          within 30 days. There is no charge. If the request is about data your team holds about you, we pass it to the team, which decides as controller. You may also complain to the Office of the
+          Data Protection Commissioner of Kenya or, in the UK or EU, your local data protection authority (Kenya: 
           <a href="https://www.odpc.go.ke" target="_blank" rel="noopener noreferrer">
             odpc.go.ke
           </a>
@@ -173,15 +182,15 @@ export default function PrivacyPage() {
       </Section>
 
       <Section title="Children">
-        <p>The service is for businesses and is not directed at children under 18. We do not knowingly collect their data as users of the service.</p>
+        <p>Account holders must be 18 or over. The service is not directed at children and we do not knowingly collect their data as users. Content showing a child needs the written consent of a parent or guardian (see the <a href="/acceptable-use">acceptable use policy</a>).</p>
       </Section>
 
       <Section title="Changes and contact">
         <p>
           We will update this page when our practices change and show the date above. Questions:{" "}
-          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>, {OPERATOR_NAME},{" "}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>, {SUPPORT_PHONE}, {OPERATOR_NAME},{" "}
           <a href={OPERATOR_URL} target="_blank" rel="noopener noreferrer">
-            phinetech.co.ke
+            tari.africa
           </a>
           .
         </p>

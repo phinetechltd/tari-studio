@@ -189,3 +189,20 @@ describe("pricing: every length, count and rate stays whole and monotonic", () =
     }
   });
 });
+
+describe("US dollar prices", () => {
+  it("are the shilling prices at the stored rate, rounded up to a whole dollar", async () => {
+    const { usdCentsFromKes } = await import("./pricing");
+    assert.equal(usdCentsFromKes(155_000, 130), 1200); // KES 1,550 -> 11.92 -> $12
+    assert.equal(usdCentsFromKes(130_000, 130), 1000); // exactly $10
+    assert.equal(usdCentsFromKes(0, 130), 0);
+  });
+  it("follow the plans and packs, and planPriceCents picks the currency", async () => {
+    const { DEFAULT_PRICING, planPriceCents, packPriceCents } = await import("./pricing");
+    const basic = DEFAULT_PRICING.plans.BASIC;
+    assert.equal(planPriceCents(DEFAULT_PRICING, "BASIC", "MONTHLY", "USD"), basic.monthlyUsdCents);
+    assert.equal(basic.annualUsdCents, basic.annualPerMonthUsdCents * 12);
+    assert.equal(planPriceCents(DEFAULT_PRICING, "BASIC", "MONTHLY"), basic.monthlyCents);
+    for (const pack of DEFAULT_PRICING.packs) assert.equal(packPriceCents(pack, "USD") % 100, 0);
+  });
+});

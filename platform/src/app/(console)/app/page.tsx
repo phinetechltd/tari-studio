@@ -197,7 +197,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <StatCard
             label="Credits"
             value={tokens.unmetered ? "Unmetered" : tokens.credits.toLocaleString("en-KE")}
-            hint={tokens.unmetered ? "Your plan is not charged" : "in your wallet"}
+            hint={tokens.unmetered ? "Your plan is not charged" : "in your credit balance"}
             href="/content"
           />
         ) : null}

@@ -50,8 +50,21 @@ export const PRODUCT_LOGO = {
 export const PARENT_NAME = "Tari Africa";
 export const PARENT_LOGO = { src: "/brand/tari-africa-logo.svg", width: 1084, height: 542 } as const;
 
-/** The company that operates the platform (shown in the footer and the legal pages). */
-export const OPERATOR_NAME = "PhineTech Ltd";
-export const OPERATOR_URL = "https://phinetech.co.ke/";
-/** Where people write for help and data requests. */
-export const SUPPORT_EMAIL = "phinetechltd@gmail.com";
+/**
+ * The company that sells and operates the platform: the merchant of record named
+ * at checkout, in the footer and in the legal pages (Paystack international
+ * payments letter, 18 Dec 2026). Keep these in step with tari.africa/terms.
+ */
+export const OPERATOR_NAME = "Tari Africa Platforms Limited";
+export const OPERATOR_SHORT_NAME = "Tari Africa";
+export const OPERATOR_URL = "https://tari.africa/";
+export const OPERATOR_REG_NO = "PVT-5JUEV6KG";
+export const OPERATOR_ADDRESS = "Ramco Court, Mombasa Road, Nairobi, Kenya";
+/** Where people write for help, refunds and data requests. */
+export const SUPPORT_EMAIL = "hello@tari.africa";
+export const SUPPORT_PHONE = "+254 758 424 283";
+export const SUPPORT_PHONE_HREF = "tel:+254758424283";
+
+/** The company that builds and hosts the platform for the operator. */
+export const BUILDER_NAME = "Phine Tech Ltd";
+export const BUILDER_URL = "https://phinetech.co.ke/";

@@ -313,7 +313,7 @@ function TokenPill({ tokens, canBuy }: { tokens: NonNullable<SidebarProps["token
       title={
         tokens.unmetered
           ? "Your organisation's plan is not charged credits."
-          : `${tokens.credits} credits in your wallet.${canBuy ? " Top up or change plan in Billing." : ""}`
+          : `${tokens.credits} credits in your balance.${canBuy ? " Top up or change plan in Billing." : ""}`
       }
     >
       <Sparkles className="h-3.5 w-3.5" aria-hidden />

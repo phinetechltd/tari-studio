@@ -507,7 +507,7 @@ export async function runAutopilot(autopilotId: string, slot: string, manual = f
     }
   }
   const w = await wallet(org);
-  if (!w.unmetered && w.credits < cost) return skip(run.id, who, `Not enough credits: this post needs ${cost} and the wallet has ${w.credits}. Top up to keep Autopilot going.`);
+  if (!w.unmetered && w.credits < cost) return skip(run.id, who, `Not enough credits: this post needs ${cost} and the balance has ${w.credits}. Top up to keep Autopilot going.`);
 
   // Build the request exactly as the Studio would.
   const brandName = a.brand.name;

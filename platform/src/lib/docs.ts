@@ -515,7 +515,7 @@ The assistant never saves anything on its own: when it wants to change something
   {
     slug: "credits-and-billing",
     title: "Credits, plans and billing",
-    summary: "One wallet pays for everything; see the cost before you spend.",
+    summary: "One credit balance pays for everything; see the cost before you spend.",
     group: "Your account",
     sections: [
       {
