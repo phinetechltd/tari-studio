@@ -1,6 +1,6 @@
 /**
  * Terms of Service, Refund and Cancellation Policy, and Acceptable Use and
- * Responsible AI Policy for Tari Studio. The same rules as tari.africa/terms,
+ * Responsible AI Policy for the Studio. The same rules as tari.africa/terms,
  * /refunds and /acceptable-use (Tari Africa site, src/data/legal.js), scoped to
  * the Studio. They state what the code does: keep them in step with
  * src/lib/pricing.ts, src/server/subscriptions.ts, src/lib/moderation.ts and the

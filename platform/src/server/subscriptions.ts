@@ -105,7 +105,7 @@ export async function getSubscription(organizationId: string): Promise<Subscript
   return subscriptionView(await db.subscription.findUnique({ where: { organizationId } }));
 }
 
-export function paymentMethods(): { paystack: boolean; mpesa: boolean } {
+export function paymentMethods(): { paystack: boolean; mpesa: boolean; usd: boolean } {
   return { paystack: paystackAvailable(), mpesa: mpesaAvailable(), usd: usdCheckoutAvailable() };
 }
 
