@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { BrandLogo } from "@/components/brand-logo";
+import { ParentBadge } from "@/components/parent-badge";
 import { ThemeToggle } from "@/components/shell-controls";
 import { PRODUCT_NAME, PRODUCT_TAGLINE } from "@/lib/brand";
 
@@ -18,6 +19,9 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
           <BrandLogo tone="afro" variant="stacked" height={96} priority />
           <span className="max-w-xs text-sm text-muted">{PRODUCT_TAGLINE}</span>
         </Link>
+        <div className="-mt-4 mb-8 flex justify-center">
+          <ParentBadge />
+        </div>
         <div className="glass rounded-2xl p-6 sm:p-7">
           <h1 className="text-lg font-semibold">{title}</h1>
           {subtitle ? <p className="mt-1 text-sm text-muted">{subtitle}</p> : null}

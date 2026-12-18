@@ -46,6 +46,10 @@ export const PRODUCT_LOGO = {
   stacked: { src: "/brand/tari-studio-logo.png", width: 766, height: 889 },
 } as const;
 
+/** The group the product belongs to: its logo is shown as "A Tari Africa product" on the public and sign-in pages. */
+export const PARENT_NAME = "Tari Africa";
+export const PARENT_LOGO = { src: "/brand/tari-africa-logo.svg", width: 1084, height: 542 } as const;
+
 /** The company that operates the platform (shown in the footer and the legal pages). */
 export const OPERATOR_NAME = "PhineTech Ltd";
 export const OPERATOR_URL = "https://phinetech.co.ke/";
