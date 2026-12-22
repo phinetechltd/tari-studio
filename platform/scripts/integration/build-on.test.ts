@@ -16,7 +16,7 @@ import { grantCredits, wallet } from "@/server/credits";
 import { assetView, pollGeneration, submitGeneration } from "@/server/generation";
 import { unavailableModes } from "@/server/higgsfield";
 import { chooseDirection, createScenePicture, createStory, getStory, produceScene, runDevelop, runDirections } from "@/server/stories";
-import { createThread, deriveQuote, generateFromQuote, postMessage, threadDetail, type QuoteMeta } from "@/server/studio";
+import { createThread, deriveQuote, generateFromQuote, postMessage, threadDetail, updateQuote, type QuoteMeta } from "@/server/studio";
 
 import { addMember, makeOrg, makeUser, rejection } from "./_helpers";
 
@@ -107,6 +107,40 @@ describe("building on results, assistant hand-offs, scene and brand pictures", (
     // The wrong kind of result is refused in words.
     const wrong = await rejection(() => deriveQuote(t.org.id, t.user.id, clip.id, "animate"));
     assert.ok(wrong instanceof ApiError && /finished image/.test(wrong.message));
+  });
+
+  it("carries the project's earlier media when the words point back, and removes one with a click", async () => {
+    const t = await tenant();
+    const thread = await createThread(t.org.id, t.user.id);
+    const [, q] = await postMessage(t.org.id, thread.id, "/image a woman in a yellow raincoat selling chai", { context: { startImage: null } });
+    const img = await generate(t, q!.id);
+
+    const [, back] = await postMessage(t.org.id, thread.id, "/image the same woman, now at a matatu stage");
+    const meta = back!.meta as QuoteMeta;
+    assert.equal(meta.attachments?.length, 1);
+    assert.equal(meta.attachments![0]!.fromProject, true);
+    assert.equal(meta.attachments![0]!.kind, "IMAGE");
+    assert.equal(meta.mode, "image-edit", "a picture made from the earlier one");
+    assert.match(meta.refsNote ?? "", /You said “the same woman”, so the latest picture from this project goes with it/);
+    const copy = await db.studioAttachment.findUniqueOrThrow({ where: { id: meta.attachments![0]!.id } });
+    assert.ok(copy.storageKey.includes(`ref-${img.id}`), "the earlier result, copied into the project once");
+
+    // Asking again reuses the same copy.
+    const [, again] = await postMessage(t.org.id, thread.id, "/image that woman again, smiling");
+    assert.equal((again!.meta as QuoteMeta).attachments![0]!.id, copy.id);
+
+    // One click takes it off: the quote goes back to a picture from words.
+    const removed = await updateQuote(t.org.id, back!.id, { removeAttachment: copy.id });
+    assert.equal(removed.meta?.attachments?.length, 0);
+    assert.equal(removed.meta?.mode, "image");
+    assert.equal(removed.meta?.refsNote, null);
+
+    const made = await generate(t, again!.id);
+    assert.equal(made.status, "READY", made.error ?? "");
+
+    // Plain words carry nothing.
+    const [, plain] = await postMessage(t.org.id, thread.id, "/image a matatu at dawn");
+    assert.equal((plain!.meta as QuoteMeta).attachments, undefined);
   });
 
   it("refuses extend and video edit on a BytePlus model without clips, with a plain message, before anything is charged", async () => {

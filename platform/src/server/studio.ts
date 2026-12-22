@@ -12,6 +12,7 @@ import { startImageThumb, type QuoteUsing, type StartImageRef } from "@/lib/stud
 import { DEFAULT_SCRIPT_SECONDS, DEFAULT_VIDEO_SECONDS, interpret, type Intent } from "@/lib/studio-intent";
 import { countAttachments, filesForMode, routeMode, type AttachmentKind } from "@/lib/studio-routing";
 import { BUILD_ON, buildOnPrompt, type BuildOnAction } from "@/lib/build-on";
+import { pickSessionRefs, refsWanted, type RefKind } from "@/lib/session-refs";
 import type { StudioRequest } from "@/lib/studio-request";
 
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
@@ -25,6 +26,7 @@ import { promptMetaOf, writeScript } from "./prompt-director";
 import { defaultStartImage, storageKeyFor } from "./reference-images";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
+import { copyStored } from "./storage";
 import { attachmentsFor, storedAttachment, type StoredAttachment } from "./studio-attachments";
 import { templateContext } from "./templates";
 
@@ -67,6 +69,8 @@ export interface QuoteMeta extends Intent {
   attachments?: QuoteAttachment[];
   /** How the attachments changed the kind of generation, in a sentence */
   routeNote?: string | null;
+  /** Earlier media from this project the words pointed back to ("the same woman"), in a sentence */
+  refsNote?: string | null;
   /** When the model takes fewer files than were attached, which are sent */
   fitNote?: string | null;
   /** The script the person approved (from /script): the video follows it */
@@ -81,6 +85,68 @@ export interface QuoteAttachment {
   kind: AttachmentKind;
   name: string;
   durationSeconds: number | null;
+  /** Picked from this project's earlier media because the words pointed back (src/lib/session-refs.ts) */
+  fromProject?: boolean;
+}
+
+/**
+ * The earlier media a request's words point back to ("the same woman", "the last video",
+ * "continue it"): the project's attached files and finished results, most recent first. A
+ * result is copied in as one of the project's files (once), so it is sent, shown and removed
+ * like any attached file. Null when the words do not point back or nothing matches.
+ */
+async function sessionReferences(organizationId: string, thread: { id: string; createdById: string }, words: string): Promise<{ attachments: QuoteAttachment[]; note: string } | null> {
+  const wanted = refsWanted(words);
+  if (!wanted) return null;
+  const copyStem = (assetId: string) => `studio/${organizationId}/${thread.id}/ref-${assetId}`;
+  const [rows, assets] = await Promise.all([
+    db.studioAttachment.findMany({ where: { organizationId, threadId: thread.id, kind: { in: wanted.kinds } }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.generatedAsset.findMany({
+      where: { organizationId, threadId: thread.id, status: "READY", archivedAt: null, storageKey: { not: null }, mediaType: { in: wanted.kinds.filter((k): k is "IMAGE" | "VIDEO" => k !== "AUDIO") } },
+      orderBy: { readyAt: "desc" },
+      take: 30,
+    }),
+  ]);
+  // A result copied in earlier is the result itself: it is a candidate once, as the result.
+  const own = rows.filter((r) => !r.storageKey.includes("/ref-"));
+  const candidates = [
+    ...own.map((r) => ({ ref: `attachment:${r.id}`, kind: r.kind as RefKind, createdAt: r.createdAt, durationSeconds: r.durationSeconds })),
+    ...assets.map((a) => ({ ref: `asset:${a.id}`, kind: a.mediaType as RefKind, createdAt: a.readyAt ?? a.createdAt, durationSeconds: a.durationSeconds })),
+  ];
+  const picked = pickSessionRefs(candidates, wanted);
+  if (picked.length === 0) return null;
+  const out: QuoteAttachment[] = [];
+  for (const p of picked) {
+    const [source, id] = p.ref.split(":") as ["attachment" | "asset", string];
+    let row = source === "attachment" ? own.find((r) => r.id === id)! : rows.find((r) => r.storageKey.startsWith(copyStem(id)));
+    if (!row && source === "asset") {
+      const asset = assets.find((a) => a.id === id)!;
+      const saved = await copyStored(asset.storageKey!, copyStem(asset.id));
+      row = await db.studioAttachment.create({
+        data: {
+          organizationId,
+          threadId: thread.id,
+          createdById: thread.createdById,
+          kind: asset.mediaType,
+          name: asset.mediaType === "IMAGE" ? "Earlier picture" : "Earlier video",
+          storageKey: saved.key,
+          mimeType: saved.mimeType,
+          bytes: saved.bytes,
+          durationSeconds: asset.mediaType === "VIDEO" ? (asset.durationSeconds ?? null) : null,
+        },
+      });
+    }
+    if (row) out.push({ id: row.id, kind: row.kind as AttachmentKind, name: row.name, durationSeconds: row.durationSeconds, fromProject: true });
+  }
+  const what = (["IMAGE", "VIDEO", "AUDIO"] as const)
+    .map((k) => {
+      const n = out.filter((a) => a.kind === k).length;
+      const word = k === "IMAGE" ? "picture" : k === "VIDEO" ? "clip" : "sound";
+      return n ? `${n === 1 ? "the latest" : n} ${word}${n === 1 ? "" : "s"}` : null;
+    })
+    .filter(Boolean)
+    .join(" and ");
+  return { attachments: out, note: `You said “${wanted.phrase}”, so ${what} from this project ${out.length === 1 ? "goes" : "go"} with it. Remove any you do not want.` };
 }
 
 /** A SCRIPT message's meta: the script, and what the video made from it will use. */
@@ -514,6 +580,16 @@ export async function postMessage(
       }".`,
     };
   } else {
+    // No files attached, but the words point back ("the same woman", "the last video"): the project's earlier media come along.
+    let refsNote: string | null = null;
+    // A PDF brief alone is not media, so it does not stop the project's earlier media from coming along.
+    if (!attachments.some((a) => (a.kind as string) !== "DOCUMENT") && !MODES[meta.mode].source) {
+      const earlier = await sessionReferences(organizationId, thread, trimmed);
+      if (earlier) {
+        attachments.push(...earlier.attachments);
+        refsNote = earlier.note;
+      }
+    }
     // Attached files decide the kind of generation: a picture from pictures, a clip edited, a picture animated…
     const routed = await routeFor(meta.mode, attachments, meta.prompt);
     meta.mode = routed.mode;
@@ -557,6 +633,7 @@ export async function postMessage(
       ...(fromFiles ? { startImage: null } : {}),
       ...(choices ? { choices } : {}),
       ...(attachments.length ? { attachments, routeNote: routed.reason } : {}),
+      ...(refsNote ? { refsNote } : {}),
     };
     base.using = await describeContext(organizationId, base);
     const model = await quoteModel(base);
@@ -599,7 +676,7 @@ export async function postMessage(
 export async function updateQuote(
   organizationId: string,
   messageId: string,
-  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string; choices?: StudioChoices },
+  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string; choices?: StudioChoices; removeAttachment?: string },
 ): Promise<MessageView> {
   // One edit at a time per quote: two quick changes (a style, then a platform) must both survive.
   return db.$transaction(async (tx) => {
@@ -607,6 +684,21 @@ export async function updateQuote(
     const m = await tx.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "QUOTE", assetId: null } });
     if (!m) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
     let meta = { ...(m.meta as unknown as QuoteMeta) };
+
+    if (patch.removeAttachment) {
+      // One click takes a file off the quote; the kind of generation follows what is left.
+      const before = meta.attachments ?? [];
+      const left = before.filter((a) => a.id !== patch.removeAttachment);
+      if (left.length === before.length) throw new ApiError(422, "VALIDATION_FAILED", "That file is not on this quote.");
+      const base: GenerationMode = MODES[meta.mode].media === "IMAGE" ? "image" : "video";
+      const routed = left.length ? await routeFor(base, left, meta.prompt) : { mode: base, reason: null };
+      meta.attachments = left;
+      meta.mode = routed.mode;
+      meta.routeNote = routed.reason;
+      if (!left.some((a) => a.fromProject)) meta.refsNote = null;
+      meta.seconds = routed.mode === "edit" ? editSeconds(left) : MODES[routed.mode].media === "VIDEO" ? (meta.seconds ?? DEFAULT_SECONDS) : null;
+      meta.modelKey = null;
+    }
 
     if (patch.mode && meta.attachments?.length && MODES[patch.mode].media !== MODES[meta.mode].media) {
       // With files attached, Image or Video picks the kind of generation the files call for.

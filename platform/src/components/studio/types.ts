@@ -61,6 +61,8 @@ export interface QuoteMeta {
   attachments?: AttachedFile[];
   /** How the attachments changed the kind of generation */
   routeNote?: string | null;
+  /** Earlier media from this project the words pointed back to, in a sentence */
+  refsNote?: string | null;
   /** When the model takes fewer files than were attached */
   fitNote?: string | null;
   /** The script the video follows (from /script) */

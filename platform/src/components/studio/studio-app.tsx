@@ -304,7 +304,7 @@ export function StudioApp({
     appendMessages([r.data!]);
   };
 
-  const patchQuote = async (id: string, patch: Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices }) => {
+  const patchQuote = async (id: string, patch: Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices; removeAttachment?: string }) => {
     const r = await callApi<MessageView>(`/api/studio/messages/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
     if (r.error) setError(r.error);
     else replaceMessage(r.data!);

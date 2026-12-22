@@ -30,7 +30,7 @@ export function AttachmentChips({ files, onRemove, className }: { files: Attache
             <img src={f.url ?? `/api/studio/attachments/${f.id}`} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
           ) : (
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-wash/10" aria-hidden>
-              {f.kind === "VIDEO" ? <Film className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
+              {f.kind === "VIDEO" ? <Film className="h-3.5 w-3.5" /> : (f.kind as string) === "DOCUMENT" ? <FileText className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
             </span>
           )}
           <span className="min-w-0 truncate">{f.name}</span>
@@ -93,7 +93,7 @@ const MODE_LABEL: Record<QuoteMeta["mode"], string> = {
   extend: "Extend clip",
 };
 
-type QuotePatch = Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices };
+type QuotePatch = Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices; removeAttachment?: string };
 
 const selectClass = "mt-1 min-h-[36px] w-full rounded-lg border border-wash/10 bg-wash/[0.06] px-2 text-sm text-ink";
 
@@ -297,9 +297,11 @@ export function QuoteCard({
       ) : (
         meta.mode !== "image" && meta.mode !== "video" && <p className="mt-1 text-xs font-medium text-primary">{MODE_LABEL[meta.mode]}</p>
       )}
-      {meta.attachments?.length ? <AttachmentChips files={meta.attachments} className="mt-3" /> : null}
-      {(meta.routeNote || meta.fitNote) && (
-        <p className="mt-2 text-xs text-ink/50">{[meta.routeNote, meta.fitNote].filter(Boolean).join(" ")}</p>
+      {meta.attachments?.length ? (
+        <AttachmentChips files={meta.attachments} className="mt-3" onRemove={busy ? undefined : (id) => void run(() => onPatch({ removeAttachment: id }))} />
+      ) : null}
+      {(meta.refsNote || meta.routeNote || meta.fitNote) && (
+        <p className="mt-2 text-xs text-ink/50">{[meta.refsNote, meta.routeNote, meta.fitNote].filter(Boolean).join(" ")}</p>
       )}
       {meta.script && (
         <details className="mt-3 rounded-lg border border-wash/[0.08] bg-wash/[0.02] p-2.5">

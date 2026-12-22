@@ -20,6 +20,8 @@ const patch = z.object({
   modelKey: z.string().min(1).max(60).optional(),
   /** Style, shot, camera, platform, things to avoid, "my exact words" */
   choices: studioChoicesSchema.optional(),
+  /** Takes one file off the quote (an attached one, or one picked from the project's earlier media) */
+  removeAttachment: z.string().min(1).max(40).optional(),
 });
 
 /** Adjusts a quote before it is generated. */
