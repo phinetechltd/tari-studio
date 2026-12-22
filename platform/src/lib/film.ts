@@ -10,15 +10,38 @@ import { z } from "zod";
  * clips from different models and shapes join cleanly.
  */
 
-/** Per-scene edit: whether it is in the film, and how much to cut from each end. */
+/**
+ * A picture or clip the person puts into a scene: their own upload, or something from the library.
+ * It plays at `at` seconds into the scene's clip (the clip is split there and carries on after it),
+ * or after the clip when `at` is not set; a scene with no clip of its own is made of its inserts.
+ */
+export const insertSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  kind: z.enum(["IMAGE", "VIDEO"]),
+  /** An uploaded file (a storage key under the story) or a library result (an asset id) */
+  source: z.enum(["upload", "asset"]),
+  ref: z.string().trim().min(1).max(300),
+  name: z.string().trim().max(120).default(""),
+  /** Seconds into the scene's kept clip; null = after the clip */
+  at: z.coerce.number().min(0).max(60).nullable().default(null),
+  /** A picture's time on screen, or how much of a clip is kept (null = a picture's 3 s, or the whole clip) */
+  seconds: z.coerce.number().min(0.5).max(30).nullable().default(null),
+});
+export type SceneInsert = z.infer<typeof insertSchema>;
+export const MAX_INSERTS = 6;
+/** How long a picture stays on screen when the person gave no length */
+export const DEFAULT_STILL_SECONDS = 3;
+
+/** Per-scene edit: whether it is in the film, how much to cut from each end, and what is put into it. */
 export const sceneEditSchema = z.object({
   include: z.boolean().default(true),
   trimStart: z.coerce.number().min(0).max(29).default(0),
   /** Seconds cut from the end of the clip */
   trimEnd: z.coerce.number().min(0).max(29).default(0),
+  inserts: z.array(insertSchema).max(MAX_INSERTS).default([]),
 });
 export type SceneEdit = z.infer<typeof sceneEditSchema>;
-export const DEFAULT_EDIT: SceneEdit = { include: true, trimStart: 0, trimEnd: 0 };
+export const DEFAULT_EDIT: SceneEdit = { include: true, trimStart: 0, trimEnd: 0, inserts: [] };
 
 export const editOf = (raw: unknown): SceneEdit => {
   const r = sceneEditSchema.safeParse(raw ?? {});
@@ -41,13 +64,62 @@ export function frameFor(aspectRatio: string): FrameSize {
 }
 
 /** The part of a clip kept after the trims, never less than MIN_KEPT_SECONDS. */
-export function keptRange(duration: number, edit: SceneEdit): { start: number; length: number } {
+export function keptRange(duration: number, edit: Pick<SceneEdit, "trimStart" | "trimEnd">): { start: number; length: number } {
   const start = Math.min(edit.trimStart, Math.max(0, duration - MIN_KEPT_SECONDS));
   const end = Math.max(start + MIN_KEPT_SECONDS, duration - edit.trimEnd);
   return { start: round(start), length: round(Math.min(duration, end) - start) };
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
+
+/** One piece of a scene in the film: part of its clip, or something put into it. */
+export interface Segment {
+  from: "clip" | "insert";
+  insertId?: string;
+  /** Where in the source file it starts (0 for a picture) */
+  start: number;
+  length: number;
+  /** A picture held on screen */
+  still: boolean;
+  /** Faded in and out, so an insert blends with what is around it */
+  fade: boolean;
+}
+
+/**
+ * A scene's pieces in play order. The clip's kept part is split at each insert's `at` (measured
+ * from the start of what is kept), the insert plays, and the clip carries on from where it was cut.
+ * Inserts without `at` follow the clip. A scene with no clip is its inserts, in order. Pieces under
+ * a tenth of a second are dropped.
+ */
+export function sceneSegments(
+  clip: { duration: number } | null,
+  edit: Pick<SceneEdit, "trimStart" | "trimEnd">,
+  inserts: ReadonlyArray<Pick<SceneInsert, "id" | "kind" | "at" | "seconds"> & { duration?: number | null }>,
+): Segment[] {
+  const pieceOf = (x: (typeof inserts)[number]): Segment => {
+    if (x.kind === "IMAGE") return { from: "insert", insertId: x.id, start: 0, length: round(x.seconds ?? DEFAULT_STILL_SECONDS), still: true, fade: true };
+    const full = x.duration ?? x.seconds ?? DEFAULT_STILL_SECONDS;
+    return { from: "insert", insertId: x.id, start: 0, length: round(Math.min(full, x.seconds ?? full)), still: false, fade: true };
+  };
+  const out: Segment[] = [];
+  if (!clip) {
+    for (const x of inserts) out.push(pieceOf(x));
+    return out.filter((s) => s.length >= 0.1);
+  }
+  const kept = keptRange(clip.duration, edit);
+  const end = kept.start + kept.length;
+  // Inserts with a point first (in time order), then the ones that follow the clip, in the order given.
+  const ordered = [...inserts].map((x, i) => ({ x, i })).sort((a, b) => (a.x.at ?? Infinity) - (b.x.at ?? Infinity) || a.i - b.i);
+  let cursor = kept.start;
+  for (const { x } of ordered) {
+    const cut = x.at === null || x.at === undefined ? end : Math.min(end, kept.start + Math.max(0, x.at));
+    if (cut - cursor >= 0.1) out.push({ from: "clip", start: round(cursor), length: round(cut - cursor), still: false, fade: false });
+    cursor = Math.max(cursor, cut);
+    out.push(pieceOf(x));
+  }
+  if (end - cursor >= 0.1) out.push({ from: "clip", start: round(cursor), length: round(end - cursor), still: false, fade: false });
+  return out.filter((s) => s.length >= 0.1);
+}
 
 // ── captions ─────────────────────────────────────────────────────────────
 
@@ -116,7 +188,14 @@ export interface FilmInput {
   start: number;
   length: number;
   hasAudio: boolean;
+  /** A picture, held on screen for `length` with a slow push-in */
+  still?: boolean;
+  /** Faded in and out (inserts), so it blends with the scene around it */
+  fade?: boolean;
 }
+
+/** The fade on an insert's edges, never more than a quarter of its length. */
+export const FADE_SECONDS = 0.35;
 
 /** A path inside an ffmpeg filter argument: forward slashes, with ':' and quotes escaped. */
 export function filterPath(p: string): string {
@@ -133,7 +212,9 @@ export function ffmpegArgs(inputs: readonly FilmInput[], frame: FrameSize, outpu
   const audioIndex: number[] = [];
   let next = 0;
   for (const c of inputs) {
-    args.push("-ss", String(c.start), "-t", String(c.length), "-i", c.path);
+    // A picture is looped for its time on screen; a clip is cut to its kept part.
+    if (c.still) args.push("-loop", "1", "-framerate", "30", "-t", String(c.length), "-i", c.path);
+    else args.push("-ss", String(c.start), "-t", String(c.length), "-i", c.path);
     next++;
   }
   inputs.forEach((c, i) => {
@@ -145,9 +226,16 @@ export function ffmpegArgs(inputs: readonly FilmInput[], frame: FrameSize, outpu
   });
   const { width: W, height: H } = frame;
   const parts: string[] = [];
-  inputs.forEach((_, i) => {
-    parts.push(`[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=30,format=yuv420p[v${i}]`);
-    parts.push(`[${audioIndex[i]}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`);
+  inputs.forEach((c, i) => {
+    const fit = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`;
+    // A picture gets a slow push-in (about 6% over its time) so it moves like the footage around it.
+    const frames = Math.max(1, Math.round(c.length * 30));
+    const motion = c.still ? `,scale=${W * 2}:${H * 2},zoompan=z='1+0.06*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=30` : "";
+    const d = Math.min(FADE_SECONDS, c.length / 4);
+    const fade = c.fade ? `,fade=t=in:st=0:d=${d},fade=t=out:st=${Math.max(0, c.length - d)}:d=${d}` : "";
+    parts.push(`[${i}:v]${fit}${motion},fps=30,format=yuv420p${fade},trim=duration=${c.length},setpts=PTS-STARTPTS[v${i}]`);
+    const afade = c.fade && c.hasAudio ? `,afade=t=in:st=0:d=${d},afade=t=out:st=${Math.max(0, c.length - d)}:d=${d}` : "";
+    parts.push(`[${audioIndex[i]}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${afade},atrim=duration=${c.length},asetpts=PTS-STARTPTS[a${i}]`);
   });
   parts.push(`${inputs.map((_, i) => `[v${i}][a${i}]`).join("")}concat=n=${inputs.length}:v=1:a=1[vj][aj]`);
   let video = "[vj]";
