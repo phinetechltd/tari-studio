@@ -10,13 +10,19 @@ import { toolAllowed, type AssistantConfig, type AssistantToolKey, type Tier } f
 import { db } from "@/lib/db";
 import { formatKES, parseAmountToCents } from "@/lib/money";
 import { can, type Permission, type Principal } from "@/lib/rbac";
+import { MODES } from "@/lib/generation-models";
+import { scriptText } from "@/lib/prompt-recipes";
+import { checkScript, cleanConcept, conceptPrompt, conceptText, studioRequestFrom, studioRequestSummary } from "@/lib/studio-request";
 import { orgIdOf } from "@/lib/tenant";
 
 import { createBrand, updateBrand } from "./brands";
 import { addCharacterImages, characterSchema, createCharacter } from "./characters";
 import { addProductImages, createProduct, productSchema } from "./products";
+import { modelsForMode } from "./ai-models";
+import { creditsFor } from "./generation";
+import { getPricing } from "./pricing-store";
 import { resolveKey } from "./storage";
-import { createThread, postMessage } from "./studio";
+import { createThread, postMessage, quoteFromRequest } from "./studio";
 import { addTemplateImages, createOrgTemplate, orgTemplateSchema } from "./templates";
 
 /**
@@ -459,6 +465,94 @@ const createImageTool: ToolSpec = {
   },
 };
 
+// ── scripts, concepts and the Studio ────────────────────────────────────
+
+const writeScriptArgs = z.object({ script: z.unknown(), seconds: z.coerce.number().int().min(4).max(30).optional() });
+
+const writeScriptTool: ToolSpec = {
+  key: "write_script",
+  description:
+    "Checks a video script you wrote or revised and returns it tidied, timed to fit one video (up to 30 s). Write the whole script each time, also when revising: title, 1 to 8 scenes with start and end seconds, visual (what is seen), dialogue [{speaker, line}], voiceover, sfx, onScreenText [short words], and an optional tagline. Show the person the returned script; when they want it made, call send_to_studio with it.",
+  argsHint: '{"script": {"title": "...", "scenes": [{"start": 0, "end": 5, "visual": "...", "dialogue": [{"speaker": "Amina", "line": "..."}], "voiceover": "...", "sfx": "...", "onScreenText": ["..."]}], "tagline": "..."}, "seconds": 15}',
+  permission: "ai:generate",
+  kind: "READ",
+  async run(_ctx, raw) {
+    const a = writeScriptArgs.parse(raw ?? {});
+    const checked = checkScript(a.script, a.seconds);
+    if ("error" in checked) throw new ApiError(422, "VALIDATION_FAILED", checked.error);
+    return `Script checked: ${checked.script.scenes.length} scene${checked.script.scenes.length === 1 ? "" : "s"}, ${checked.seconds} seconds. Show it to the person as below. To make it, call send_to_studio with mode "video" and this script.\n\n${scriptText(checked.script)}\n\nAs JSON: ${JSON.stringify(checked.script)}`;
+  },
+};
+
+const draftConceptTool: ToolSpec = {
+  key: "draft_concept",
+  description:
+    "Checks an ad concept you drafted and returns it tidied: title, hook (the first seconds), idea, visuals (2 to 6 beats), callToAction, audience, kind (image or video), seconds and aspectRatio. Offer two or three when the person is unsure, then refine the one they pick. To make it, call send_to_studio with the concept.",
+  argsHint: '{"title": "...", "hook": "...", "idea": "...", "visuals": ["...", "..."], "callToAction": "...", "audience": "...", "kind": "video", "seconds": 15, "aspectRatio": "9:16"}',
+  permission: "ai:generate",
+  kind: "READ",
+  async run(_ctx, raw) {
+    const c = cleanConcept(raw);
+    if (!c) throw new ApiError(422, "VALIDATION_FAILED", "A concept needs a title, a hook, the idea (a sentence or more) and at least one visual beat.");
+    return `Concept checked. Show it to the person:\n\n${conceptText(c)}\n\nAs JSON: ${JSON.stringify(c)}`;
+  },
+};
+
+/** The request with the concept's words when no prompt was written, and the concept's kind and shape. */
+function requestArgs(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const r = { ...(raw as Record<string, unknown>) };
+  const concept = r.concept === undefined ? null : cleanConcept(r.concept);
+  if (concept) {
+    if (typeof r.prompt !== "string" || r.prompt.trim().length < 5) r.prompt = conceptPrompt(concept);
+    r.mode ??= concept.kind;
+  }
+  return r;
+}
+
+const sendToStudioTool: ToolSpec = {
+  key: "send_to_studio",
+  description:
+    "Puts a request in the Studio, ready to generate: mode image | video | animate (a video that starts from the product's or a character's picture), the prompt you wrote, seconds (4 to 30, videos only), aspectRatio, an optional modelKey, brandId, productId, characterIds and templateId (ids from the list tools), and a script (from write_script) or concept (from draft_concept). The person sees the price and presses Apply, then Generate in the Studio; nothing is charged before that.",
+  argsHint: '{"mode": "video", "prompt": "...", "seconds": 15, "aspectRatio": "9:16", "brandId": "optional", "productId": "optional", "characterIds": ["optional"], "script": {"scenes": [...]}}',
+  permission: "ai:generate",
+  kind: "GENERATE",
+  async propose(ctx, raw) {
+    let r;
+    try {
+      r = studioRequestFrom(requestArgs(raw));
+    } catch (e) {
+      if (e instanceof z.ZodError) throw e;
+      throw new ApiError(422, "VALIDATION_FAILED", (e as Error).message);
+    }
+    // Names of what it uses, from this team's own records only (another team's ids find nothing).
+    const [brand, product, characters] = await Promise.all([
+      r.brandId ? db.brand.findFirst({ where: { id: r.brandId, organizationId: ctx.organizationId, status: "ACTIVE" }, select: { name: true } }) : null,
+      r.productId ? db.catalogueItem.findFirst({ where: { id: r.productId, organizationId: ctx.organizationId, status: "ACTIVE" }, select: { name: true } }) : null,
+      r.characterIds.length ? db.character.findMany({ where: { id: { in: r.characterIds }, organizationId: ctx.organizationId, archivedAt: null }, select: { name: true } }) : [],
+    ]);
+    if (r.brandId && !brand) throw new ApiError(422, "VALIDATION_FAILED", "That brand is not one of this team's brands.");
+    if (r.productId && !product) throw new ApiError(422, "VALIDATION_FAILED", "That product is not one of this team's products.");
+    const mode = r.mode === "animate" ? "video" : r.mode;
+    const options = await modelsForMode(mode);
+    const model = options.find((m) => m.key === r.modelKey) ?? options[0] ?? null;
+    if (!model) throw new ApiError(422, "VALIDATION_FAILED", `No ${MODES[mode].media === "IMAGE" ? "image" : "video"} model is available right now.`);
+    let credits: number | null = null;
+    try {
+      credits = creditsFor(await getPricing(), mode, r.seconds ?? undefined, model);
+    } catch {
+      credits = null; // the Studio's quote fits the length to the model and shows the price
+    }
+    const uses = [brand && `brand ${brand.name}`, product && `product ${product.name}`, ...characters.map((c) => `character ${c.name}`)].filter((x): x is string => Boolean(x));
+    return { tool: "send_to_studio", args: { ...r, modelKey: model.key }, kind: "change", summary: studioRequestSummary(r, { credits, model: model.label, uses }) };
+  },
+  async apply(ctx, args) {
+    const r = studioRequestFrom(args);
+    const { threadId } = await quoteFromRequest(ctx.organizationId, ctx.principal.userId, r);
+    return { message: "It is ready in the Studio. Check the price and press Generate.", href: `/content?project=${threadId}` };
+  },
+};
+
 export const TOOLS: Record<AssistantToolKey, ToolSpec> = {
   list_brands: listBrands,
   list_products: listProducts,
@@ -471,6 +565,9 @@ export const TOOLS: Record<AssistantToolKey, ToolSpec> = {
   create_template: createTemplateTool,
   create_product: createProductTool,
   create_image: createImageTool,
+  write_script: writeScriptTool,
+  draft_concept: draftConceptTool,
+  send_to_studio: sendToStudioTool,
 };
 
 export function isToolKey(k: string): k is AssistantToolKey {

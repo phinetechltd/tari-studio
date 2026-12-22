@@ -34,7 +34,7 @@ interface Job {
 const SHAPES: Record<string, string> = { "1:1": "Square", "3:4": "Portrait 3:4", "9:16": "Tall 9:16", "4:3": "Landscape 4:3", "16:9": "Wide 16:9" };
 
 /**
- * "Make pictures with AI" for a character or a template: describe, see the cost,
+ * "Create image" for a character, a template or a brand: describe, see the cost,
  * accept or cancel. Nothing is charged until Accept. Finished pictures are added
  * to the character's or template's pictures by the server; this panel follows
  * them and refreshes the page when they land.
@@ -48,7 +48,7 @@ export function AiPicturesPanel({
 }: {
   /** e.g. /api/characters/{id}/ai-pictures */
   endpoint: string;
-  kind: "character" | "template";
+  kind: "character" | "template" | "brand";
   /** Whether there are pictures to keep the look of */
   hasPictures: boolean;
   /** Pictures that still fit */
@@ -116,16 +116,16 @@ export function AiPicturesPanel({
     return (
       <button type="button" className="btn-quiet" onClick={() => setOpen(true)} disabled={room <= 0} title={room <= 0 ? "Remove a picture to make room" : undefined}>
         <Sparkles className="h-4 w-4" />
-        Make pictures with AI
+        Create image
       </button>
     );
   }
 
   return (
-    <section className="rounded-xl border border-line bg-surface/40 p-4" aria-label="Make pictures with AI">
+    <section className="rounded-xl border border-line bg-surface/40 p-4" aria-label="Create image">
       <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <p className="font-medium text-ink">Make pictures with AI</p>
+          <p className="font-medium text-ink">Create image</p>
           <p className="text-xs text-muted">You see the cost before anything is made. Finished pictures are added here.</p>
         </div>
         <button type="button" className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Close" onClick={() => setOpen(false)}>
@@ -176,7 +176,11 @@ export function AiPicturesPanel({
             <label className="flex items-start gap-2 text-sm text-ink">
               <input type="checkbox" className="mt-1" checked={useCurrent} onChange={(e) => setUseCurrent(e.target.checked)} />
               <span>
-                {kind === "character" ? "Keep this character's look (the current pictures guide the new ones)" : "Use the current pictures as a style guide"}
+                {kind === "character"
+                  ? "Keep this character's look (the current pictures guide the new ones)"
+                  : kind === "brand"
+                    ? "Use your logo and brand pictures as a guide"
+                    : "Use the current pictures as a style guide"}
               </span>
             </label>
           )}

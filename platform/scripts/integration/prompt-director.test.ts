@@ -230,7 +230,7 @@ describe("the Studio's prompt director, memory and choices", () => {
     const img = await make(t, thread.id, `/image ${long}`, { context: { brandId: b.id, productId: prod.id, startImage: null } });
     // The simulator's files have no public address; a real one does, and animating needs it.
     await db.generatedAsset.update({ where: { id: img.id }, data: { url: "https://cdn.example.test/img.png" } });
-    const derived = await deriveQuote(t.org.id, img.id, "animate");
+    const derived = await deriveQuote(t.org.id, t.user.id, img.id, "animate");
     const meta = derived.meta!;
     assert.equal(meta.brandId, b.id);
     assert.equal(meta.productId, prod.id);

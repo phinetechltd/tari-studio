@@ -5,6 +5,7 @@ import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { toCustomerModel } from "@/lib/generation-models";
 import { listModels } from "@/server/ai-models";
+import { unavailableModes } from "@/server/higgsfield";
 import { wallet } from "@/server/credits";
 import { getPricing } from "@/server/pricing-store";
 import { listThreads, threadDetail } from "@/server/studio";
@@ -60,6 +61,7 @@ export default async function VideoStudioPage({ searchParams }: { searchParams: 
         // What each model makes and costs; never the engine behind it (src/lib/generation-models.ts).
         models={models.map(toCustomerModel)}
         canBuy={can(principal, "token:buy")}
+        unavailableModes={unavailableModes()}
         canAutomate={can(principal, "autopilot:write")}
         shared={shared && /^(1|unavailable|failed)$/.test(shared) ? shared : undefined}
         startNew={startNew === "1" && !project}

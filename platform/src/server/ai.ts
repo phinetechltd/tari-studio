@@ -885,6 +885,21 @@ async function chatFixtures(call: ChatCall): Promise<ProviderOutput> {
     out = { message: "I filled in what I could see. Check it and press Apply.", calls: [{ tool: "update_brand", args: { slogan: "Quality you can trust", voice: "Warm and friendly", colors: "to be confirmed" } }] };
   } else if (hasTool("improve_prompt") && /prompt|better|improve/.test(lower)) {
     out = { message: "Here is a stronger prompt.", calls: [{ tool: "improve_prompt", args: { prompt: `${said.replace(/^(make|improve)[^:]*:\s*/i, "").slice(0, 400)}, natural light, sharp focus, clean background`, kind: "image" } }] };
+  } else if (hasTool("send_to_studio") && /send .*studio|to the studio|ready to generate/.test(lower)) {
+    const scenes = [
+      { start: 0, end: 5, visual: "A shopkeeper in Nairobi opens her stall at sunrise", onScreenText: ["Fresh every morning"] },
+      { start: 5, end: 10, visual: "A customer pays with M-Pesa and smiles", voiceover: "Fresh, fast and fairly priced." },
+    ];
+    out = { message: "I have prepared it for the Studio. Check the price and press Apply.", calls: [{ tool: "send_to_studio", args: { mode: "video", prompt: said.slice(0, 400), aspectRatio: "9:16", script: { title: "Fresh every morning", scenes } } }] };
+  } else if (hasTool("write_script") && /script/.test(lower)) {
+    const scenes = [
+      { start: 0, end: 4, visual: `Opening: ${said.slice(0, 120)}`, onScreenText: ["Watch this"] },
+      { start: 4, end: 10, visual: "The product in use, close up, warm daylight", voiceover: "Made for every day." },
+      { start: 10, end: 15, visual: "Logo and price on a clean background", onScreenText: ["Order today"] },
+    ];
+    out = { message: "Here is a 15-second script. Tell me what to change, or ask me to send it to the Studio.", calls: [{ tool: "write_script", args: { script: { title: "Your ad", scenes, tagline: "Made for every day" }, seconds: 15 } }] };
+  } else if (hasTool("draft_concept") && /concept|ad ideas?/.test(lower)) {
+    out = { message: "Here is an idea to start from.", calls: [{ tool: "draft_concept", args: { title: "Morning rush", hook: "A phone alarm, then a race to the shop", idea: `A quick, funny ad: ${said.slice(0, 200)}`, visuals: ["Alarm rings at dawn", "A dash through the estate", "The product saves the morning"], callToAction: "Order on WhatsApp", kind: "video", seconds: 15, aspectRatio: "9:16" } }] };
   } else if (hasTool("create_image") && /image|picture|photo/.test(lower)) {
     out = { message: "I have prepared this image in the Studio; you see the price before anything is charged.", calls: [{ tool: "create_image", args: { prompt: said.slice(0, 400), aspectRatio: "1:1" } }] };
   } else if (hasTool("create_template") && /template/.test(lower)) {

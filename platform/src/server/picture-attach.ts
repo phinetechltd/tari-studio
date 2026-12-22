@@ -2,6 +2,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 
+import { MAX_BRAND_ATTACHMENTS } from "./brand-profile";
 import { MAX_CHARACTER_IMAGES } from "./characters";
 import { copyStored } from "./storage";
 import { MAX_TEMPLATE_IMAGES } from "./templates";
@@ -12,7 +13,7 @@ import { MAX_TEMPLATE_IMAGES } from "./templates";
  * worker step that marks the asset READY; a full character or template keeps the
  * result in the media library instead.
  */
-export async function attachGeneratedPicture(assetId: string): Promise<"character" | "template" | null> {
+export async function attachGeneratedPicture(assetId: string): Promise<"character" | "template" | "brand" | null> {
   const asset = await db.generatedAsset.findUnique({
     where: { id: assetId },
     select: { id: true, organizationId: true, status: true, mediaType: true, storageKey: true, metadata: true },
@@ -27,6 +28,17 @@ export async function attachGeneratedPicture(assetId: string): Promise<"characte
     const saved = await copyStored(asset.storageKey, `characters/${asset.organizationId}/${c.id}/ai-${asset.id}`);
     await db.characterImage.create({ data: { characterId: c.id, storageKey: saved.key, mimeType: saved.mimeType, fileSizeBytes: saved.bytes, sortOrder: c.images.length, assetId: asset.id } });
     return "character";
+  }
+  if (target.kind === "brand") {
+    // Kept with the brand's pictures (Brand → Pictures), labelled as made with AI; a full brand keeps it in the media library.
+    const b = await db.brand.findFirst({ where: { id: target.id, organizationId: asset.organizationId }, include: { attachments: { select: { storageKey: true } } } });
+    const stem = `brands/${asset.organizationId}/${target.id}/files/ai-${asset.id}`;
+    if (!b || b.attachments.some((a) => a.storageKey.startsWith(stem)) || b.attachments.length >= MAX_BRAND_ATTACHMENTS) return null;
+    const saved = await copyStored(asset.storageKey, stem);
+    await db.brandAttachment.create({
+      data: { brandId: b.id, organizationId: asset.organizationId, kind: "IMAGE", label: "Made with AI", fileName: `ai-${asset.id}${saved.key.slice(saved.key.lastIndexOf("."))}`, storageKey: saved.key, mimeType: saved.mimeType, fileSizeBytes: saved.bytes, sortOrder: b.attachments.length },
+    });
+    return "brand";
   }
   if (target.kind === "template") {
     // An organisation's own template, or a platform template a platform admin asked for.

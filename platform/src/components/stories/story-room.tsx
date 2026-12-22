@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpenText, Clapperboard, Loader2, Pencil, RefreshCw, Sparkles, UserPlus, Wand2 } from "lucide-react";
+import { BookOpenText, Clapperboard, ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, UserPlus, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -13,7 +13,8 @@ import { FilmPanel } from "./film-panel";
 
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
 const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
-const rendering = (s: StoryView) => s.scenes.some((x) => x.asset && x.asset.status === "GENERATING") || s.film?.status === "ASSEMBLING";
+const rendering = (s: StoryView) =>
+  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING";
 
 function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink/75">{children}</span>;
@@ -129,6 +130,12 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
   const [ask, setAsk] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const speakers = [...new Set(scene.dialogue.map((d) => d.speaker))];
+  const pictureReady = scene.picture?.status === "READY" && Boolean(scene.picture.fileUrl);
+  // A finished picture is the clip's first frame unless the person unticks it.
+  const [fromPicture, setFromPicture] = useState(scene.quote && !scene.quote.generated ? scene.startsFromPicture : true);
+  useEffect(() => {
+    if (scene.quote && !scene.quote.generated) setFromPicture(scene.startsFromPicture);
+  }, [scene.quote, scene.startsFromPicture]);
 
   async function run(key: string, fn: () => Promise<{ ok: boolean; data?: { story?: StoryView }; error?: { message: string } }>) {
     setBusy(key);
@@ -139,7 +146,14 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
     if (r.data?.story) onStory(r.data.story);
   }
 
-  const produce = () => run("produce", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/produce`, "POST", { again: Boolean(scene.quote?.generated) }));
+  const produce = (opts: { fromPicture?: boolean } = {}) =>
+    run("produce", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/produce`, "POST", { again: Boolean(scene.quote?.generated), fromPicture: opts.fromPicture ?? fromPicture }));
+  const makePicture = () => run("picture", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/picture`, "POST", {}));
+  // Changing the first-frame choice on a waiting quote updates that quote (still nothing charged).
+  const toggleFromPicture = (on: boolean) => {
+    setFromPicture(on);
+    if (scene.quote && !scene.quote.generated) void run("produce", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/produce`, "POST", { fromPicture: on }));
+  };
   const generate = () =>
     run("generate", async () => {
       const r = await callApi(`/api/studio/messages/${scene.quote!.messageId}/generate`, "POST");
@@ -221,6 +235,23 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
               ))}
           </dl>
           <div className="rounded-xl border border-line p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Picture</p>
+            {pictureReady ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={scene.picture!.fileUrl!} alt={`Scene ${scene.position}: ${scene.title}`} className="mt-2 w-full rounded-lg" />
+            ) : scene.picture?.status === "GENERATING" ? (
+              <p className="mt-2 flex items-center gap-2 text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Drawing the scene; about a minute.</p>
+            ) : scene.picture?.status === "FAILED" ? (
+              <p className="mt-2 text-danger">{scene.picture.error ?? "The picture could not be made."} Your credits were returned.</p>
+            ) : (
+              <p className="mt-2 text-muted">A still of this moment, with the story&apos;s characters, setting and look. It can start the scene&apos;s clip.</p>
+            )}
+            <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null || scene.picture?.status === "GENERATING"} onClick={makePicture}>
+              {busy === "picture" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <ImagePlus className="mr-1 inline h-4 w-4" />}
+              {pictureReady ? "New picture" : "Create picture"} · {scene.pictureCredits} credits
+            </button>
+          </div>
+          <div className="rounded-xl border border-line p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">Production</p>
             {scene.asset?.status === "READY" && scene.asset.fileUrl ? (
               scene.asset.mediaType === "VIDEO" ? (
@@ -234,10 +265,17 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
             ) : scene.asset?.status === "FAILED" ? (
               <p className="mt-2 text-danger">{scene.asset.error ?? "The clip could not be made. Your credits were returned."}</p>
             ) : null}
+            {pictureReady ? (
+              <label className="mt-2 flex items-start gap-2 text-sm text-ink">
+                <input type="checkbox" className="mt-1" checked={fromPicture} disabled={busy !== null} onChange={(e) => toggleFromPicture(e.target.checked)} />
+                <span>Start the clip from the picture</span>
+              </label>
+            ) : null}
             {scene.quote && !scene.quote.generated ? (
               <>
                 <p className="mt-2 text-muted">
-                  Quote ready: {scene.quote.seconds ?? scene.seconds} s{scene.quote.model ? ` on ${scene.quote.model}` : ""}.
+                  Quote ready: {scene.quote.seconds ?? scene.seconds} s{scene.quote.model ? ` on ${scene.quote.model}` : ""}
+                  {scene.startsFromPicture ? ", starting from the picture" : ""}.
                 </p>
                 <button type="button" className="btn-primary mt-2 w-full" disabled={busy !== null || scene.quote.credits === null} onClick={generate}>
                   {busy === "generate" ? "Starting…" : `Generate · ${scene.quote.credits ?? "?"} credits`}
@@ -251,7 +289,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
             ) : (
               <>
                 <p className="mt-2 text-muted">About {scene.estimateCredits} credits for a {scene.seconds}-second clip. You see the exact price before anything is spent.</p>
-                <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null} onClick={produce}>
+                <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null} onClick={() => produce()}>
                   <Clapperboard className="mr-1 inline h-4 w-4" />
                   {busy === "produce" ? "Preparing…" : scene.quote?.generated ? "Make another take" : "Make this scene"}
                 </button>

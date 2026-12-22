@@ -4,7 +4,8 @@ import crypto from "node:crypto";
 
 import { env } from "@/lib/env";
 import { MODES, normaliseStatus, outputUrl, type GenerationMode, type RemoteStatus } from "@/lib/generation-models";
-import { providerName } from "@/lib/providers";
+import { configuredProviderName, providerName } from "@/lib/providers";
+import { modeRefusal } from "@/lib/build-on";
 
 import { byteplus, isBytePlusRequest } from "./byteplus";
 
@@ -264,4 +265,18 @@ export async function providerForRequest(requestId: string, organizationId?: str
   if (requestId.startsWith("sim_")) return simulator();
   if (isBytePlusRequest(requestId)) return bytePlusFromEnv();
   return higgsfieldFromEnv();
+}
+
+/**
+ * Why the generation service in use cannot make this kind of generation, in plain words; null when it
+ * can. Checked before a quote is made and before anything is charged, so a refused mode never costs
+ * credits or fails later in the worker.
+ */
+export function modeUnavailable(mode: GenerationMode): string | null {
+  return modeRefusal(configuredProviderName("GENERATION"), mode, { videoModel: env().BYTEPLUS_VIDEO_MODEL });
+}
+
+/** The kinds of generation the service in use does not make (the Studio shows them as unavailable). */
+export function unavailableModes(): GenerationMode[] {
+  return (Object.keys(MODES) as GenerationMode[]).filter((m) => modeUnavailable(m) !== null);
 }

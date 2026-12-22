@@ -212,7 +212,7 @@ try {
       let found = false;
       for (const href of hrefs) {
         await open(page, href);
-        const button = page.getByRole("button", { name: "Make pictures with AI" });
+        const button = page.getByRole("button", { name: "Create image" });
         if ((await button.count()) && (await button.isEnabled())) {
           await button.click();
           found = true;

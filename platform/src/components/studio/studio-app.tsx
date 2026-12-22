@@ -11,7 +11,8 @@ import { AnimatedAIChat, type AnimatedAIChatHandle } from "@/components/ui/anima
 
 import { ContextBar, type ContextOptions, type StudioContext } from "./context-bar";
 import { formatKES } from "@/lib/money";
-import type { CustomerModel } from "@/lib/generation-models";
+import type { BuildOnAction } from "@/lib/build-on";
+import type { CustomerModel, GenerationMode } from "@/lib/generation-models";
 import type { Pricing } from "@/lib/pricing";
 import { friendlyStatus } from "@/lib/friendly-errors";
 import { takeShared } from "@/lib/pwa-client";
@@ -55,6 +56,7 @@ export function StudioApp({
   canAutomate,
   shared,
   startNew,
+  unavailableModes = [],
 }: {
   initialThreads: ThreadSummary[];
   initialDetail: ThreadDetail | null;
@@ -75,6 +77,8 @@ export function StudioApp({
   shared?: string;
   /** ?new=1 (the home-screen shortcut): open a fresh project */
   startNew?: boolean;
+  /** Kinds of generation the service in use does not make right now ("Build on this" shows them as unavailable) */
+  unavailableModes?: GenerationMode[];
 }) {
   const router = useRouter();
   const [threads, setThreads] = useState(initialThreads);
@@ -318,7 +322,8 @@ export function StudioApp({
     void refreshBalances();
   };
 
-  const derive = async (assetId: string, mode: "animate" | "extend") => {
+  const derive = async (assetId: string, mode: BuildOnAction) => {
+    setError(null);
     const r = await callApi<MessageView>("/api/studio/derive", { method: "POST", body: JSON.stringify({ assetId, mode }) });
     if (r.error) setError(r.error);
     else appendMessages([r.data!]);
@@ -667,6 +672,7 @@ export function StudioApp({
                     onFeedback={(input) => sendFeedback(m.id, m.asset!.id, input)}
                     onReuse={(text) => chatRef.current?.setDraft(text)}
                     onDerive={(mode) => derive(m.asset!.id, mode)}
+                    unavailable={unavailableModes}
                     onAgain={() => again(m.id)}
                     onImprove={(text) => improve(m.asset!.id, text)}
                     onAutomate={canAutomate ? () => router.push(`/app/autopilot/new?asset=${m.asset!.id}`) : undefined}
