@@ -137,6 +137,12 @@ const schema = z.object({
   /** Model ids from ModelArk → Model list (or an endpoint id "ep-…") */
   BYTEPLUS_IMAGE_MODEL: z.string().min(1).default("dola-seedream-5-5-261028"),
   BYTEPLUS_VIDEO_MODEL: z.string().min(1).default("dreamina-seedance-2-5-260628"),
+  /**
+   * Optional: an IAM access key (ideally read-only billing) for BytePlus's billing OpenAPI, so the
+   * BytePlus balance and token packs stay in sync (src/server/byteplus-billing.ts). Not the ModelArk key.
+   */
+  BYTEPLUS_ACCESS_KEY_ID: z.string().optional(),
+  BYTEPLUS_SECRET_ACCESS_KEY: z.string().optional(),
   /** Ask Seedance for a soundtrack; only Seedance 1.5 and later accept it */
   BYTEPLUS_VIDEO_AUDIO: z.enum(["on", "off"]).default("on"),
   /** Where downloaded generations are kept, relative to the app directory */

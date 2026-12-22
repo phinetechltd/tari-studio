@@ -167,6 +167,23 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
       { value: "off", label: "Off" },
     ],
   },
+  {
+    key: "BYTEPLUS_ACCESS_KEY_ID",
+    label: "Billing access key ID",
+    group: "video",
+    secret: true,
+    help: "Optional, for keeping the balance in sync. BytePlus console → Identity and Access Management → your user → API access keys. Give it read-only billing access (BillingReadOnlyAccess).",
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
+  },
+  {
+    key: "BYTEPLUS_SECRET_ACCESS_KEY",
+    label: "Billing secret access key",
+    group: "video",
+    secret: true,
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
+  },
 
   {
     key: "META_PROVIDER",

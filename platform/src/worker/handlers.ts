@@ -7,6 +7,7 @@ import { pruneFinished } from "@/server/jobs";
 import { pruneBuckets } from "@/lib/ratelimit";
 import { db } from "@/lib/db";
 import { aiCreditsSweep } from "@/server/ai-credits";
+import { bytePlusBillingSweep } from "@/server/byteplus-billing";
 import { autopilotTick, finishAutopilotRun, runAutopilot } from "@/server/autopilot";
 import { summariseThread } from "@/server/assistant-memory";
 import { runAutomation } from "@/server/automations";
@@ -59,6 +60,10 @@ export const handlers: Record<string, JobHandler> = {
     // Provider credit expiries and AI budget alerts (throttled to every five minutes). Alerts only.
     const ai = await aiCreditsSweep();
     if (ai && (ai.expired || ai.alerts.length)) console.info("[worker] AI credits", ai);
+    // The BytePlus balance and token packs from BytePlus itself (every 30 minutes, when billing keys are set).
+    const bp = await bytePlusBillingSweep();
+    if (bp?.error) console.warn("[worker] BytePlus billing sync", bp.error);
+    else if (bp && Math.abs(bp.adjustedUsd) >= 0.01) console.info("[worker] BytePlus balance synced", { availableUsd: bp.availableUsd, adjustedUsd: bp.adjustedUsd });
   },
 
   /** Sends one queued email or SMS (src/server/notify.ts). */

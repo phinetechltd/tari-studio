@@ -20,6 +20,8 @@ import { recentLedgerMoves, usageReport } from "@/server/ai-usage";
 import { getPricing } from "@/server/pricing-store";
 
 import { BudgetForm, BytePlusPricesForm, CreditMoves, ModelRow, TextPricesForm, type ModelRowView } from "./ai-controls";
+import { BytePlusAccount } from "./byteplus-account";
+import { bytePlusBillingConfigured, bytePlusBillingSnapshot } from "@/server/byteplus-billing";
 import { GenerationSwitch, type GenerationPlatform } from "./generation-switch";
 
 export const metadata: Metadata = { title: "AI & credits" };
@@ -73,6 +75,7 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
     }),
     getBytePlusPrices(),
   ]);
+  const [bpConfigured, bpSnapshot] = isHf ? [false, null] : await Promise.all([bytePlusBillingConfigured(), bytePlusBillingSnapshot()]);
   const recordedUsd = -(ledgerMonth._sum.usdMicros ?? 0) / 1_000_000;
   const moves = movesListing.items;
   const prices = await textPricesRaw();
@@ -225,6 +228,8 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
           icon={<MessageSquareText className="h-4 w-4" />}
         />
       </div>
+
+      {!isHf ? <BytePlusAccount configured={bpConfigured} snapshot={bpSnapshot} /> : null}
 
       {isHf && reported ? (
       <section className="card mt-6 p-5" aria-labelledby="hf-usage">
