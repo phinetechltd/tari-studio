@@ -93,7 +93,7 @@ export function PreferencesForm({ events, hasPhone, smsOn }: { events: PrefEvent
       {!hasPhone && smsOn ? (
         <p className="border-b border-white/[0.06] px-4 py-3 text-sm text-amber-200">Add a mobile number above to receive SMS.</p>
       ) : null}
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-muted">

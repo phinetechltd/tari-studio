@@ -204,7 +204,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
               <button type="button" className="btn-quiet !min-h-[34px] !px-3 text-sm" onClick={() => setEditing(true)}>
                 <Pencil className="mr-1 inline h-3.5 w-3.5" /> Edit
               </button>
-              <input aria-label={`Ask the writer to change scene ${scene.position}`} className="input !min-h-[34px] max-w-xs flex-1 text-sm" placeholder="Ask the writer: make it funnier, add a twist…" value={ask} onChange={(e) => setAsk(e.target.value)} />
+              <input aria-label={`Ask the writer to change scene ${scene.position}`} className="input !min-h-[34px] min-w-[10rem] flex-1 text-sm sm:max-w-xs" placeholder="Ask the writer: make it funnier, add a twist…" value={ask} onChange={(e) => setAsk(e.target.value)} />
               <button
                 type="button"
                 className="btn-quiet !min-h-[34px] !px-3 text-sm"
@@ -422,7 +422,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
 
       {story.status === "READY" && book && !reChoose ? (
         <div className="space-y-6">
-          <nav aria-label="Story timeline" className="card sticky top-16 z-10 p-3">
+          <nav aria-label="Story timeline" className="card z-10 p-3 sm:sticky sm:top-16">
             <div className="flex h-9 w-full overflow-hidden rounded-lg border border-line">
               {story.scenes.map((s, i) => (
                 <a

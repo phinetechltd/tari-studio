@@ -66,7 +66,7 @@ export function OrgMembers({ orgId, members, roles }: { orgId: string; members: 
           {message.text}
         </p>
       ) : null}
-      <div className="card overflow-x-auto">
+      <div className="card relative overflow-x-auto">
         <table className="w-full min-w-[640px] text-sm">
           <tbody>
             {members.map((m) => (

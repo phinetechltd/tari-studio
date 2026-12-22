@@ -77,7 +77,7 @@ export function SceneInserts({ story, scene, onStory, setError }: { story: Story
   };
 
   return (
-    <div className="mt-2 space-y-2 sm:col-span-5">
+    <div className="mt-1 w-full basis-full space-y-2">
       {scene.inserts.length ? (
         <ul className="space-y-2" aria-label={`Put into scene ${scene.position}`}>
           {scene.inserts.map((x) => (
@@ -91,7 +91,7 @@ export function SceneInserts({ story, scene, onStory, setError }: { story: Story
                 </span>
               )}
               <span className="min-w-0 flex-1 truncate text-sm">{x.name || (x.kind === "IMAGE" ? "Picture" : "Clip")}</span>
-              <label className="text-xs text-muted">
+              <label className="flex flex-col text-xs text-muted">
                 Plays at (s)
                 <input
                   type="number"
@@ -104,7 +104,7 @@ export function SceneInserts({ story, scene, onStory, setError }: { story: Story
                   onBlur={(e) => setField(x.id, "at", e.target.value)}
                 />
               </label>
-              <label className="text-xs text-muted">
+              <label className="flex flex-col text-xs text-muted">
                 {x.kind === "IMAGE" ? "On screen (s)" : "Keep (s)"}
                 <input
                   type="number"

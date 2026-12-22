@@ -115,7 +115,7 @@ export function CampaignView({ id, initial, previewHtml, perMinute }: { id: stri
               ))}
             </div>
           </div>
-          <div className="overflow-x-auto rounded-card border border-wash/[0.08]">
+          <div className="relative overflow-x-auto rounded-card border border-wash/[0.08]">
             <table className="w-full min-w-[520px] text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">

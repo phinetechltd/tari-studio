@@ -305,7 +305,7 @@ export function BillingApp({
         {payments.length === 0 ? (
           <p className="mt-3 text-sm text-muted">No payments yet.</p>
         ) : (
-          <div className="mt-4 overflow-x-auto rounded-2xl border border-wash/[0.08]">
+          <div className="relative mt-4 overflow-x-auto rounded-2xl border border-wash/[0.08]">
             <table className="w-full min-w-[560px] text-sm">
               <thead className="bg-wash/[0.03] text-left text-xs uppercase tracking-wider text-muted">
                 <tr>

@@ -25,12 +25,12 @@ function EditRow({ story, scene, onStory, setError }: { story: StoryView; scene:
   }
 
   return (
-    <li className="grid items-center gap-3 border-b border-line py-3 last:border-0 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto]">
+    <li className="flex flex-wrap items-center gap-3 border-b border-line py-3 last:border-0">
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" className="h-4 w-4 accent-primary" checked={scene.edit.include} onChange={(e) => save({ include: e.target.checked })} aria-label={`Scene ${scene.position} in the film`} />
         <span className="font-semibold">{scene.position}</span>
       </label>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1 basis-[11rem]">
         <p className="truncate font-medium">{scene.title}</p>
         <p className="text-xs text-muted">
           {ready
@@ -42,15 +42,15 @@ function EditRow({ story, scene, onStory, setError }: { story: StoryView; scene:
                 : "No clip yet: make it in the scene above, or put a picture or clip in"}
         </p>
       </div>
-      <label className="text-xs text-muted">
+      <label className="flex flex-col text-xs text-muted">
         Cut from start (s)
         <input type="number" min={0} max={29} step={0.5} className="input !min-h-[34px] mt-1 w-24" value={trimStart} disabled={!ready} onChange={(e) => setTrimStart(e.target.value)} onBlur={() => Number(trimStart) !== scene.edit.trimStart && save({ trimStart: Number(trimStart) || 0 })} />
       </label>
-      <label className="text-xs text-muted">
+      <label className="flex flex-col text-xs text-muted">
         Cut from end (s)
         <input type="number" min={0} max={29} step={0.5} className="input !min-h-[34px] mt-1 w-24" value={trimEnd} disabled={!ready} onChange={(e) => setTrimEnd(e.target.value)} onBlur={() => Number(trimEnd) !== scene.edit.trimEnd && save({ trimEnd: Number(trimEnd) || 0 })} />
       </label>
-      <span className="text-sm text-muted">{ready && scene.edit.include ? `${Math.round(kept * 10) / 10} s` : "–"}</span>
+      {ready && scene.edit.include ? <span className="text-sm text-muted">{Math.round(kept * 10) / 10} s</span> : null}
       <SceneInserts story={story} scene={scene} onStory={onStory} setError={setError} />
     </li>
   );

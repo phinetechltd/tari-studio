@@ -30,7 +30,7 @@ function Row(props: { name: string; state: "live" | "simulated" | "missing" | "o
   return (
     <li className="flex flex-col gap-1 border-b border-wash/[0.06] py-3 last:border-0 sm:flex-row sm:items-start sm:gap-4">
       <span className="w-48 shrink-0 font-medium">{props.name}</span>
-      <span className="flex-1 text-sm text-muted">{props.detail}</span>
+      <span className="min-w-0 flex-1 text-sm text-muted [overflow-wrap:anywhere]">{props.detail}</span>
       <Badge tone={tone}>{label}</Badge>
     </li>
   );
@@ -110,7 +110,7 @@ export default async function SettingsPage() {
       ) : null}
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <section className="card p-5" aria-labelledby="ai">
+        <section className="card min-w-0 p-5" aria-labelledby="ai">
           <SectionTitle id="ai">AI models</SectionTitle>
           <ul className="mb-4 text-sm">
             {ai.chain.map((c, i) => (
@@ -139,7 +139,7 @@ export default async function SettingsPage() {
           {aiPrimary?.provider === "fixtures" ? null : <p className="mt-3 text-xs text-muted">Timeout {ai.timeoutSec} s per provider; every call is metered in AI usage with its real token cost.</p>}
         </section>
 
-        <section className="card p-5" aria-labelledby="integrations">
+        <section className="card min-w-0 p-5 [overflow-wrap:anywhere]" aria-labelledby="integrations">
           <SectionTitle id="integrations">{orgId ? "Gateways" : "Webhook"}</SectionTitle>
           {orgId ? (
             <p className="mb-4 text-sm text-muted">
