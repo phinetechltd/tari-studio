@@ -64,6 +64,11 @@ function GroupForm({ group, settings }: { group: { id: string; name: string; sum
       }
     }
     if (Object.keys(changes).length === 0) return setNote({ ok: false, text: "Nothing changed." });
+    // Deleting a saved key cannot be undone and stops it working at once: never do it on a stray tick.
+    const deleting = settings.filter((s) => s.secret && changes[s.key] === null).map((s) => (s.subgroup ? `${s.subgroup} ${s.label.toLowerCase()}` : s.label));
+    if (deleting.length && !window.confirm(`Delete ${deleting.length === 1 ? "this saved key" : `these ${deleting.length} saved keys`}?\n\n${deleting.map((d) => `• ${d}`).join("\n")}\n\n${deleting.length === 1 ? "It stops working straight away and cannot be recovered; you would have to paste it again." : "They stop working straight away and cannot be recovered; you would have to paste them again."}`)) {
+      return setNote({ ok: false, text: "Not saved: nothing was deleted. Untick “Delete this saved key” to keep a key." });
+    }
     setPending(true);
     setNote(null);
     const r = await callApi("/api/platform/settings", "PUT", { changes });
@@ -135,9 +140,9 @@ function GroupForm({ group, settings }: { group: { id: string; name: string; sum
                 {s.help ? ` · ${s.help}` : ""}
               </p>
               {s.secret && s.source === "dashboard" ? (
-                <label className="mt-1 flex items-center gap-2 text-xs text-muted">
+                <label className={cn("mt-1 flex items-center gap-2 text-xs", remove[s.key] ? "text-red-300" : "text-muted")}>
                   <input type="checkbox" checked={Boolean(remove[s.key])} onChange={(e) => setRemove((r) => ({ ...r, [s.key]: e.target.checked }))} />
-                  Remove the saved key{s.source === "dashboard" ? " (fall back to the .env)" : ""}
+                  {remove[s.key] ? "This saved key will be deleted when you save" : "Delete this saved key"}
                 </label>
               ) : null}
             </div>
