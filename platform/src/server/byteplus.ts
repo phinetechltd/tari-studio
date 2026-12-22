@@ -3,6 +3,7 @@ import "server-only";
 import { MODES, normaliseStatus, type GenerationMode } from "@/lib/generation-models";
 
 import { GenerationProviderError, type GenerationProvider, type RemoteState } from "./higgsfield";
+import { hasPublicBaseUrl, providerLink } from "./provider-links";
 
 /**
  * BytePlus ModelArk (ByteDance's Seedream images and Seedance video), as a drop-in for
@@ -11,14 +12,15 @@ import { GenerationProviderError, type GenerationProvider, type RemoteState } fr
  *
  * The rest of the pipeline builds Higgsfield-shaped bodies (buildModelInput); this adapter
  * reads the fields it needs from them (prompt, aspect_ratio, duration, image_url,
- * end_image_url, image_urls) and sends ModelArk's own request:
+ * end_image_url, image_urls, video_url(s), audio_urls) and sends ModelArk's own request:
  *
  *   images  POST {base}/images/generations                 synchronous: the reply carries the picture URL
  *   video   POST {base}/contents/generations/tasks          returns a task id
  *           GET  {base}/contents/generations/tasks/{id}     queued | running | succeeded | failed | cancelled | expired
  *
  * Auth is `Authorization: Bearer <ARK API key>` (ModelArk console → API keys). Pictures are
- * sent inline as data URLs, so there is no upload step. Request ids are prefixed so a
+ * sent inline as data URLs; clips and audio go as signed, expiring links to this server
+ * (src/server/provider-links.ts), which Seedance 2 fetches as reference_video / reference_audio. Request ids are prefixed so a
  * request is always checked on the service that started it, even after the admin switches.
  */
 
@@ -98,30 +100,50 @@ export function bytePlusImageBody(cfg: Pick<BytePlusConfig, "imageModel">, input
   };
 }
 
+/** Seedance 2.x ("dreamina-seedance-2-…") takes settings as request fields and clips and audio as references; 1.x takes neither. */
+export function isSeedance2(model: string): boolean {
+  return /seedance-2/i.test(model);
+}
+
+const urls = (v: unknown): string[] => (Array.isArray(v) ? v.filter((u): u is string => typeof u === "string" && Boolean(u)) : []);
+
 /** The ModelArk video task for a Higgsfield-shaped body. Exported for tests. */
 export function bytePlusVideoBody(cfg: Pick<BytePlusConfig, "videoModel" | "videoAudio">, input: Record<string, unknown>, mode: GenerationMode): Record<string, unknown> {
-  if (mode === "edit" || mode === "extend") {
-    throw new GenerationProviderError(`"${MODES[mode].label}" is not available on BytePlus. Switch generation to Higgsfield for it.`, false);
+  const v2 = isSeedance2(cfg.videoModel);
+  // edit and extend send the clip as video_url; reference sends clips as video_urls.
+  const clips = [...(str(input.video_url) ? [str(input.video_url)!] : []), ...urls(input.video_urls)];
+  const audios = urls(input.audio_urls);
+  if (!v2 && (mode === "edit" || mode === "extend" || clips.length || audios.length)) {
+    throw new GenerationProviderError(`Clips and audio need a Seedance 2 model on BytePlus (the video model is ${cfg.videoModel}). The platform admin can change it in Settings.`, false);
   }
-  if ((Array.isArray(input.video_urls) && input.video_urls.length) || (Array.isArray(input.audio_urls) && input.audio_urls.length)) {
-    throw new GenerationProviderError("Clips and audio as references are not available on BytePlus yet. Attach pictures only, or switch generation to Higgsfield.", false);
-  }
-  // Seedance takes its settings as commands after the prompt; a first frame decides the shape itself.
   const first = str(input.image_url);
-  const commands = [
-    `--resolution ${str(input.resolution) ?? "720p"}`,
-    ...(first ? [] : [`--ratio ${str(input.aspect_ratio) ?? "16:9"}`]),
-    ...(typeof input.duration === "number" ? [`--duration ${input.duration}`] : []),
-    "--watermark false",
-  ];
-  const content: Array<Record<string, unknown>> = [{ type: "text", text: `${String(input.prompt ?? "").trim()} ${commands.join(" ")}` }];
+  const ratio = first ? undefined : (str(input.aspect_ratio) ?? "16:9");
+  const duration = typeof input.duration === "number" ? input.duration : undefined;
+  const resolution = str(input.resolution) ?? "720p";
+  // Seedance 2 is told what the clips are for; the director's prompt already describes the change.
+  const lead = mode === "edit" ? "Edit video 1 as follows, keeping everything else the same: " : mode === "extend" ? "Continue video 1 seamlessly from its last frame: " : "";
+  const prompt = `${lead}${String(input.prompt ?? "").trim()}`;
+  const text = v2
+    ? prompt
+    : `${prompt} ${[`--resolution ${resolution}`, ...(ratio ? [`--ratio ${ratio}`] : []), ...(duration ? [`--duration ${duration}`] : []), "--watermark false"].join(" ")}`;
+
+  const content: Array<Record<string, unknown>> = [{ type: "text", text }];
   if (first) content.push({ type: "image_url", image_url: { url: first }, role: "first_frame" });
   const last = str(input.end_image_url);
   if (last) content.push({ type: "image_url", image_url: { url: last }, role: "last_frame" });
-  for (const url of Array.isArray(input.image_urls) ? input.image_urls : []) {
-    if (typeof url === "string" && url) content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
-  }
-  return { model: cfg.videoModel, content, ...(cfg.videoAudio ? { generate_audio: true } : {}) };
+  for (const url of urls(input.image_urls)) content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+  for (const url of clips) content.push({ type: "video_url", video_url: { url }, role: "reference_video" });
+  for (const url of audios) content.push({ type: "audio_url", audio_url: { url }, role: "reference_audio" });
+
+  return {
+    model: cfg.videoModel,
+    content,
+    ...(v2
+      ? { resolution, ...(ratio ? { ratio } : {}), ...(duration && mode !== "edit" ? { duration } : {}), watermark: false, generate_audio: cfg.videoAudio }
+      : cfg.videoAudio
+        ? { generate_audio: true }
+        : {}),
+  };
 }
 
 /** A task's status, in the words the rest of the pipeline uses. Exported for tests. */
@@ -148,8 +170,15 @@ export function byteplus(cfg: BytePlusConfig): GenerationProvider {
       return null;
     },
 
+    // Pictures can travel inline; clips and audio must be fetched from a link, so they get a signed one.
     async uploadImage(bytes, mimeType) {
-      return `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`;
+      if (mimeType.startsWith("image/") && (bytes.byteLength <= 7 * 1024 * 1024 || !hasPublicBaseUrl())) {
+        return `data:${mimeType};base64,${Buffer.from(bytes).toString("base64")}`;
+      }
+      if (!hasPublicBaseUrl()) {
+        throw new GenerationProviderError("BytePlus fetches clips and audio from a link, and this server's address (APP_BASE_URL) is not public.", false);
+      }
+      return providerLink(bytes, mimeType);
     },
 
     async submit(_endpoint, input, mode) {

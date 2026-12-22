@@ -112,16 +112,16 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
     placeholder: "https://ark.ap-southeast.bytepluses.com/api/v3",
     help: "Optional. The ModelArk API address for your account's region.",
   },
-  { key: "BYTEPLUS_IMAGE_MODEL", label: "BytePlus image model", group: "video", secret: false, placeholder: "seedream-4-0-250828", help: "A model id from ModelArk → Model list, or an endpoint id (ep-…)." },
-  { key: "BYTEPLUS_VIDEO_MODEL", label: "BytePlus video model", group: "video", secret: false, placeholder: "seedance-1-0-pro-250528", help: "Seedance is not covered by BytePlus trial credits; it needs a paid balance." },
+  { key: "BYTEPLUS_IMAGE_MODEL", label: "BytePlus image model", group: "video", secret: false, placeholder: "dola-seedream-5-5-261028", help: "A model id from ModelArk → Model list, or an endpoint id (ep-…)." },
+  { key: "BYTEPLUS_VIDEO_MODEL", label: "BytePlus video model", group: "video", secret: false, placeholder: "dreamina-seedance-2-5-260628", help: "Seedance is not covered by BytePlus trial credits; it needs a paid balance." },
   {
     key: "BYTEPLUS_VIDEO_AUDIO",
     label: "BytePlus video sound",
     group: "video",
     secret: false,
     options: [
-      { value: "off", label: "Off" },
       { value: "on", label: "On (Seedance 1.5 and later)" },
+      { value: "off", label: "Off" },
     ],
   },
 

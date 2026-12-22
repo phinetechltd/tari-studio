@@ -190,7 +190,7 @@ describe("languages, the African models and scripts", () => {
     assert.match(text, /On screen: TARI PREPAID METER/);
     const p = scriptToPrompt(script, "Kiswahili");
     assert.match(p, /^0-6 s: A frustrated landlord in his office\. Tenant says in Kiswahili: "Lakini/);
-    assert.match(p, /On-screen text, large and clearly legible: "TARI PREPAID METER"/);
+    assert.match(p, /On-screen text, in very large plain capitals, held still: "TARI PREPAID METER"/);
     assert.equal(scriptSeconds(script), 12);
     const quoted = parseDirectorReply('{"prompt": "She says: \\"Karibu!\\""}', 100)!;
     assert.equal(quoted.prompt, 'She says: "Karibu!"', "a quoted line at the end keeps its quotes");

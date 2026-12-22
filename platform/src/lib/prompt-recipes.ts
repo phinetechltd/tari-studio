@@ -239,7 +239,9 @@ export function scriptToPrompt(s: VideoScript, languageLabel?: string | null): s
       for (const d of sc.dialogue ?? []) parts.push(`${d.speaker} says${say}: "${d.line}".`);
       if (sc.voiceover) parts.push(`Voice-over${say}: "${sc.voiceover}".`);
       if (sc.sfx) parts.push(`Sound: ${sc.sfx.replace(/[.\s]+$/, "")}.`);
-      if (sc.onScreenText?.length) parts.push(`On-screen text, large and clearly legible: ${sc.onScreenText.map((t) => `"${t}"`).join(", ")}.`);
+      // Video models draw a few large words well and garble the rest: one short line per scene.
+      const text = (sc.onScreenText ?? []).map((t) => t.trim()).filter((t) => t && t.split(/\s+/).length <= 4)[0];
+      if (text) parts.push(`On-screen text, in very large plain capitals, held still: "${text}".`);
       return parts.join(" ");
     })
     .join(" ")
@@ -397,6 +399,14 @@ function videoRecipe(brief: DirectorBrief): string {
       "The first frame is a picture that already exists. Keep the product, the people, the logo and any text exactly as they appear in it; describe only the movement, the camera and how light and atmosphere change. Do not describe a different scene.",
     );
   }
+  if (brief.mode === "reference") {
+    lines.push(
+      "Pictures, clips or sound are attached as references, not as the opening shot. Take each person's face, hair, build and clothing, the product and the look from them, give each a role, and place them in the scene the idea describes alongside every other character it names. Refer to them by role (\"the woman from the first picture\"); never copy a reference's background or framing unless the idea asks for it.",
+    );
+  }
+  if (brief.mode === "edit") {
+    lines.push("A clip is attached to be changed. Keep its people, timing and camera unless the idea asks otherwise; describe only what changes, then the rest stays as it is.");
+  }
   if (brief.mode === "extend") {
     lines.push("This continues an existing clip. Carry on the same setting, people, light and motion seamlessly from where it ends; no cut to a new scene unless the idea asks for one.");
   }
@@ -415,6 +425,10 @@ function languageRule(brief: DirectorBrief): string {
 
 /** Model and tool names are never content: a script once called the brand "Seedance". */
 const NO_TOOL_NAMES = "- Never name the AI model, this studio or any tool in spoken lines, on-screen words, the tagline or the script. The only brand is the brand in the data; with no brand given, name none.";
+
+/** Video models garble long or small lettering: words in a clip are kept to what they draw well. */
+const VIDEO_TEXT_RULE =
+  "- Words in a video: prefer speech and voice-over to written words. Show written words only when the script asks for them: at most one line of up to four short common words per scene (a brand name, \"20% OFF\", \"OPEN NOW\"), quoted exactly, in very large plain capital letters on a clean flat area, held still for the whole scene. Never write sentences, phone numbers, web addresses, prices with many digits or small print in the frame; say them instead. No signs, labels or posters with writing in the background.";
 
 const QUALITY_RULES = [
   "- Hands: every visible hand is natural and anatomically correct, with five fingers, doing a simple clear action (holding, pointing, tapping a phone, shaking hands). Avoid close-ups of complicated finger poses.",
@@ -470,6 +484,7 @@ export function directorSystem(brief: DirectorBrief): string {
     "- No words, logos or prices drawn in the picture unless the idea or the script gives the exact words; then quote them exactly and keep them short.",
     languageRule(brief),
     ...QUALITY_RULES,
+    ...(family.media === "VIDEO" ? [VIDEO_TEXT_RULE] : []),
     NO_TOOL_NAMES,
     ...(brief.attachments && brief.attachments.images + brief.attachments.videos + brief.attachments.audios > 0
       ? ["- The person attached reference files (listed in the data). The model receives them: refer to them plainly (\"the person in the reference picture\", \"the product from the reference\", \"the attached clip\") and keep what they show."]
@@ -515,7 +530,7 @@ export function scriptWriterSystem(brief: Pick<DirectorBrief, "seconds" | "choic
     "Each scene: what we see (setting, people, action, camera), who speaks and their exact line, any voice-over, sound effects, and short on-screen text.",
     languageRule({ ...(brief as DirectorBrief) }),
     "- Use only the facts in the brief, brand and product notes. Never invent prices, offers, phone numbers or claims; leave them out when they are not given.",
-    "- Spoken lines are short enough to say inside their scene; on-screen text is a few words, spelled correctly.",
+    "- Spoken lines are short enough to say inside their scene. On-screen text is optional: at most one line of up to four short words per scene, spelled correctly; numbers, phone numbers and web addresses are spoken, not written.",
     NO_TOOL_NAMES,
     ...AFRICAN_CONTEXT,
     ...(african ? [african.style] : []),

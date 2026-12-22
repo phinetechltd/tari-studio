@@ -7,8 +7,10 @@ import { MODES, type GenerationMode } from "./generation-models";
  *
  *   picture asked for, pictures attached        → image-edit (a new picture from them)
  *   video asked for, a clip attached            → edit (the clip changed; other files guide it)
- *   video asked for, one picture                → animate (the picture is the first frame)
- *   video asked for, several pictures or audio  → reference (pictures, clips and sound as references)
+ *   video asked for, pictures or audio          → reference (the people, product and look are taken from
+ *                                                 them and placed in the scene the words describe)
+ *   video asked for, one picture, and the words say to start from it ("animate this", "bring
+ *   this photo to life", "use it as the first frame") → animate (the picture is the first frame)
  *   nothing attached                            → what was asked for (words only)
  *
  * Higgsfield's upload accepts JPEG, PNG, WebP and GIF pictures, MP4 video and WAV
@@ -47,8 +49,19 @@ export const countAttachments = (list: ReadonlyArray<{ kind: AttachmentKind }>):
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/**
+ * Words that ask for the attached picture itself to move, rather than for what is in it to appear
+ * in a new scene. Without them a picture is a reference, never the opening frame.
+ */
+const START_FROM_PICTURE =
+  /\b(animate|bring (?:it|this|the (?:photo|picture|image))(?: \w+)? to life|make (?:it|this|the (?:photo|picture|image)) move|first frame|start(?:s|ing)? (?:from|with) (?:this|the|my) (?:photo|picture|image)|this (?:photo|picture|image) moving)\b/i;
+
+export function asksToStartFromPicture(prompt: string | null | undefined): boolean {
+  return Boolean(prompt && START_FROM_PICTURE.test(prompt));
+}
+
 /** The mode a request runs in once its attachments are counted, and why (shown on the quote). */
-export function routeMode(requested: GenerationMode, c: AttachmentCounts): { mode: GenerationMode; reason: string | null } {
+export function routeMode(requested: GenerationMode, c: AttachmentCounts, prompt?: string | null): { mode: GenerationMode; reason: string | null } {
   const any = c.images + c.videos + c.audios > 0;
   // Continuing a finished clip, or animating a finished picture, keeps its source.
   if (!any || requested === "extend") return { mode: requested, reason: null };
@@ -60,8 +73,8 @@ export function routeMode(requested: GenerationMode, c: AttachmentCounts): { mod
     const extra = c.videos - 1 + c.images + c.audios;
     return { mode: "edit", reason: `Your clip is changed as you describe${extra ? `, guided by ${plural(extra, "more file")}` : ""}.` };
   }
-  if (c.images === 1 && c.audios === 0) return { mode: "animate", reason: "Your picture is the first frame." };
-  return { mode: "reference", reason: `Made with your ${[c.images ? plural(c.images, "picture") : "", c.audios ? plural(c.audios, "audio file") : ""].filter(Boolean).join(" and ")} as references.` };
+  if (c.images === 1 && c.audios === 0 && asksToStartFromPicture(prompt)) return { mode: "animate", reason: "Your picture is the first frame." };
+  return { mode: "reference", reason: `The people, product and look in your ${[c.images ? plural(c.images, "picture") : "", c.audios ? plural(c.audios, "audio file") : ""].filter(Boolean).join(" and ")} are used in the scene you describe.` };
 }
 
 /**

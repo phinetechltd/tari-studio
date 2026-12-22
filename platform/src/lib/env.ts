@@ -135,10 +135,10 @@ const schema = z.object({
   /** ModelArk endpoint for the account's region */
   BYTEPLUS_BASE_URL: z.string().url().default("https://ark.ap-southeast.bytepluses.com/api/v3"),
   /** Model ids from ModelArk → Model list (or an endpoint id "ep-…") */
-  BYTEPLUS_IMAGE_MODEL: z.string().min(1).default("seedream-4-0-250828"),
-  BYTEPLUS_VIDEO_MODEL: z.string().min(1).default("seedance-1-0-pro-250528"),
+  BYTEPLUS_IMAGE_MODEL: z.string().min(1).default("dola-seedream-5-5-261028"),
+  BYTEPLUS_VIDEO_MODEL: z.string().min(1).default("dreamina-seedance-2-5-260628"),
   /** Ask Seedance for a soundtrack; only Seedance 1.5 and later accept it */
-  BYTEPLUS_VIDEO_AUDIO: z.enum(["on", "off"]).default("off"),
+  BYTEPLUS_VIDEO_AUDIO: z.enum(["on", "off"]).default("on"),
   /** Where downloaded generations are kept, relative to the app directory */
   STORAGE_DIR: z.string().default("storage"),
   /** The organisation that owns public orders from the landing page (the operator's own agency) */

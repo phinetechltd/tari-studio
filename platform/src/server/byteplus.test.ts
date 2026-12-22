@@ -39,9 +39,31 @@ describe("BytePlus ModelArk adapter", () => {
     assert.deepEqual(content.slice(1).map((c) => c.role), ["first_frame", "last_frame"]);
   });
 
-  it("refuses the modes BytePlus does not offer", () => {
-    assert.throws(() => bytePlusVideoBody(cfg, { prompt: "x", video_url: "u" }, "extend"), /not available on BytePlus/);
-    assert.throws(() => bytePlusVideoBody(cfg, { prompt: "x", video_urls: ["u"] }, "reference"), /not available on BytePlus/);
+  it("sends Seedance 2 settings as fields and the clip to change as a reference video", () => {
+    const v2 = { ...cfg, videoModel: "dreamina-seedance-2-5-260628", videoAudio: true };
+    const input = buildModelInput("seedance", "edit", { prompt: "Make it night time", aspectRatio: "9:16", sourceUrl: "https://app/clip.mp4", audioUrls: ["https://app/song.wav"] });
+    const body = bytePlusVideoBody(v2, input, "edit");
+    const content = body.content as Array<Record<string, unknown>>;
+    assert.match(String(content[0]!.text), /^Edit video 1 as follows/);
+    assert.doesNotMatch(String(content[0]!.text), /--/);
+    assert.deepEqual(content.slice(1).map((c) => [c.type, c.role]), [["video_url", "reference_video"], ["audio_url", "reference_audio"]]);
+    assert.equal(body.generate_audio, true);
+    assert.equal(body.watermark, false);
+    assert.equal("duration" in body, false, "an edit keeps the clip's length");
+  });
+
+  it("sends reference pictures (not a first frame) and settings for a Seedance 2 reference video", () => {
+    const v2 = { ...cfg, videoModel: "dreamina-seedance-2-5-260628" };
+    const input = buildModelInput("seedance", "reference", { prompt: "She and two friends dance", aspectRatio: "9:16", seconds: 10, imageUrls: ["data:her"] });
+    const body = bytePlusVideoBody(v2, input, "reference");
+    const roles = (body.content as Array<Record<string, unknown>>).slice(1).map((c) => c.role);
+    assert.deepEqual(roles, ["reference_image"]);
+    assert.deepEqual([body.ratio, body.duration, body.resolution], ["9:16", 10, "720p"]);
+  });
+
+  it("refuses clips and audio on a Seedance 1 model, with a clear way out", () => {
+    assert.throws(() => bytePlusVideoBody(cfg, { prompt: "x", video_url: "u" }, "extend"), /need a Seedance 2 model/);
+    assert.throws(() => bytePlusVideoBody(cfg, { prompt: "x", video_urls: ["u"] }, "reference"), /need a Seedance 2 model/);
   });
 
   it("reads task states, including the content filter", () => {

@@ -53,7 +53,11 @@ describe("Studio attachments", () => {
   it("sends each set of files to the right kind of generation", () => {
     const c = (images: number, videos = 0, audios = 0) => ({ images, videos, audios });
     assert.deepEqual(routeMode("video", c(0)), { mode: "video", reason: null }, "words only");
-    assert.equal(routeMode("video", c(1)).mode, "animate", "one picture starts the video");
+    assert.equal(routeMode("video", c(1)).mode, "reference", "one picture guides the video; it is not the first frame");
+    assert.equal(routeMode("video", c(1), "Wanjiru and her two friends dance at a wedding").mode, "reference", "a described scene uses the picture's person");
+    assert.equal(routeMode("video", c(1), "animate this photo, the waves move").mode, "animate", "asked to animate: the picture opens the video");
+    assert.equal(routeMode("video", c(1), "bring this picture to life").mode, "animate");
+    assert.equal(routeMode("video", c(1), "use it as the first frame").mode, "animate");
     assert.equal(routeMode("video", c(2)).mode, "reference", "several pictures guide it");
     assert.equal(routeMode("video", c(0, 0, 1)).mode, "reference", "audio guides it");
     assert.equal(routeMode("video", c(1, 1)).mode, "edit", "a clip is changed (video to video)");
