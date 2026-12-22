@@ -90,7 +90,7 @@ export function SceneInserts({ story, scene, onStory, setError }: { story: Story
                   <Film className="h-5 w-5 text-muted" />
                 </span>
               )}
-              <span className="min-w-0 flex-1 truncate text-sm">{x.name || (x.kind === "IMAGE" ? "Picture" : "Clip")}</span>
+              <span className="min-w-0 flex-1 basis-[10rem] truncate text-sm">{x.name || (x.kind === "IMAGE" ? "Picture" : "Clip")}</span>
               <label className="flex flex-col text-xs text-muted">
                 Plays at (s)
                 <input
