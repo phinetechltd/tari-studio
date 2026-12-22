@@ -128,6 +128,12 @@ const schema = z.object({
   SEO_SOCIAL_PROFILES: z.string().max(2000).optional(),
   /** Which service renders images and video: Higgsfield or BytePlus ModelArk (chosen by the platform admin) */
   GENERATION_PROVIDER: z.enum(["simulator", "higgsfield", "byteplus"]).default("byteplus"),
+  /**
+   * "on": when the chosen platform cannot take a request (no key or credits, model not switched
+   * on, a usage cap, busy, or a kind of generation it does not make), it goes to the other platform
+   * when that one has its key. "off": the chosen platform only.
+   */
+  GENERATION_FALLBACK: z.enum(["on", "off"]).default("on"),
   /** Higgsfield API credentials, "KEY_ID:KEY_SECRET" */
   HF_CREDENTIALS: z.string().optional(),
   /** BytePlus ModelArk API key (ModelArk console → API keys), sent as a Bearer token */

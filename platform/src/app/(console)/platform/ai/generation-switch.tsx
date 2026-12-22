@@ -26,8 +26,11 @@ export function GenerationSwitch({
   keys,
   showSimulator,
   bytePlusModels,
+  fallback,
 }: {
   current: GenerationPlatform;
+  /** Whether a request the chosen platform can't take goes to the other one */
+  fallback: boolean;
   keys: { higgsfield: boolean; byteplus: boolean };
   showSimulator: boolean;
   bytePlusModels: { image: string; video: string };
@@ -41,6 +44,17 @@ export function GenerationSwitch({
     { id: "byteplus", name: "BytePlus ModelArk", detail: `Seedream pictures (${bytePlusModels.image}) and Seedance video (${bytePlusModels.video}).`, keySet: keys.byteplus },
     ...(showSimulator ? [{ id: "simulator" as const, name: "Simulator", detail: "Sample media, for development only.", keySet: true }] : []),
   ];
+
+  const setFallback = async (on: boolean) => {
+    if (pending) return;
+    setPending(current);
+    setNote(null);
+    const r = await callApi("/api/platform/settings", "PUT", { changes: { GENERATION_FALLBACK: on ? "on" : "off" } });
+    setPending(null);
+    if (!r.ok) return setNote({ ok: false, text: r.error?.message ?? "Not saved." });
+    setNote({ ok: true, text: on ? "Saved. When the chosen platform can't take a request, the other one makes it." : "Saved. Only the chosen platform is used." });
+    router.refresh();
+  };
 
   const choose = async (id: GenerationPlatform) => {
     if (id === current || pending) return;
@@ -97,6 +111,19 @@ export function GenerationSwitch({
           );
         })}
       </div>
+      {current !== "simulator" ? (
+        <label className="mt-4 flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={fallback} disabled={Boolean(pending)} onChange={(ev) => setFallback(ev.target.checked)} />
+          <span>
+            <span className="font-medium">Use the other platform when needed</span>
+            <span className="block text-muted">
+              {keys.higgsfield && keys.byteplus
+                ? `If ${current === "byteplus" ? "BytePlus" : "Higgsfield"} can't take a request (no credits, a model not switched on, a usage cap, busy, or a kind it doesn't make), ${current === "byteplus" ? "Higgsfield" : "BytePlus"} makes it instead.`
+                : "Needs both platforms' keys saved."}
+            </span>
+          </span>
+        </label>
+      ) : null}
       {note ? <p className={cn("mt-3 text-sm", note.ok ? "text-emerald-300" : "text-red-300")}>{note.text}</p> : null}
       {!keys.higgsfield || !keys.byteplus ? (
         <p className="mt-3 text-sm text-muted">

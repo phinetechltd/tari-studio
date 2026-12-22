@@ -107,6 +107,17 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
     help: "New generations go to the platform chosen here. Ones already running finish on the platform that started them.",
   },
   {
+    key: "GENERATION_FALLBACK",
+    label: "Use the other platform when needed",
+    group: "video",
+    secret: false,
+    options: [
+      { value: "on", label: "On: if the chosen platform can't take a request, the other one makes it" },
+      { value: "off", label: "Off: the chosen platform only" },
+    ],
+    help: "Covers a missing key or credits, a model that isn't switched on, a usage cap, a busy service, or a kind of generation the chosen platform doesn't make. The other platform needs its key saved.",
+  },
+  {
     key: "HF_CREDENTIALS",
     label: "API key",
     group: "video",

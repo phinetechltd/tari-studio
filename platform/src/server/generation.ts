@@ -27,7 +27,7 @@ import { bytePlusCost, ledgerFor, readBytePlusUsage, usdMicrosToLedgerMilli } fr
 import { alertProviderOutOfCredits, claimAlert, getBytePlusPrices, recordUsage } from "./ai-credits";
 import { isBytePlusRequest } from "./byteplus";
 import { modelByKey, resolveModel } from "./ai-models";
-import { GenerationProviderError, generationProviderFor, modeUnavailable, providerForRequest } from "./higgsfield";
+import { GenerationProviderError, generationPlatforms, modeUnavailable, providerFor, providerForRequest, type GenerationProvider } from "./higgsfield";
 import { reserveSlot } from "./generation-limits";
 import { DeferJob, enqueue } from "./jobs";
 import { notify } from "./notify";
@@ -429,76 +429,100 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
       throw new DeferJob(SLOT_RETRY_MS, slot.reason === "model" ? `Waiting for a free slot on this model (${slot.inUse} of ${slot.cap} in use)` : `Waiting for a free slot (${slot.inUse} of ${slot.cap} in use across the platform)`);
     }
 
-    const provider = await generationProviderFor(asset.organizationId);
-    billedTo = provider.billedTo;
-    generationProviderName = provider.name;
-    // The earlier result it builds on goes to the provider from our copy (a provider's link expires); a
-    // clip still at the provider is used where it is.
-    let parentUrl: string | undefined;
-    if (asset.parent) {
-      const p = asset.parent;
-      if (p.mediaType === "VIDEO" && p.url) parentUrl = p.url;
-      else if (p.storageKey) {
+    // The platforms it may go to: the chosen one, then the other when falling back is on (src/server/higgsfield.ts).
+    const platforms = generationPlatforms();
+
+    /** Sends the request to one platform. "submitted" when it took it; "handled" when the asset already failed for a reason no platform can fix. */
+    const sendTo = async (provider: GenerationProvider): Promise<"submitted" | "handled"> => {
+      // The earlier result it builds on goes to the provider from our copy (a provider's link expires); a
+      // clip still at the provider is used where it is.
+      let parentUrl: string | undefined;
+      if (asset.parent) {
+        const p = asset.parent;
+        if (p.mediaType === "VIDEO" && p.url) parentUrl = p.url;
+        else if (p.storageKey) {
+          try {
+            const sent = await providerUrlsFor([{ key: p.storageKey, mimeType: p.mimeType ?? (p.mediaType === "IMAGE" ? "image/png" : "video/mp4"), kind: p.mediaType === "IMAGE" ? "IMAGE" : "VIDEO" }], provider);
+            parentUrl = sent.images[0] ?? sent.videos[0];
+          } catch (e) {
+            if (e instanceof GenerationProviderError) throw e;
+            console.error("[generation] earlier result unreadable", asset.id, e);
+            await failGeneration(asset.id, "The picture or clip this builds on could not be read. Your credits were returned.");
+            return "handled";
+          }
+        } else parentUrl = p.url ?? undefined;
+      }
+      // A starting picture is sent to the provider first; a video is never started from a picture it never received.
+      let sourceUrl = mode === "image-edit" ? undefined : parentUrl;
+      if (meta.startImage && !sourceUrl) {
+        sourceUrl = await providerUrlFor(asset.organizationId, meta.startImage, meta, provider);
+      }
+      // Attached files go to the provider first; each kind lands in the field its endpoint documents.
+      let refs = { images: [] as string[], videos: [] as string[], audios: [] as string[] };
+      const attached = (meta as { attachments?: StoredAttachment[] }).attachments ?? [];
+      if (attached.length) {
         try {
-          const sent = await providerUrlsFor([{ key: p.storageKey, mimeType: p.mimeType ?? (p.mediaType === "IMAGE" ? "image/png" : "video/mp4"), kind: p.mediaType === "IMAGE" ? "IMAGE" : "VIDEO" }], provider);
-          parentUrl = sent.images[0] ?? sent.videos[0];
+          refs = await providerUrlsFor(attached, provider);
         } catch (e) {
           if (e instanceof GenerationProviderError) throw e;
-          console.error("[generation] earlier result unreadable", asset.id, e);
-          await failGeneration(asset.id, "The picture or clip this builds on could not be read. Your credits were returned.");
-          return;
+          console.error("[generation] attachment unreadable", asset.id, e);
+          await failGeneration(asset.id, "One of the files you attached could not be read. Attach it again and retry; your credits were returned.");
+          return "handled";
         }
-      } else parentUrl = p.url ?? undefined;
-    }
-    // A starting picture is sent to the provider first; a video is never started from a picture it never received.
-    let sourceUrl = mode === "image-edit" ? undefined : parentUrl;
-    if (meta.startImage && !sourceUrl) {
-      sourceUrl = await providerUrlFor(asset.organizationId, meta.startImage, meta, provider);
-    }
-    // Attached files go to the provider first; each kind lands in the field its endpoint documents.
-    let refs = { images: [] as string[], videos: [] as string[], audios: [] as string[] };
-    const attached = (meta as { attachments?: StoredAttachment[] }).attachments ?? [];
-    if (attached.length) {
-      try {
-        refs = await providerUrlsFor(attached, provider);
-      } catch (e) {
-        if (e instanceof GenerationProviderError) throw e;
-        console.error("[generation] attachment unreadable", asset.id, e);
-        await failGeneration(asset.id, "One of the files you attached could not be read. Attach it again and retry; your credits were returned.");
-        return;
+        if (mode === "animate" && !sourceUrl) sourceUrl = refs.images.shift();
+        if (mode === "edit" && !sourceUrl) sourceUrl = refs.videos.shift();
       }
-      if (mode === "animate" && !sourceUrl) sourceUrl = refs.images.shift();
-      if (mode === "edit" && !sourceUrl) sourceUrl = refs.videos.shift();
-    }
-    const family = await familyOf(asset, mode);
-    // A picture made from an earlier picture: that picture leads, the attached ones follow (within the model's limit).
-    if (mode === "image-edit" && parentUrl) refs.images = [parentUrl, ...refs.images].slice(0, FAMILIES[family].refs?.images ?? 1);
-    let input: Record<string, unknown>;
-    try {
-      input = buildModelInput(family, mode, {
-        prompt,
-        seconds: asset.durationSeconds ?? undefined,
-        aspectRatio: (asset.aspectRatio ?? MODES[mode].defaultAspect) as AspectRatio,
-        sourceUrl,
-        endImageUrl: mode === "animate" ? refs.images[0] : undefined,
-        imageUrls: mode === "animate" ? [] : refs.images,
-        videoUrls: refs.videos,
-        audioUrls: refs.audios,
+      const family = await familyOf(asset, mode);
+      // A picture made from an earlier picture: that picture leads, the attached ones follow (within the model's limit).
+      if (mode === "image-edit" && parentUrl) refs.images = [parentUrl, ...refs.images].slice(0, FAMILIES[family].refs?.images ?? 1);
+      let input: Record<string, unknown>;
+      try {
+        input = buildModelInput(family, mode, {
+          prompt,
+          seconds: asset.durationSeconds ?? undefined,
+          aspectRatio: (asset.aspectRatio ?? MODES[mode].defaultAspect) as AspectRatio,
+          sourceUrl,
+          endImageUrl: mode === "animate" ? refs.images[0] : undefined,
+          imageUrls: mode === "animate" ? [] : refs.images,
+          videoUrls: refs.videos,
+          audioUrls: refs.audios,
+        });
+      } catch (e) {
+        console.error("[generation] request not accepted by the model", asset.id, e);
+        await failGeneration(asset.id, `This request does not suit the chosen model (${friendlyModelError((e as Error).message)}). Your credits were returned.`);
+        return "handled";
+      }
+      // What the platform will be charged, recorded as usage when the render completes.
+      // Generation is platform-managed, so every finished render draws on the platform balance.
+      const cost = provider.billedTo === "platform" && asset.providerMilliCredits === null ? await provider.estimate(asset.model, input, mode) : null;
+      const requestId = await provider.submit(asset.model, input, mode);
+      await db.generatedAsset.update({
+        where: { id: asset.id },
+        data: {
+          externalRequestId: requestId,
+          ...(cost ? { providerMilliCredits: cost.milliCredits, providerUsdMicros: cost.usdMicros } : {}),
+          ...(provider.name !== platforms[0] ? { metadata: { ...((asset.metadata ?? {}) as Prisma.JsonObject), platform: provider.name, fellBackFrom: platforms[0] } as Prisma.InputJsonObject } : {}),
+        },
       });
-    } catch (e) {
-      console.error("[generation] request not accepted by the model", asset.id, e);
-      await failGeneration(asset.id, `This request does not suit the chosen model (${friendlyModelError((e as Error).message)}). Your credits were returned.`);
-      return;
+      await schedulePoll(asset, 0);
+      return "submitted";
+    };
+
+    for (const [i, platform] of platforms.entries()) {
+      const isLast = i === platforms.length - 1;
+      try {
+        const provider = providerFor(platform);
+        billedTo = provider.billedTo;
+        generationProviderName = provider.name;
+        await sendTo(provider);
+        return;
+      } catch (e) {
+        if (!(e instanceof GenerationProviderError) || isLast) throw e;
+        // This platform cannot take it (key, credits, model not on, a cap, busy, or a mode it does not make): the next one tries.
+        if (e.outOfCredits) await alertProviderOutOfCredits(e.message, ledgerFor(platform)).catch((error) => console.error("[generation] out-of-credits alert", error));
+        console.warn(`[generation] ${platform} could not take ${asset.id} (${e.message.slice(0, 200)}); trying ${platforms[i + 1]}`);
+      }
     }
-    // What the platform will be charged, recorded as usage when the render completes.
-    // Generation is platform-managed, so every finished render draws on the platform balance.
-    const cost = provider.billedTo === "platform" && asset.providerMilliCredits === null ? await provider.estimate(asset.model, input, mode) : null;
-    if (cost) {
-      await db.generatedAsset.update({ where: { id: asset.id }, data: { providerMilliCredits: cost.milliCredits, providerUsdMicros: cost.usdMicros } });
-    }
-    const requestId = await provider.submit(asset.model, input, mode);
-    await db.generatedAsset.update({ where: { id: asset.id }, data: { externalRequestId: requestId } });
-    await schedulePoll(asset, 0);
   } catch (e) {
     if (e instanceof DeferJob) throw e;
     if (e instanceof GenerationProviderError && e.outOfCredits && billedTo === "platform") {

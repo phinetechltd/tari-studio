@@ -149,6 +149,7 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
         keys={{ higgsfield: Boolean(e.HF_CREDENTIALS?.includes(":")), byteplus: Boolean(e.BYTEPLUS_API_KEY) }}
         showSimulator={process.env.NODE_ENV !== "production" || e.GENERATION_PROVIDER === "simulator"}
         bytePlusModels={{ image: e.BYTEPLUS_IMAGE_MODEL, video: e.BYTEPLUS_VIDEO_MODEL }}
+        fallback={e.GENERATION_FALLBACK === "on"}
       />
 
       {!live ? (
