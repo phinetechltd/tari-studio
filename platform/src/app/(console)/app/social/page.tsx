@@ -126,7 +126,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
               const meta = (c.metadata ?? {}) as { lastCheck?: { at: string; ok: boolean; detail: string } };
               const p = PLATFORM[c.platform] ?? { label: c.platform, className: "bg-wash/10 text-ink" };
               return (
-                <li key={c.id} className="card p-4">
+                <li key={c.id} className="card min-w-0 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <span className={cn("rounded-lg px-2 py-1 text-[11px] font-bold", p.className)}>{p.label}</span>
@@ -171,7 +171,7 @@ export default async function SocialPage({ searchParams }: { searchParams: Promi
       {postTotal > 0 ? (
         <section aria-labelledby="queue">
           <SectionTitle id="queue">Posts</SectionTitle>
-          <div className="card overflow-x-auto">
+          <div className="card relative overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">

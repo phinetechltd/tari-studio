@@ -67,7 +67,8 @@ export function Notice(props: { tone?: "warning" | "info" | "danger" | "success"
 
 /** A horizontally scrollable table wrapper so wide tables never break a phone layout. */
 export function TableWrap(props: { children: ReactNode }) {
-  return <div className="card overflow-x-auto [&_tbody_tr:hover]:bg-wash/[0.02] [&_th]:whitespace-nowrap">{props.children}</div>;
+  // `relative` keeps absolutely placed children (sr-only labels, menus) inside the scroll box, so a wide table never widens the page.
+  return <div className="card relative overflow-x-auto [&_tbody_tr:hover]:bg-wash/[0.02] [&_th]:whitespace-nowrap">{props.children}</div>;
 }
 
 export function StatCard(props: { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; href?: string }) {

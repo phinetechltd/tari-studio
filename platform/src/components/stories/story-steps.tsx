@@ -16,7 +16,7 @@ interface Batch {
 
 function Step({ n, done, title, body, children }: { n: number; done: boolean; title: string; body: string; children?: React.ReactNode }) {
   return (
-    <li className="flex flex-wrap items-start gap-3 border-b border-line py-3 last:border-0">
+    <li className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-line py-3 last:border-0 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
       <span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${done ? "bg-success/25 text-success" : "bg-primary/20 text-primary"}`} aria-hidden>
         {done ? <Check className="h-4 w-4" /> : n}
       </span>
@@ -27,7 +27,8 @@ function Step({ n, done, title, body, children }: { n: number; done: boolean; ti
         </p>
         <p className="text-sm text-muted">{body}</p>
       </div>
-      <div className="flex flex-wrap gap-2">{children}</div>
+      {/* Under the text on a phone, beside it on wider screens */}
+      <div className="col-start-2 flex flex-wrap gap-2 sm:col-start-3 sm:justify-end">{children}</div>
     </li>
   );
 }

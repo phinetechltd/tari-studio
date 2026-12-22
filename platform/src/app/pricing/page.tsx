@@ -118,7 +118,7 @@ export default async function PricingPage() {
                 One credit balance for everything. Credits have no cash value and are not a wallet or stored value. An image is {pricing.imageCredits} credits and video is {pricing.videoCreditsPerStep} credits per started {pricing.videoStepSeconds} seconds. You see the cost before anything is made, and a failed generation is refunded.
               </p>
             </div>
-            <div className="overflow-x-auto rounded-3xl border border-wash/[0.08]">
+            <div className="relative overflow-x-auto rounded-3xl border border-wash/[0.08]">
               <table className="w-full min-w-[520px] text-sm">
                 <thead className="bg-wash/[0.03] text-left text-xs uppercase tracking-wider text-muted">
                   <tr>
@@ -151,7 +151,7 @@ export default async function PricingPage() {
         <section className="px-4 py-16 sm:px-6">
           <div className="mx-auto max-w-[1400px]">
             <h2 className="text-center font-poppins text-3xl font-extrabold uppercase tracking-tight">Compare plans</h2>
-            <div className="mt-8 overflow-x-auto rounded-3xl border border-wash/[0.08]">
+            <div className="relative mt-8 overflow-x-auto rounded-3xl border border-wash/[0.08]">
               <table className="w-full min-w-[720px] text-sm">
                 <thead>
                   <tr className="bg-wash/[0.03]">

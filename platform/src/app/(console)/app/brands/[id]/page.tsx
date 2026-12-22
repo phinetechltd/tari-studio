@@ -128,7 +128,7 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
       </section>
 
       {/* Quick stats */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-8">
+      <div className="mb-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           { label: "Products", count: brand._count.catalogueItems, href: `/app/products?brand=${brand.id}` },
           { label: "Content Tasks", count: brand._count.tasks, href: "/app/content" },

@@ -62,7 +62,7 @@ export function PolicyMatrix({ events, policy, smsMode, emailMode }: { events: P
 
   return (
     <div className="card overflow-hidden">
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
             <tr className="border-b border-line text-left text-muted">

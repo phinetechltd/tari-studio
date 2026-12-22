@@ -28,7 +28,7 @@ export default function CookiesPage() {
       </p>
 
       <Section title="Cookies we set">
-        <div className="overflow-x-auto rounded-xl border border-line">
+        <div className="relative overflow-x-auto rounded-xl border border-line">
           <table className="w-full min-w-[520px] text-left text-sm">
             <thead className="bg-wash/[0.05] text-xs uppercase tracking-wider text-muted">
               <tr>

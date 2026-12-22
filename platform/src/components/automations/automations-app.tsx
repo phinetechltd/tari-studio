@@ -468,7 +468,7 @@ export function AutomationsApp(props: {
         {props.runs.length === 0 ? (
           <p className="text-sm text-muted">Nothing has run yet.</p>
         ) : (
-          <div className="card overflow-x-auto">
+          <div className="card relative overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-line text-left text-xs text-muted">
