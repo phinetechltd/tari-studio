@@ -19,7 +19,9 @@ import { listModels } from "@/server/ai-models";
 import { recentLedgerMoves, usageReport } from "@/server/ai-usage";
 import { getPricing } from "@/server/pricing-store";
 
-import { BudgetForm, BytePlusPricesForm, CreditMoves, ModelRow, TextPricesForm, type ModelRowView } from "./ai-controls";
+import { missedRenders } from "@/server/cost-catchup";
+
+import { BudgetForm, BytePlusPricesForm, ChargeMissed, CreditMoves, ModelRow, TextPricesForm, type ModelRowView } from "./ai-controls";
 import { BytePlusAccount } from "./byteplus-account";
 import { bytePlusBillingConfigured, bytePlusBillingSnapshot } from "@/server/byteplus-billing";
 import { GenerationSwitch, type GenerationPlatform } from "./generation-switch";
@@ -63,16 +65,8 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
     // Higgsfield's own count this month, to check the ledger against (BytePlus has no usage API).
     isHf ? higgsfieldUsage(monthStart) : Promise.resolve(null),
     db.providerCreditLedger.aggregate({ where: { provider: PROVIDER, kind: "USAGE", createdAt: { gte: monthStart } }, _sum: { usdMicros: true }, _count: { _all: true } }),
-    // Finished Higgsfield renders this month that never got a cost (so never reduced the balance).
-    db.generatedAsset.count({
-      where: {
-        status: "READY",
-        readyAt: { gte: monthStart },
-        providerMilliCredits: null,
-        externalRequestId: { not: null },
-        NOT: [{ externalRequestId: { startsWith: "sim_" } }, { externalRequestId: { startsWith: "bp" } }],
-      },
-    }),
+    // Finished Higgsfield renders (any month) that never reduced the balance.
+    isHf ? missedRenders().then((r) => r.length) : Promise.resolve(0),
     getBytePlusPrices(),
   ]);
   const [bpConfigured, bpSnapshot] = isHf ? [false, null] : await Promise.all([bytePlusBillingConfigured(), bytePlusBillingSnapshot()]);
@@ -189,8 +183,9 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
         </Notice>
       ) : null}
       {isHf && unpriced > 0 ? (
-        <Notice tone="warning" title={`${unpriced} Higgsfield render${unpriced === 1 ? "" : "s"} this month never reduced the balance`}>
-          They finished without a cost estimate, so the recorded balance is too high. Compare with Higgsfield&apos;s count below and use “Match the Higgsfield console” to correct it.
+        <Notice tone="warning" title={`${unpriced} finished Higgsfield render${unpriced === 1 ? "" : "s"} never reduced the balance`}>
+          Their cost could not be read when they finished, so the recorded balance is too high. Charge them now: each is priced from Higgsfield&apos;s own rate for its model, length and size.
+          <ChargeMissed count={unpriced} />
         </Notice>
       ) : null}
       {!balance.hasTopUps ? (
