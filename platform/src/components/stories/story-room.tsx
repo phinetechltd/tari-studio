@@ -36,7 +36,7 @@ function Waiting({ title, body }: { title: string; body: string }) {
 /** A page of the storybook: a numbered chapter with its own heading. */
 function Page({ n, title, children, id }: { n: number; title: string; children: React.ReactNode; id?: string }) {
   return (
-    <section id={id} className="card relative scroll-mt-24 overflow-hidden p-6 sm:p-8" aria-labelledby={`page-${n}`}>
+    <section id={id} className="card relative scroll-mt-24 overflow-hidden p-4 sm:p-8" aria-labelledby={`page-${n}`}>
       <p className="text-xs font-semibold uppercase tracking-[0.22em] text-primary">Page {n}</p>
       <h2 id={`page-${n}`} className="mt-1 font-display text-2xl font-bold text-ink">
         {title}
@@ -357,7 +357,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
             </p>
           </div>
           {story.status === "READY" ? (
-            <div className="text-right text-sm text-muted">
+            <div className="text-sm text-muted sm:text-right">
               <p>{story.scenes.length} scenes · {Math.round(story.totalSeconds)} s</p>
               <p>About {story.estimateCredits} credits to produce every scene</p>
             </div>
