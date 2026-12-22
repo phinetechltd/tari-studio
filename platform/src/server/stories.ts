@@ -44,7 +44,8 @@ import { assetView, creditsFor, requestGeneration } from "./generation";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
 import { promptFacts } from "./prompt-context";
-import { createThread, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
+import { wallet } from "./credits";
+import { createThread, generateFromQuote, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
 import type { StoredAttachment } from "./studio-attachments";
 
 /**
@@ -115,6 +116,8 @@ export interface SceneView extends StoryScene {
   startsFromPicture: boolean;
   /** In the film or not, and the trims */
   edit: SceneEdit;
+  /** Pictures and clips put into the scene, where they play, and where to see them */
+  inserts: Array<{ id: string; kind: "IMAGE" | "VIDEO"; name: string; at: number | null; seconds: number | null; url: string }>;
 }
 
 export interface FilmView {
@@ -218,6 +221,14 @@ async function storyView(s: Story): Promise<StoryView> {
       pictureCredits,
       startsFromPicture: Boolean(qm?.mode === "animate" && qm.parentAssetId),
       edit: editOf(r.edit),
+      inserts: editOf(r.edit).inserts.map((x) => ({
+        id: x.id,
+        kind: x.kind,
+        name: x.name,
+        at: x.at,
+        seconds: x.seconds,
+        url: x.source === "asset" ? `/api/content/assets/${x.ref}/file` : `/api/stories/${s.id}/scenes/${r.id}/inserts/${x.id}`,
+      })),
     };
   });
   const directions = Array.isArray(s.directions) ? (s.directions as unknown as StoryDirection[]) : [];
@@ -663,4 +674,96 @@ export async function createScenePicture(principal: Principal, storyId: string, 
   });
   await auditAs(principal, "AI_GENERATE", "Story", story.id, { scenePicture: row.position, credits: plan.credits, references: plan.refs.length }, request);
   return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}
+
+// ── the whole story at once ─────────────────────────────────────────────
+
+export interface BatchResult {
+  story: StoryView;
+  /** How many were started (pictures or clips) */
+  started: number;
+  /** Why some were not, in a sentence the person can act on */
+  note: string | null;
+}
+
+/** "Your plan makes 2 at a time" and the like: the batch stops there, and what started keeps going. */
+function batchStop(e: unknown, started: number, left: number, what: string): string | null {
+  if (e instanceof ApiError && (e.code === "PARALLEL_LIMIT" || e.status === 429)) {
+    return `${e.message} ${started} ${what} started; press again for the other ${left} once they finish.`;
+  }
+  if (e instanceof ApiError && e.code === "INSUFFICIENT_CREDITS") return `${e.message} ${started} ${what} started before the credits ran out.`;
+  return null;
+}
+
+/**
+ * "Draw every scene": a picture for each scene that has none (finished or being drawn). The total is
+ * checked against the credits first; each picture is charged as it starts, like a single one.
+ */
+export async function drawAllScenes(principal: Principal, storyId: string, request?: Request): Promise<BatchResult> {
+  const story = await getStory(principal, storyId);
+  if (story.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const todo = story.scenes.filter((s) => !s.picture || s.picture.status === "FAILED");
+  if (todo.length === 0) return { story, started: 0, note: "Every scene already has a picture." };
+  const need = todo.reduce((n, s) => n + s.pictureCredits, 0);
+  const w = await wallet(orgIdOf(principal));
+  if (!w.unmetered && w.credits < need) {
+    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} scene${todo.length === 1 ? "" : "s"} needs ${need} credits; you have ${w.credits}. Top up, or draw scenes one at a time.`, { needed: need, balance: w.credits });
+  }
+  let started = 0;
+  let note: string | null = null;
+  for (const s of todo) {
+    try {
+      await createScenePicture(principal, storyId, s.id, request);
+      started++;
+    } catch (e) {
+      note = batchStop(e, started, todo.length - started, started === 1 ? "picture" : "pictures");
+      if (!note) throw e;
+      break;
+    }
+  }
+  return { story: await getStory(principal, storyId), started, note };
+}
+
+/**
+ * "Make every scene": a priced quote in the Studio project for each scene without one (each starts
+ * from its picture when it has one). Nothing is charged; `generateAllScenes` does that on one press.
+ */
+export async function produceAllScenes(principal: Principal, storyId: string): Promise<BatchResult & { credits: number }> {
+  const story = await getStory(principal, storyId);
+  if (story.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  let started = 0;
+  for (const s of story.scenes) {
+    if (s.quote && !s.quote.generated) continue; // already quoted
+    if (s.asset && s.asset.status !== "FAILED") continue; // already made or being made
+    await produceScene(principal, storyId, s.id);
+    started++;
+  }
+  const after = await getStory(principal, storyId);
+  const credits = after.scenes.reduce((n, s) => n + (s.quote && !s.quote.generated ? (s.quote.credits ?? 0) : 0), 0);
+  return { story: after, started, credits, note: null };
+}
+
+/** "Generate all": every scene's waiting quote is generated, after one check that the credits cover them all. */
+export async function generateAllScenes(principal: Principal, storyId: string): Promise<BatchResult> {
+  const story = await getStory(principal, storyId);
+  const waiting = story.scenes.filter((s) => s.quote && !s.quote.generated);
+  if (waiting.length === 0) return { story, started: 0, note: "Nothing is waiting. Make the scenes first." };
+  const need = waiting.reduce((n, s) => n + (s.quote!.credits ?? 0), 0);
+  const w = await wallet(orgIdOf(principal));
+  if (!w.unmetered && w.credits < need) {
+    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Making ${waiting.length} clip${waiting.length === 1 ? "" : "s"} needs ${need} credits; you have ${w.credits}. Top up, or generate scenes one at a time.`, { needed: need, balance: w.credits });
+  }
+  let started = 0;
+  let note: string | null = null;
+  for (const s of waiting) {
+    try {
+      await generateFromQuote(orgIdOf(principal), principal.userId, s.quote!.messageId);
+      started++;
+    } catch (e) {
+      note = batchStop(e, started, waiting.length - started, started === 1 ? "clip" : "clips");
+      if (!note) throw e;
+      break;
+    }
+  }
+  return { story: await getStory(principal, storyId), started, note };
 }

@@ -1,12 +1,14 @@
 "use client";
 
-import { Download, Film, Loader2, Share2 } from "lucide-react";
+import { Download, Film, Loader2, Share2, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
 import { callApi } from "@/components/json-form";
 import { Badge } from "@/components/ui";
 import type { SceneView, StoryView } from "@/server/stories";
+
+import { SceneInserts } from "./scene-inserts";
 
 function EditRow({ story, scene, onStory, setError }: { story: StoryView; scene: SceneView; onStory: (s: StoryView) => void; setError: (e: string | null) => void }) {
   const [trimStart, setTrimStart] = useState(String(scene.edit.trimStart));
@@ -31,7 +33,13 @@ function EditRow({ story, scene, onStory, setError }: { story: StoryView; scene:
       <div className="min-w-0">
         <p className="truncate font-medium">{scene.title}</p>
         <p className="text-xs text-muted">
-          {ready ? `Clip ready, ${clipSeconds} s` : scene.asset?.status === "GENERATING" ? "Clip being made" : "No clip yet: make it in the scene above"}
+          {ready
+            ? `Clip ready, ${clipSeconds} s${scene.inserts.length ? ` · ${scene.inserts.length} put in` : ""}`
+            : scene.asset?.status === "GENERATING"
+              ? "Clip being made"
+              : scene.inserts.length
+                ? `Made of what you put in (${scene.inserts.length})`
+                : "No clip yet: make it in the scene above, or put a picture or clip in"}
         </p>
       </div>
       <label className="text-xs text-muted">
@@ -43,6 +51,7 @@ function EditRow({ story, scene, onStory, setError }: { story: StoryView; scene:
         <input type="number" min={0} max={29} step={0.5} className="input !min-h-[34px] mt-1 w-24" value={trimEnd} disabled={!ready} onChange={(e) => setTrimEnd(e.target.value)} onBlur={() => Number(trimEnd) !== scene.edit.trimEnd && save({ trimEnd: Number(trimEnd) || 0 })} />
       </label>
       <span className="text-sm text-muted">{ready && scene.edit.include ? `${Math.round(kept * 10) / 10} s` : "–"}</span>
+      <SceneInserts story={story} scene={scene} onStory={onStory} setError={setError} />
     </li>
   );
 }
@@ -56,7 +65,7 @@ export function FilmPanel({ story, onStory, setError }: { story: StoryView; onSt
   const [burn, setBurn] = useState(story.film?.burnCaptions ?? true);
   const [busy, setBusy] = useState(false);
   const included = story.scenes.filter((s) => s.edit.include);
-  const missing = included.filter((s) => !(s.asset?.status === "READY" && s.asset.mediaType === "VIDEO"));
+  const missing = included.filter((s) => !(s.asset?.status === "READY" && s.asset.mediaType === "VIDEO") && s.inserts.length === 0);
   const film = story.film;
 
   async function assemble() {
@@ -89,7 +98,7 @@ export function FilmPanel({ story, onStory, setError }: { story: StoryView; onSt
       </div>
       {missing.length > 0 && included.length > 0 ? (
         <p className="text-sm text-warning">
-          Make the clip for scene{missing.length > 1 ? "s" : ""} {missing.map((s) => s.position).join(", ")} first, or untick {missing.length > 1 ? "them" : "it"} to leave {missing.length > 1 ? "them" : "it"} out.
+          Make the clip for scene{missing.length > 1 ? "s" : ""} {missing.map((s) => s.position).join(", ")} first, put a picture or clip of your own in, or untick {missing.length > 1 ? "them" : "it"} to leave {missing.length > 1 ? "them" : "it"} out.
         </p>
       ) : null}
 
@@ -125,8 +134,13 @@ export function FilmPanel({ story, onStory, setError }: { story: StoryView; onSt
             <Link href="/app/social" className="btn-quiet !min-h-[36px] text-sm">
               <Share2 className="mr-1 inline h-4 w-4" /> Post it from Social
             </Link>
+            {story.threadId ? (
+              <Link href={`/content?project=${story.threadId}`} className="btn-primary !min-h-[36px] text-sm">
+                <Wand2 className="mr-1 inline h-4 w-4" /> Open in the Studio
+              </Link>
+            ) : null}
           </div>
-          <p className="mt-2 text-xs text-muted">The film is also in your Library, ready to post to Facebook, Instagram or TikTok.</p>
+          <p className="mt-2 text-xs text-muted">The film is in the story&apos;s Studio project and your Library: build on it there, or post it to Facebook, Instagram or TikTok.</p>
         </div>
       ) : null}
     </div>

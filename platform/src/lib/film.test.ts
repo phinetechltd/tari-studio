@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { captionCues, editOf, ffmpegArgs, filterPath, frameFor, keptRange, toSrt, toVtt } from "./film";
+import { sceneSegments, captionCues, editOf, ffmpegArgs, filterPath, frameFor, keptRange, toSrt, toVtt } from "./film";
 
 describe("film assembly", () => {
   it("reads scene edits with safe defaults", () => {
-    assert.deepEqual(editOf(null), { include: true, trimStart: 0, trimEnd: 0 });
-    assert.deepEqual(editOf({ include: false, trimStart: "1.5" }), { include: false, trimStart: 1.5, trimEnd: 0 });
-    assert.deepEqual(editOf({ trimStart: -3 }), { include: true, trimStart: 0, trimEnd: 0 }, "a bad edit falls back to the whole clip");
+    assert.deepEqual(editOf(null), { include: true, trimStart: 0, trimEnd: 0, inserts: [] });
+    assert.deepEqual(editOf({ include: false, trimStart: "1.5" }), { include: false, trimStart: 1.5, trimEnd: 0, inserts: [] });
+    assert.deepEqual(editOf({ trimStart: -3 }), { include: true, trimStart: 0, trimEnd: 0, inserts: [] }, "a bad edit falls back to the whole clip");
   });
 
   it("keeps at least a second of every clip, whatever the trims", () => {
-    assert.deepEqual(keptRange(10, { include: true, trimStart: 1, trimEnd: 2 }), { start: 1, length: 7 });
-    assert.deepEqual(keptRange(5, { include: true, trimStart: 4.5, trimEnd: 0 }), { start: 4, length: 1 });
-    assert.deepEqual(keptRange(5, { include: true, trimStart: 3, trimEnd: 3 }), { start: 3, length: 1 });
+    assert.deepEqual(keptRange(10, { trimStart: 1, trimEnd: 2 }), { start: 1, length: 7 });
+    assert.deepEqual(keptRange(5, { trimStart: 4.5, trimEnd: 0 }), { start: 4, length: 1 });
+    assert.deepEqual(keptRange(5, { trimStart: 3, trimEnd: 3 }), { start: 3, length: 1 });
   });
 
   it("frames each shape", () => {
@@ -61,5 +61,60 @@ describe("film assembly", () => {
     assert.doesNotMatch(ffmpegArgs([{ path: "a", start: 0, length: 4, hasAudio: true }], frameFor("16:9"), "o").join(" "), /subtitles/);
     assert.throws(() => ffmpegArgs([], frameFor("16:9"), "o"));
     assert.equal(filterPath("/a/b's.srt"), "/a/b\\'s.srt");
+  });
+});
+
+describe("pictures and clips put into a scene", () => {
+  const edit = { trimStart: 1, trimEnd: 1 };
+
+  it("cuts the clip at the insert's second and carries on after it", () => {
+    // A 10 s clip with 1 s trimmed from each end keeps 1..9; a picture at 3 s plays after 1..4.
+    const segs = sceneSegments({ duration: 10 }, edit, [{ id: "p", kind: "IMAGE", at: 3, seconds: 2 }]);
+    assert.deepEqual(segs, [
+      { from: "clip", start: 1, length: 3, still: false, fade: false },
+      { from: "insert", insertId: "p", start: 0, length: 2, still: true, fade: true },
+      { from: "clip", start: 4, length: 5, still: false, fade: false },
+    ]);
+  });
+
+  it("plays inserts in time order, puts the ones with no second after the clip, and keeps a clip's own length", () => {
+    const segs = sceneSegments({ duration: 10 }, { trimStart: 0, trimEnd: 0 }, [
+      { id: "late", kind: "VIDEO", at: null, seconds: null, duration: 4 },
+      { id: "b", kind: "VIDEO", at: 6, seconds: 2, duration: 5 },
+      { id: "a", kind: "IMAGE", at: 2, seconds: null },
+    ]);
+    assert.deepEqual(segs.map((s) => [s.from, s.insertId ?? "", s.start, s.length]), [
+      ["clip", "", 0, 2],
+      ["insert", "a", 0, 3],
+      ["clip", "", 2, 4],
+      ["insert", "b", 0, 2],
+      ["clip", "", 6, 4],
+      ["insert", "late", 0, 4],
+    ]);
+  });
+
+  it("keeps a point past the clip's end at the end, and makes a clip-less scene of its inserts", () => {
+    const past = sceneSegments({ duration: 5 }, { trimStart: 0, trimEnd: 0 }, [{ id: "x", kind: "IMAGE", at: 30, seconds: 1 }]);
+    assert.deepEqual(past.map((s) => s.from), ["clip", "insert"]);
+    const only = sceneSegments(null, { trimStart: 0, trimEnd: 0 }, [{ id: "a", kind: "IMAGE", at: 5, seconds: null }, { id: "b", kind: "VIDEO", at: null, seconds: 20, duration: 6 }]);
+    assert.deepEqual(only.map((s) => [s.insertId, s.length]), [["a", 3], ["b", 6]]);
+  });
+
+  it("loops a picture, gives it a slow push-in, and fades inserts in and out", () => {
+    const args = ffmpegArgs(
+      [
+        { path: "/c/clip.mp4", start: 0, length: 4, hasAudio: true },
+        { path: "/c/pic.png", start: 0, length: 3, hasAudio: false, still: true, fade: true },
+      ],
+      { width: 1080, height: 1920 },
+      "/c/out.mp4",
+    );
+    const joined = args.join(" ");
+    assert.match(joined, /-loop 1 -framerate 30 -t 3 -i \/c\/pic\.png/);
+    assert.match(joined, /-ss 0 -t 4 -i \/c\/clip\.mp4/);
+    const filter = args[args.indexOf("-filter_complex") + 1]!;
+    assert.match(filter, /\[1:v\][^;]*zoompan=z='1\+0\.06\*on\/90'[^;]*fade=t=in:st=0:d=0\.35,fade=t=out:st=2\.65:d=0\.35/);
+    assert.doesNotMatch(filter.split(";")[0]!, /fade|zoompan/, "the scene's own clip is not faded");
+    assert.match(filter, /concat=n=2:v=1:a=1/);
   });
 });

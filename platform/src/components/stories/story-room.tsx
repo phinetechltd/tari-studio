@@ -10,6 +10,7 @@ import { byKey, formatOf, GENRES, STRUCTURES, TECHNIQUES } from "@/lib/narrative
 import type { SceneView, StoryView } from "@/server/stories";
 
 import { FilmPanel } from "./film-panel";
+import { StorySteps } from "./story-steps";
 
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
 const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
@@ -359,7 +360,6 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
             <div className="text-right text-sm text-muted">
               <p>{story.scenes.length} scenes · {Math.round(story.totalSeconds)} s</p>
               <p>About {story.estimateCredits} credits to produce every scene</p>
-              {story.threadId ? <Link href={`/content?project=${story.threadId}`} className="text-primary hover:underline">Open the Studio project</Link> : null}
             </div>
           ) : null}
         </div>
@@ -438,6 +438,8 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
             </div>
             <p className="mt-1 text-[11px] text-muted">Timeline: each block is a scene, its width its length. Green means the clip is made.</p>
           </nav>
+
+          <StorySteps story={story} onStory={setStory} setError={setError} />
 
           <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/25 via-wash/[0.04] to-transparent p-8 sm:p-12" aria-label="Cover">
             <BookOpenText className="h-8 w-8 text-primary" />
@@ -538,7 +540,10 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
           </Page>
 
           <Page n={8} title="The film" id="film">
-            <p className="mb-4 text-sm text-muted">Choose which scenes go in and trim their ends, then put the film together. The clips are joined in scene order, framed for {f.aspectRatio}, with captions from the script.</p>
+            <p className="mb-4 text-sm text-muted">
+              Choose which scenes go in and trim their ends. Put your own pictures and clips into any scene, at the second they should play: the scene&apos;s clip is cut there and carries on after,
+              and what you put in fades in and out to blend. The film is joined in scene order, framed for {f.aspectRatio}, with captions from the script.
+            </p>
             <FilmPanel story={story} onStory={setStory} setError={setError} />
           </Page>
         </div>
