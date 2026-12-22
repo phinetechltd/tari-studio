@@ -26,7 +26,7 @@ export const PLATFORM_GROUPS: Array<{ id: PlatformGroup; name: string; summary: 
   { id: "ai", name: "Active AI provider", summary: "Which AI runs the Studio chat, captions and WhatsApp replies: Claude, NVIDIA, or both (fallback order)." },
   { id: "ai-claude", name: "Claude (Anthropic)", summary: "The Anthropic key and models for the Claude provider." },
   { id: "ai-nvidia", name: "NVIDIA NIM", summary: "The NVIDIA key, models and endpoint for the NVIDIA provider." },
-  { id: "video", name: "Image & video generation", summary: "Higgsfield renders the ads, reels and posters." },
+  { id: "video", name: "Image & video generation", summary: "Choose the service that renders the ads, reels and posters: Higgsfield or BytePlus (Seedream images, Seedance video)." },
   { id: "social", name: "Meta: Facebook, Instagram, WhatsApp", summary: "The Meta app behind Facebook Login, publishing and the WhatsApp webhook." },
   { id: "mpesa", name: "M-Pesa (Daraja)", summary: "STK push for orders, plans and credit top-ups." },
   { id: "paystack", name: "Paystack", summary: "Cards, M-Pesa and Apple Pay on Paystack's checkout, and card renewals for plans." },
@@ -92,15 +92,38 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
 
   {
     key: "GENERATION_PROVIDER",
-    label: "Mode",
+    label: "Generation platform",
     group: "video",
     secret: false,
     options: [
-      { value: "higgsfield", label: "Live (Higgsfield)" },
+      { value: "byteplus", label: "BytePlus ModelArk (Seedream, Seedance) — default" },
+      { value: "higgsfield", label: "Higgsfield" },
       { value: "simulator", label: "Simulator (development only)" },
     ],
+    help: "New generations go to the platform chosen here. Ones already running finish on the platform that started them.",
   },
   { key: "HF_CREDENTIALS", label: "Higgsfield credentials", group: "video", secret: true, placeholder: "KEY_ID:KEY_SECRET" },
+  { key: "BYTEPLUS_API_KEY", label: "BytePlus API key", group: "video", secret: true, help: "BytePlus console → ModelArk → API keys. Activate the Seedream and Seedance models on the same account." },
+  {
+    key: "BYTEPLUS_BASE_URL",
+    label: "BytePlus endpoint",
+    group: "video",
+    secret: false,
+    placeholder: "https://ark.ap-southeast.bytepluses.com/api/v3",
+    help: "Optional. The ModelArk API address for your account's region.",
+  },
+  { key: "BYTEPLUS_IMAGE_MODEL", label: "BytePlus image model", group: "video", secret: false, placeholder: "seedream-4-0-250828", help: "A model id from ModelArk → Model list, or an endpoint id (ep-…)." },
+  { key: "BYTEPLUS_VIDEO_MODEL", label: "BytePlus video model", group: "video", secret: false, placeholder: "seedance-1-0-pro-250528", help: "Seedance is not covered by BytePlus trial credits; it needs a paid balance." },
+  {
+    key: "BYTEPLUS_VIDEO_AUDIO",
+    label: "BytePlus video sound",
+    group: "video",
+    secret: false,
+    options: [
+      { value: "off", label: "Off" },
+      { value: "on", label: "On (Seedance 1.5 and later)" },
+    ],
+  },
 
   {
     key: "META_PROVIDER",

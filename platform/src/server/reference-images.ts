@@ -95,6 +95,8 @@ export async function providerUrlFor(organizationId: string, ref: StartImageRef,
 
 /** Sends a file to the provider's storage, or reuses the link from a recent upload of the same bytes. */
 export async function uploadCached(bytes: Buffer, mimeType: string, provider: GenerationProvider): Promise<string> {
+  // BytePlus takes the file inline (a data URL) in the request itself: nothing is stored, so nothing to reuse.
+  if (provider.name === "byteplus") return provider.uploadImage(bytes, mimeType);
   const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
   const name = provider.name === "simulator" ? "SIMULATOR" : "HIGGSFIELD";
   const cached = await db.providerFile.findUnique({ where: { provider_sha256: { provider: name, sha256 } } });

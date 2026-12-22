@@ -188,8 +188,14 @@ export async function runProviderChecks(): Promise<ProviderCheck[]> {
     );
   }
 
-  if (e.GENERATION_PROVIDER !== "higgsfield") {
-    results.push({ name: "Image & video", outcome: "skip", detail: "Simulator. Switch to Live with Higgsfield credentials." });
+  if (e.GENERATION_PROVIDER === "simulator") {
+    results.push({ name: "Image & video", outcome: "skip", detail: "Simulator. Choose Higgsfield or BytePlus and add its key." });
+  } else if (e.GENERATION_PROVIDER === "byteplus") {
+    results.push(
+      e.BYTEPLUS_API_KEY
+        ? { name: "Image & video", outcome: "ok", detail: `BytePlus key loaded (images ${e.BYTEPLUS_IMAGE_MODEL}, video ${e.BYTEPLUS_VIDEO_MODEL}); checked on the first generation.` }
+        : { name: "Image & video", outcome: "fail", detail: "BytePlus is chosen but BYTEPLUS_API_KEY is missing." },
+    );
   } else {
     results.push(
       e.HF_CREDENTIALS?.includes(":")

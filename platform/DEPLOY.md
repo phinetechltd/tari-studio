@@ -32,7 +32,7 @@ Copy `.env.example` to `.env` on the server and fill it in there. Never copy `.e
 | `PAYMENT_PROVIDER` + `MPESA_*` | `daraja` with production Daraja credentials |
 | `PAYSTACK_PROVIDER` / `PAYSTACK_SECRET_KEY` | `paystack` and your `sk_live_…` key, or `off` to offer M-Pesa only |
 | `NEXT_PUBLIC_PRODUCT_NAME` | `Tari Studio` (read at build time) |
-| `GENERATION_PROVIDER` / `HF_CREDENTIALS` | `higgsfield` and your key |
+| `GENERATION_PROVIDER` / `BYTEPLUS_API_KEY` (or `HF_CREDENTIALS`) | `byteplus` (the default) and your ModelArk key, or `higgsfield` and its key |
 | `EMAIL_PROVIDER` | `smtp` |
 
 Production refuses to start a stand-in: `simulator`, `fixtures` or `console` providers throw on first use when `NODE_ENV=production`.

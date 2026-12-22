@@ -6,6 +6,8 @@ import { env } from "@/lib/env";
 import { MODES, normaliseStatus, outputUrl, type GenerationMode, type RemoteStatus } from "@/lib/generation-models";
 import { providerName } from "@/lib/providers";
 
+import { byteplus, isBytePlusRequest } from "./byteplus";
+
 /**
  * Talks to the Higgsfield API (docs.higgsfield.ai): submit a request, then poll
  * `/requests/{id}/status` until it completes. Plain fetch against the documented
@@ -45,7 +47,7 @@ export interface CostEstimate {
 }
 
 export interface GenerationProvider {
-  readonly name: "higgsfield" | "simulator";
+  readonly name: "higgsfield" | "byteplus" | "simulator";
   /** Whose credits pay: the platform's account, or an organisation's own saved key */
   readonly billedTo: "platform" | "organization";
   submit(endpoint: string, input: Record<string, unknown>, mode: GenerationMode): Promise<string>;
@@ -210,39 +212,56 @@ function simulator(delayMs = Number(process.env.SIMULATOR_GEN_MS ?? 8000)): Gene
   };
 }
 
-/** The provider for new generations. Refuses the simulator in production. */
-export function generationProvider(): GenerationProvider {
-  if (providerName("GENERATION") === "simulator") return simulator();
+function higgsfieldFromEnv(): GenerationProvider {
   const credentials = env().HF_CREDENTIALS;
   if (!credentials || !credentials.includes(":")) {
-    throw new GenerationProviderError("Generation is not configured: set HF_CREDENTIALS to KEY_ID:KEY_SECRET.", false);
-  }
-  return higgsfield(credentials);
-}
-
-/**
- * The provider for an organisation's generations: generation is platform-managed,
- * so every organisation runs on the deployment's HF_CREDENTIALS. The
- * organizationId stays in the signature for the callers and for metering; it no
- * longer selects a key.
- */
-export async function generationProviderFor(organizationId: string): Promise<GenerationProvider> {
-  void organizationId;
-  if (providerName("GENERATION") === "simulator") return simulator();
-  const credentials = env().HF_CREDENTIALS;
-  if (!credentials || !credentials.includes(":")) {
-    throw new GenerationProviderError("Generation is not configured: the platform admin sets HF_CREDENTIALS (console Deployment keys or the server .env).", false);
+    throw new GenerationProviderError("Generation is not configured: the platform admin sets HF_CREDENTIALS (Settings → Deployment keys, or the server .env).", false);
   }
   return higgsfield(credentials, "platform");
 }
 
+function bytePlusFromEnv(): GenerationProvider {
+  const e = env();
+  if (!e.BYTEPLUS_API_KEY) {
+    throw new GenerationProviderError("Generation is not configured: the platform admin sets BYTEPLUS_API_KEY (Settings → Deployment keys, or the server .env).", false);
+  }
+  return byteplus({
+    apiKey: e.BYTEPLUS_API_KEY,
+    baseUrl: e.BYTEPLUS_BASE_URL,
+    imageModel: e.BYTEPLUS_IMAGE_MODEL,
+    videoModel: e.BYTEPLUS_VIDEO_MODEL,
+    videoAudio: e.BYTEPLUS_VIDEO_AUDIO === "on",
+  });
+}
+
 /**
- * The provider an existing request belongs to, judged by its id. A request
- * started on the simulator is never re-checked against Higgsfield. Generation
- * is platform-managed: the deployment's credentials handle every request.
+ * The provider for new generations: the platform the super admin chose in Settings
+ * (GENERATION_PROVIDER = higgsfield | byteplus). Refuses the simulator in production.
+ */
+export function generationProvider(): GenerationProvider {
+  const name = providerName("GENERATION");
+  if (name === "simulator") return simulator();
+  if (name === "byteplus") return bytePlusFromEnv();
+  return higgsfieldFromEnv();
+}
+
+/**
+ * The provider for an organisation's generations: generation is platform-managed,
+ * so every organisation runs on the deployment's chosen platform and keys. The
+ * organizationId stays in the signature for the callers and for metering.
+ */
+export async function generationProviderFor(organizationId: string): Promise<GenerationProvider> {
+  void organizationId;
+  return generationProvider();
+}
+
+/**
+ * The provider an existing request belongs to, judged by its id, so a render keeps
+ * being checked where it started even after the admin switches platforms.
  */
 export async function providerForRequest(requestId: string, organizationId?: string): Promise<GenerationProvider> {
   void organizationId;
   if (requestId.startsWith("sim_")) return simulator();
-  return generationProvider();
+  if (isBytePlusRequest(requestId)) return bytePlusFromEnv();
+  return higgsfieldFromEnv();
 }

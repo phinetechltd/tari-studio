@@ -17,7 +17,7 @@ export async function LaunchChecklist() {
     { ok: e.APP_BASE_URL.startsWith("https://"), label: "Public address uses HTTPS", fix: "Set APP_BASE_URL to the https:// address in the server's .env.", href: "/settings" },
     { ok: secretsAvailable(), label: "Key vault ready", fix: "Set CREDENTIALS_KEY in the server's .env so keys can be stored.", href: "/settings" },
     { ok: e.PAYMENT_PROVIDER === "daraja" || e.PAYSTACK_PROVIDER === "paystack", label: "Live payments (M-Pesa or Paystack)", fix: "Switch M-Pesa or Paystack to Live in Settings.", href: "/settings#deployment" },
-    { ok: e.GENERATION_PROVIDER === "higgsfield", label: "Live image and video generation", fix: "Switch Image & video to Live with Higgsfield credentials.", href: "/settings#deployment" },
+    { ok: e.GENERATION_PROVIDER !== "simulator", label: "Live image and video generation", fix: "Choose Higgsfield or BytePlus under Image & video and add its key.", href: "/settings#deployment" },
     { ok: e.AI_PROVIDER !== "fixtures", label: "Live AI writing (Claude)", fix: "Choose Anthropic and add an API key.", href: "/settings#deployment" },
     { ok: e.EMAIL_PROVIDER === "smtp", label: "Email sends through SMTP", fix: "Enter your SMTP account under Email.", href: "/settings#deployment" },
     { ok: e.SMS_PROVIDER === "bonga" || e.SMS_PROVIDER === "off", label: "SMS through Bonga (or switched off)", fix: "Enter Bonga credentials under SMS, or switch SMS off.", href: "/settings#deployment" },

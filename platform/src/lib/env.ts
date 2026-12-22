@@ -126,9 +126,19 @@ const schema = z.object({
   BING_SITE_VERIFICATION: z.string().max(200).optional(),
   /** The product's official social profiles, comma-separated URLs (search engines link them to the site) */
   SEO_SOCIAL_PROFILES: z.string().max(2000).optional(),
-  GENERATION_PROVIDER: z.enum(["simulator", "higgsfield"]).default("simulator"),
+  /** Which service renders images and video: Higgsfield or BytePlus ModelArk (chosen by the platform admin) */
+  GENERATION_PROVIDER: z.enum(["simulator", "higgsfield", "byteplus"]).default("byteplus"),
   /** Higgsfield API credentials, "KEY_ID:KEY_SECRET" */
   HF_CREDENTIALS: z.string().optional(),
+  /** BytePlus ModelArk API key (ModelArk console → API keys), sent as a Bearer token */
+  BYTEPLUS_API_KEY: z.string().optional(),
+  /** ModelArk endpoint for the account's region */
+  BYTEPLUS_BASE_URL: z.string().url().default("https://ark.ap-southeast.bytepluses.com/api/v3"),
+  /** Model ids from ModelArk → Model list (or an endpoint id "ep-…") */
+  BYTEPLUS_IMAGE_MODEL: z.string().min(1).default("seedream-4-0-250828"),
+  BYTEPLUS_VIDEO_MODEL: z.string().min(1).default("seedance-1-0-pro-250528"),
+  /** Ask Seedance for a soundtrack; only Seedance 1.5 and later accept it */
+  BYTEPLUS_VIDEO_AUDIO: z.enum(["on", "off"]).default("off"),
   /** Where downloaded generations are kept, relative to the app directory */
   STORAGE_DIR: z.string().default("storage"),
   /** The organisation that owns public orders from the landing page (the operator's own agency) */

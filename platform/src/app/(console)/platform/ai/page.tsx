@@ -55,7 +55,8 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
     .filter((m) => m && !m.startsWith("fixtures"))
     .map((model) => ({ model, listed: hasPrice(model), inputUsdPerMTok: prices[model]?.inputUsdPerMTok ?? null, outputUsdPerMTok: prices[model]?.outputUsdPerMTok ?? null }));
   const e = env();
-  const live = e.GENERATION_PROVIDER === "higgsfield";
+  const live = e.GENERATION_PROVIDER !== "simulator";
+  const onBytePlus = e.GENERATION_PROVIDER === "byteplus";
   const usdToKes = pricing.conversion?.usdToKes ?? 130;
   const obs = new Map(observed.map((o) => [o.modelKey ?? "", o]));
 
@@ -101,8 +102,8 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
         title="AI & credits"
         subtitle="The platform's Higgsfield balance, alert levels, the models customers can choose, and where the spend goes."
         actions={
-          <a href="https://console.higgsfield.ai" target="_blank" rel="noreferrer" className="btn-quiet">
-            Higgsfield console
+          <a href={onBytePlus ? "https://console.byteplus.com/ark" : "https://console.higgsfield.ai"} target="_blank" rel="noreferrer" className="btn-quiet">
+            {onBytePlus ? "BytePlus console" : "Higgsfield console"}
           </a>
         }
       />
@@ -113,11 +114,19 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
 
       {!live ? (
         <Notice tone="info" title="Generation is on the simulator">
-          Renders use sample media and record simulated costs. Switch to Live with Higgsfield credentials in{" "}
+          Renders use sample media and record simulated costs. Choose Higgsfield or BytePlus and add its key in{" "}
           <Link href="/settings" className="underline">
             Settings
           </Link>{" "}
           to spend real credits.
+        </Notice>
+      ) : onBytePlus ? (
+        <Notice tone="info" title="Generation runs on BytePlus ModelArk">
+          New renders go to Seedream (pictures) and Seedance (video). BytePlus has no cost estimate per request, so the balance below only moves with Higgsfield renders: check spend in the BytePlus billing console. Change platform in{" "}
+          <Link href="/settings" className="underline">
+            Settings
+          </Link>
+          .
         </Notice>
       ) : null}
       {low ? (
