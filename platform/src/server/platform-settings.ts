@@ -25,6 +25,8 @@ export interface PlatformSettingStatus {
   options?: Array<{ value: string; label: string }>;
   placeholder?: string;
   help?: string;
+  shownWhen?: { key: string; values: string[] };
+  subgroup?: string;
   /** Where the value in force comes from. */
   source: "dashboard" | "env" | null;
   /** The value for plain settings; a masked hint for secrets. */
@@ -56,6 +58,8 @@ export async function platformSettingsStatus(): Promise<{ vaultReady: boolean; s
       options: spec.options,
       placeholder: spec.placeholder,
       help: spec.help,
+      shownWhen: spec.shownWhen,
+      subgroup: spec.subgroup,
       source: dashboard ? "dashboard" : envRaw ? "env" : null,
       value: active ? (spec.secret ? maskHint(active) : active) : null,
       envValue: spec.secret ? null : envRaw,

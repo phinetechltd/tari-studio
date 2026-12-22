@@ -20,13 +20,17 @@ export interface PlatformSettingSpec {
   options?: Array<{ value: string; label: string }>;
   placeholder?: string;
   help?: string;
+  /** Shown only while another setting in the group has one of these values (e.g. a platform's own keys) */
+  shownWhen?: { key: string; values: string[] };
+  /** A heading the field sits under inside its group (the platform it belongs to) */
+  subgroup?: string;
 }
 
 export const PLATFORM_GROUPS: Array<{ id: PlatformGroup; name: string; summary: string }> = [
   { id: "ai", name: "Active AI provider", summary: "Which AI runs the Studio chat, captions and WhatsApp replies: Claude, NVIDIA, or both (fallback order)." },
   { id: "ai-claude", name: "Claude (Anthropic)", summary: "The Anthropic key and models for the Claude provider." },
   { id: "ai-nvidia", name: "NVIDIA NIM", summary: "The NVIDIA key, models and endpoint for the NVIDIA provider." },
-  { id: "video", name: "Image & video generation", summary: "Choose the service that renders the ads, reels and posters: Higgsfield or BytePlus (Seedream images, Seedance video)." },
+  { id: "video", name: "Image & video generation", summary: "Pick the service that renders the ads, reels and posters (BytePlus or Higgsfield); only the chosen one's settings show." },
   { id: "social", name: "Meta: Facebook, Instagram, WhatsApp", summary: "The Meta app behind Facebook Login, publishing and the WhatsApp webhook." },
   { id: "mpesa", name: "M-Pesa (Daraja)", summary: "STK push for orders, plans and credit top-ups." },
   { id: "paystack", name: "Paystack", summary: "Cards, M-Pesa and Apple Pay on Paystack's checkout, and card renewals for plans." },
@@ -102,23 +106,62 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
     ],
     help: "New generations go to the platform chosen here. Ones already running finish on the platform that started them.",
   },
-  { key: "HF_CREDENTIALS", label: "Higgsfield credentials", group: "video", secret: true, placeholder: "KEY_ID:KEY_SECRET" },
-  { key: "BYTEPLUS_API_KEY", label: "BytePlus API key", group: "video", secret: true, help: "BytePlus console → ModelArk → API keys. Activate the Seedream and Seedance models on the same account." },
+  {
+    key: "HF_CREDENTIALS",
+    label: "API key",
+    group: "video",
+    secret: true,
+    placeholder: "KEY_ID:KEY_SECRET",
+    help: "From console.higgsfield.ai → API keys.",
+    subgroup: "Higgsfield",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["higgsfield"] },
+  },
+  {
+    key: "BYTEPLUS_API_KEY",
+    label: "API key",
+    group: "video",
+    secret: true,
+    help: "BytePlus console → ModelArk → API Key Management (not an access key ID and secret). Activate the Seedream and Seedance models on the same account.",
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
+  },
   {
     key: "BYTEPLUS_BASE_URL",
-    label: "BytePlus endpoint",
+    label: "Endpoint",
     group: "video",
     secret: false,
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
     placeholder: "https://ark.ap-southeast.bytepluses.com/api/v3",
     help: "Optional. The ModelArk API address for your account's region.",
   },
-  { key: "BYTEPLUS_IMAGE_MODEL", label: "BytePlus image model", group: "video", secret: false, placeholder: "dola-seedream-5-5-261028", help: "A model id from ModelArk → Model list, or an endpoint id (ep-…)." },
-  { key: "BYTEPLUS_VIDEO_MODEL", label: "BytePlus video model", group: "video", secret: false, placeholder: "dreamina-seedance-2-5-260628", help: "Seedance is not covered by BytePlus trial credits; it needs a paid balance." },
   {
-    key: "BYTEPLUS_VIDEO_AUDIO",
-    label: "BytePlus video sound",
+    key: "BYTEPLUS_IMAGE_MODEL",
+    label: "Image model (Seedream)",
     group: "video",
     secret: false,
+    placeholder: "dola-seedream-5-5-261028",
+    help: "A model id from ModelArk → Model list, or an endpoint id (ep-…).",
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
+  },
+  {
+    key: "BYTEPLUS_VIDEO_MODEL",
+    label: "Video model (Seedance)",
+    group: "video",
+    secret: false,
+    placeholder: "dreamina-seedance-2-5-260628",
+    help: "Seedance is not covered by BytePlus trial credits; it needs a paid balance.",
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
+  },
+  {
+    key: "BYTEPLUS_VIDEO_AUDIO",
+    label: "Video sound",
+    group: "video",
+    secret: false,
+    subgroup: "BytePlus ModelArk",
+    shownWhen: { key: "GENERATION_PROVIDER", values: ["byteplus"] },
     options: [
       { value: "on", label: "On (Seedance 1.5 and later)" },
       { value: "off", label: "Off" },
