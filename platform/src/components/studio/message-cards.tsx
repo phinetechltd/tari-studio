@@ -1,8 +1,9 @@
 "use client";
 
-import { CircleX, Clapperboard, Copy, Download, FastForward, FileText, Film, Heart, LoaderIcon, Music, Pencil, Plus, Repeat, RotateCcw, ScrollText, Sparkles, ThumbsDown, ThumbsUp, Trash2, Wand2, X } from "lucide-react";
+import { ChevronDown, CircleX, Clapperboard, Copy, Download, FastForward, FileText, Film, Heart, Layers, LoaderIcon, Music, Pencil, Plus, Repeat, RotateCcw, ScrollText, Sparkles, ThumbsDown, ThumbsUp, Trash2, Wand2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { BUILD_ON, buildOnActions, type BuildOnAction } from "@/lib/build-on";
 import { formatKES } from "@/lib/money";
 import { ASPECT_RATIOS, creditsFor, MODES, secondsLabel, type CustomerModel, type GenerationMode } from "@/lib/generation-models";
 import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS } from "@/lib/pricing";
@@ -29,7 +30,7 @@ export function AttachmentChips({ files, onRemove, className }: { files: Attache
             <img src={f.url ?? `/api/studio/attachments/${f.id}`} alt="" className="h-6 w-6 shrink-0 rounded-full object-cover" />
           ) : (
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-wash/10" aria-hidden>
-              {f.kind === "VIDEO" ? <Film className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
+              {f.kind === "VIDEO" ? <Film className="h-3.5 w-3.5" /> : (f.kind as string) === "DOCUMENT" ? <FileText className="h-3.5 w-3.5" /> : <Music className="h-3.5 w-3.5" />}
             </span>
           )}
           <span className="min-w-0 truncate">{f.name}</span>
@@ -92,7 +93,7 @@ const MODE_LABEL: Record<QuoteMeta["mode"], string> = {
   extend: "Extend clip",
 };
 
-type QuotePatch = Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices };
+type QuotePatch = Partial<Pick<QuoteMeta, "seconds" | "aspectRatio" | "prompt" | "mode" | "modelKey">> & { choices?: StudioChoices; removeAttachment?: string };
 
 const selectClass = "mt-1 min-h-[36px] w-full rounded-lg border border-wash/10 bg-wash/[0.06] px-2 text-sm text-ink";
 
@@ -226,7 +227,9 @@ export function QuoteCard({
   producingOrder: string | null;
 }) {
   const meta = message.meta!;
-  const [editing, setEditing] = useState(false);
+  // "Change it" opens with the earlier words ready to edit: the person only says what is different.
+  const asksForChange = Boolean(meta.buildOn && BUILD_ON[meta.buildOn].asksForChange);
+  const [editing, setEditing] = useState(asksForChange);
   const [draft, setDraft] = useState(meta.prompt);
   const [seconds, setSeconds] = useState(meta.seconds ?? 10);
   const [busy, setBusy] = useState(false);
@@ -243,7 +246,7 @@ export function QuoteCard({
   const have = balances?.credits ?? 0;
   const short = balances !== null && !balances.unmetered && have < cost.credits;
   // Made from an earlier result: the kind is fixed. With attached files, Image or Video re-routes them.
-  const derived = meta.mode === "extend" || (meta.mode === "animate" && !meta.attachments?.length);
+  const derived = Boolean(meta.parentAssetId) || meta.mode === "extend" || (meta.mode === "animate" && !meta.attachments?.length);
   const fixedLength = meta.mode === "edit";
 
   const run = async (fn: () => Promise<void>) => {
@@ -281,10 +284,24 @@ export function QuoteCard({
       </div>
 
       <p className="mt-2 text-ink/90">{message.body}</p>
-      {meta.mode !== "image" && meta.mode !== "video" && <p className="mt-1 text-xs font-medium text-primary">{MODE_LABEL[meta.mode]}</p>}
-      {meta.attachments?.length ? <AttachmentChips files={meta.attachments} className="mt-3" /> : null}
-      {(meta.routeNote || meta.fitNote) && (
-        <p className="mt-2 text-xs text-ink/50">{[meta.routeNote, meta.fitNote].filter(Boolean).join(" ")}</p>
+      {meta.parentAssetId ? (
+        <p className="mt-2 flex items-center gap-2 text-xs font-medium text-primary">
+          {isVideo && meta.mode !== "animate" ? (
+            <Film className="h-4 w-4" />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={`/api/content/assets/${meta.parentAssetId}/file`} alt="" className="h-8 w-8 rounded-md object-cover" />
+          )}
+          {meta.buildOn ? BUILD_ON[meta.buildOn].label : MODE_LABEL[meta.mode]}: built on your earlier {meta.mode === "animate" || MODES[meta.mode].media === "IMAGE" ? "picture" : "clip"}
+        </p>
+      ) : (
+        meta.mode !== "image" && meta.mode !== "video" && <p className="mt-1 text-xs font-medium text-primary">{MODE_LABEL[meta.mode]}</p>
+      )}
+      {meta.attachments?.length ? (
+        <AttachmentChips files={meta.attachments} className="mt-3" onRemove={busy ? undefined : (id) => void run(() => onPatch({ removeAttachment: id }))} />
+      ) : null}
+      {(meta.refsNote || meta.routeNote || meta.fitNote) && (
+        <p className="mt-2 text-xs text-ink/50">{[meta.refsNote, meta.routeNote, meta.fitNote].filter(Boolean).join(" ")}</p>
       )}
       {meta.script && (
         <details className="mt-3 rounded-lg border border-wash/[0.08] bg-wash/[0.02] p-2.5">
@@ -297,6 +314,7 @@ export function QuoteCard({
 
       {editing ? (
         <div className="mt-3">
+          {asksForChange && <p className="mb-1 text-xs text-ink/60">Say what to change. Everything you do not mention stays the same.</p>}
           <label className="sr-only" htmlFor={`prompt-${message.id}`}>Prompt</label>
           <textarea
             id={`prompt-${message.id}`}
@@ -463,7 +481,14 @@ export function QuoteCard({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void run(onGenerate)}
+            onClick={() => void run(async () => {
+              // Words typed but not saved are what the person means: save them, then generate.
+              if (editing && draft.trim() !== meta.prompt && draft.trim().length >= 3) {
+                await onPatch({ prompt: draft });
+                setEditing(false);
+              }
+              await onGenerate();
+            })}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-onprimary hover:bg-primary/90 disabled:opacity-60"
           >
             {busy ? <LoaderIcon className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
@@ -773,6 +798,7 @@ export function GenerationCard({
   asset,
   feedback,
   onDerive,
+  unavailable = [],
   onAgain,
   onImprove,
   onAutomate,
@@ -783,7 +809,10 @@ export function GenerationCard({
   asset: AssetView;
   /** The signed-in person's feedback on it */
   feedback?: FeedbackView | null;
-  onDerive: (mode: "animate" | "extend") => Promise<void>;
+  /** "Build on this": a new quote that starts from this result */
+  onDerive: (action: BuildOnAction) => Promise<void>;
+  /** Kinds the generation service in use does not make right now */
+  unavailable?: readonly GenerationMode[];
   onAgain: () => Promise<void>;
   /** Makes a new quote from this result with the person's suggestions added */
   onImprove?: (suggestions: string) => Promise<void>;
@@ -798,6 +827,7 @@ export function GenerationCard({
   const elapsed = useElapsed(asset.createdAt, asset.status === "GENERATING");
   const [busy, setBusy] = useState(false);
   const [improving, setImproving] = useState(false);
+  const [building, setBuilding] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
   const [showScript, setShowScript] = useState(false);
   const [suggestion, setSuggestion] = useState("");
@@ -875,14 +905,15 @@ export function GenerationCard({
             <Download className="h-3.5 w-3.5" /> Download
           </a>
         )}
-        {asset.status === "READY" && asset.canDerive && !isVideo && (
-          <button type="button" disabled={busy} onClick={() => void run(() => onDerive("animate"))} className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-3 text-xs text-ink/80 hover:bg-wash/[0.06]">
-            <Wand2 className="h-3.5 w-3.5" /> Animate
-          </button>
-        )}
-        {asset.status === "READY" && asset.canDerive && isVideo && (
-          <button type="button" disabled={busy} onClick={() => void run(() => onDerive("extend"))} className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-3 text-xs text-ink/80 hover:bg-wash/[0.06]">
-            <FastForward className="h-3.5 w-3.5" /> Extend
+        {asset.status === "READY" && asset.canDerive && (
+          <button
+            type="button"
+            disabled={busy}
+            aria-expanded={building}
+            onClick={() => setBuilding((v) => !v)}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-primary/15 px-3 text-xs font-medium text-ink hover:bg-primary/25"
+          >
+            <Layers className="h-3.5 w-3.5" /> Build on this <ChevronDown className={cn("h-3 w-3 transition-transform", building && "rotate-180")} />
           </button>
         )}
         {asset.status === "READY" && onImprove && (
@@ -909,6 +940,34 @@ export function GenerationCard({
           </button>
         )}
       </div>
+
+      {building && asset.canDerive && (
+        <div className="border-t border-wash/[0.06] p-3" role="group" aria-label="Build on this">
+          <p className="text-xs text-ink/60">Start something new from this {isVideo ? "clip" : "picture"}. Its words, brand and characters come along; you see the price before anything is charged.</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            {buildOnActions(asset.mediaType).map((action) => {
+              const spec = BUILD_ON[action];
+              const off = unavailable.includes(spec.mode);
+              const Icon = action === "animate" ? Wand2 : action === "extend" ? FastForward : action === "variation" ? Copy : Pencil;
+              return (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={busy || off}
+                  onClick={() => void run(async () => {
+                    await onDerive(action);
+                    setBuilding(false);
+                  })}
+                  className="rounded-xl border border-wash/10 p-3 text-left hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-ink"><Icon className="h-4 w-4" /> {spec.label}</span>
+                  <span className="mt-0.5 block text-xs text-ink/50">{off ? "Not available right now" : spec.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {showPrompt && <SentPrompt asset={asset} onReuse={onReuse} />}
       {showScript && asset.script && (

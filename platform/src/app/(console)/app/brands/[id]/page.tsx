@@ -1,11 +1,13 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { AiPicturesPanel } from "@/components/ai-pictures-panel";
 import { BrandMemoryPanel } from "@/components/brands/brand-memory-panel";
 import { PageHeader, Badge, EmptyState, TableWrap } from "@/components/ui";
 import { can } from "@/lib/rbac";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/session";
 import { brandAnalytics } from "@/server/brands";
+import { listAttachments, MAX_BRAND_ATTACHMENTS } from "@/server/brand-profile";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -40,6 +42,9 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
   });
 
   const analytics = await brandAnalytics(id);
+  const files = await listAttachments(organizationId, id);
+  const pictures = files.filter((f) => f.kind === "IMAGE");
+  const canCreateImage = can(principal, "brand:write") && can(principal, "ai:generate") && brand.status === "ACTIVE";
   const memory = await db.brandMemoryNote.findMany({ where: { organizationId, brandId: id }, orderBy: [{ source: "desc" }, { createdAt: "asc" }] });
 
   return (
@@ -94,6 +99,33 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
         // eslint-disable-next-line @next/next/no-img-element
         <img src={`/api/brands/${brand.id}/cover?v=${brand.updatedAt.getTime()}`} alt="" className="mb-6 aspect-[3/1] w-full rounded-card border border-line object-cover" />
       ) : null}
+
+      <section aria-labelledby="brand-pictures" className="card mb-8 p-4">
+        <h2 id="brand-pictures" className="text-sm font-medium">Pictures</h2>
+        {pictures.length === 0 ? (
+          <p className="mt-1 text-sm text-muted">{canCreateImage ? "No pictures yet. Create one, or add your own from Edit Brand." : "No pictures yet."}</p>
+        ) : (
+          <ul className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {pictures.map((p) => (
+              <li key={p.id} className="overflow-hidden rounded-xl border border-line">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.url} alt={p.label} className="aspect-square w-full object-cover" loading="lazy" />
+              </li>
+            ))}
+          </ul>
+        )}
+        {canCreateImage ? (
+          <div className="mt-3">
+            <AiPicturesPanel
+              endpoint={`/api/brands/${brand.id}/ai-pictures`}
+              kind="brand"
+              hasPictures={pictures.length > 0 || Boolean(brand.logoKey || brand.coverImageKey)}
+              room={MAX_BRAND_ATTACHMENTS - files.length}
+              placeholder={`A ${brand.name} poster for a weekend offer, bright and friendly, space for a headline`}
+            />
+          </div>
+        ) : null}
+      </section>
 
       {/* Quick stats */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-8">

@@ -11,10 +11,14 @@ import { cleanScript, platformAspect, scriptSeconds, scriptText, studioChoicesSc
 import { startImageThumb, type QuoteUsing, type StartImageRef } from "@/lib/studio-context";
 import { DEFAULT_SCRIPT_SECONDS, DEFAULT_VIDEO_SECONDS, interpret, type Intent } from "@/lib/studio-intent";
 import { countAttachments, filesForMode, routeMode, type AttachmentKind } from "@/lib/studio-routing";
+import { BUILD_ON, buildOnPrompt, type BuildOnAction } from "@/lib/build-on";
+import { pickSessionRefs, refsWanted, type RefKind } from "@/lib/session-refs";
+import type { StudioRequest } from "@/lib/studio-request";
 
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
 import { feedbackFor, type FeedbackView } from "./brand-memory";
 import { assetView, creditsFor, requestGeneration, type AssetView } from "./generation";
+import { modeUnavailable } from "./higgsfield";
 import { promptCharacters } from "./characters";
 import { promptProduct } from "./products";
 import { composePrompt } from "./prompt-context";
@@ -22,6 +26,7 @@ import { promptMetaOf, writeScript } from "./prompt-director";
 import { defaultStartImage, storageKeyFor } from "./reference-images";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
+import { copyStored } from "./storage";
 import { attachmentsFor, storedAttachment, type StoredAttachment } from "./studio-attachments";
 import { templateContext } from "./templates";
 
@@ -64,10 +69,14 @@ export interface QuoteMeta extends Intent {
   attachments?: QuoteAttachment[];
   /** How the attachments changed the kind of generation, in a sentence */
   routeNote?: string | null;
+  /** Earlier media from this project the words pointed back to ("the same woman"), in a sentence */
+  refsNote?: string | null;
   /** When the model takes fewer files than were attached, which are sent */
   fitNote?: string | null;
   /** The script the person approved (from /script): the video follows it */
   script?: VideoScript | null;
+  /** Made with "Build on this" from an earlier result (src/lib/build-on.ts) */
+  buildOn?: BuildOnAction | null;
 }
 
 /** An attached file as a quote keeps it (src/server/studio-attachments.ts holds the file). */
@@ -76,6 +85,68 @@ export interface QuoteAttachment {
   kind: AttachmentKind;
   name: string;
   durationSeconds: number | null;
+  /** Picked from this project's earlier media because the words pointed back (src/lib/session-refs.ts) */
+  fromProject?: boolean;
+}
+
+/**
+ * The earlier media a request's words point back to ("the same woman", "the last video",
+ * "continue it"): the project's attached files and finished results, most recent first. A
+ * result is copied in as one of the project's files (once), so it is sent, shown and removed
+ * like any attached file. Null when the words do not point back or nothing matches.
+ */
+async function sessionReferences(organizationId: string, thread: { id: string; createdById: string }, words: string): Promise<{ attachments: QuoteAttachment[]; note: string } | null> {
+  const wanted = refsWanted(words);
+  if (!wanted) return null;
+  const copyStem = (assetId: string) => `studio/${organizationId}/${thread.id}/ref-${assetId}`;
+  const [rows, assets] = await Promise.all([
+    db.studioAttachment.findMany({ where: { organizationId, threadId: thread.id, kind: { in: wanted.kinds } }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db.generatedAsset.findMany({
+      where: { organizationId, threadId: thread.id, status: "READY", archivedAt: null, storageKey: { not: null }, mediaType: { in: wanted.kinds.filter((k): k is "IMAGE" | "VIDEO" => k !== "AUDIO") } },
+      orderBy: { readyAt: "desc" },
+      take: 30,
+    }),
+  ]);
+  // A result copied in earlier is the result itself: it is a candidate once, as the result.
+  const own = rows.filter((r) => !r.storageKey.includes("/ref-"));
+  const candidates = [
+    ...own.map((r) => ({ ref: `attachment:${r.id}`, kind: r.kind as RefKind, createdAt: r.createdAt, durationSeconds: r.durationSeconds })),
+    ...assets.map((a) => ({ ref: `asset:${a.id}`, kind: a.mediaType as RefKind, createdAt: a.readyAt ?? a.createdAt, durationSeconds: a.durationSeconds })),
+  ];
+  const picked = pickSessionRefs(candidates, wanted);
+  if (picked.length === 0) return null;
+  const out: QuoteAttachment[] = [];
+  for (const p of picked) {
+    const [source, id] = p.ref.split(":") as ["attachment" | "asset", string];
+    let row = source === "attachment" ? own.find((r) => r.id === id)! : rows.find((r) => r.storageKey.startsWith(copyStem(id)));
+    if (!row && source === "asset") {
+      const asset = assets.find((a) => a.id === id)!;
+      const saved = await copyStored(asset.storageKey!, copyStem(asset.id));
+      row = await db.studioAttachment.create({
+        data: {
+          organizationId,
+          threadId: thread.id,
+          createdById: thread.createdById,
+          kind: asset.mediaType,
+          name: asset.mediaType === "IMAGE" ? "Earlier picture" : "Earlier video",
+          storageKey: saved.key,
+          mimeType: saved.mimeType,
+          bytes: saved.bytes,
+          durationSeconds: asset.mediaType === "VIDEO" ? (asset.durationSeconds ?? null) : null,
+        },
+      });
+    }
+    if (row) out.push({ id: row.id, kind: row.kind as AttachmentKind, name: row.name, durationSeconds: row.durationSeconds, fromProject: true });
+  }
+  const what = (["IMAGE", "VIDEO", "AUDIO"] as const)
+    .map((k) => {
+      const n = out.filter((a) => a.kind === k).length;
+      const word = k === "IMAGE" ? "picture" : k === "VIDEO" ? "clip" : "sound";
+      return n ? `${n === 1 ? "the latest" : n} ${word}${n === 1 ? "" : "s"}` : null;
+    })
+    .filter(Boolean)
+    .join(" and ");
+  return { attachments: out, note: `You said “${wanted.phrase}”, so ${what} from this project ${out.length === 1 ? "goes" : "go"} with it. Remove any you do not want.` };
 }
 
 /** A SCRIPT message's meta: the script, and what the video made from it will use. */
@@ -211,7 +282,11 @@ export async function quoteSummary(p: Pricing, meta: QuoteMeta): Promise<string>
     edit: `a ${meta.seconds}-second edit of your clip`,
     extend: `a ${meta.seconds}-second continuation of your clip`,
   };
-  const what = whatByMode[meta.mode];
+  const builtOn: Partial<Record<BuildOnAction, string>> = {
+    "change-image": `a changed version of your ${meta.aspectRatio} image`,
+    variation: `a new take on your ${meta.aspectRatio} image`,
+  };
+  const what = (meta.buildOn && builtOn[meta.buildOn]) ?? whatByMode[meta.mode];
   const on = model ? ` with ${model.label}` : "";
   return `Ready to make ${what}${on}. This uses ${credits} credits (${formatKES(creditsToCents(p, credits))} at the pay-as-you-go rate).`;
 }
@@ -343,7 +418,7 @@ export async function messageDetail(organizationId: string, messageId: string, u
 /** The most recent finished asset of a kind in a thread that can seed animate or extend. */
 async function lastDerivable(organizationId: string, threadId: string, media: "IMAGE" | "VIDEO") {
   return db.generatedAsset.findFirst({
-    where: { organizationId, threadId, mediaType: media, status: "READY", archivedAt: null, url: { not: null } },
+    where: { organizationId, threadId, mediaType: media, status: "READY", archivedAt: null, OR: [{ url: { not: null } }, { storageKey: { not: null } }] },
     orderBy: { readyAt: "desc" },
     select: { id: true },
   });
@@ -353,12 +428,10 @@ async function lastDerivable(organizationId: string, threadId: string, media: "I
  * The kind of generation a request runs as once its attachments are counted (src/lib/studio-routing.ts),
  * falling back when no switched-on model works from those files.
  */
-async function routeFor(requested: GenerationMode, attachments: QuoteAttachment[]): Promise<{ mode: GenerationMode; reason: string | null }> {
-  const routed = routeMode(requested, countAttachments(attachments));
+async function routeFor(requested: GenerationMode, attachments: QuoteAttachment[], prompt?: string | null): Promise<{ mode: GenerationMode; reason: string | null }> {
+  const routed = routeMode(requested, countAttachments(attachments), prompt);
   if (routed.mode === requested || (await modelsForMode(routed.mode)).length > 0) return routed;
-  if (MODES[routed.mode].media === "VIDEO" && routed.mode !== "animate" && attachments.some((a) => a.kind === "IMAGE") && (await modelsForMode("animate")).length > 0) {
-    return { mode: "animate", reason: "No model that takes several files is switched on, so your first picture starts the video." };
-  }
+  // A picture only opens the video when the person asked for that; otherwise it is never forced into the first frame.
   const base: GenerationMode = MODES[requested].media === "IMAGE" ? "image" : requested === "animate" ? "video" : requested;
   return { mode: base, reason: "No model that works from attached files is switched on, so they are not used." };
 }
@@ -507,8 +580,17 @@ export async function postMessage(
       }".`,
     };
   } else {
+    // No files attached, but the words point back ("the same woman", "the last video"): the project's earlier media come along.
+    let refsNote: string | null = null;
+    if (attachments.length === 0 && !MODES[meta.mode].source) {
+      const earlier = await sessionReferences(organizationId, thread, trimmed);
+      if (earlier) {
+        attachments.push(...earlier.attachments);
+        refsNote = earlier.note;
+      }
+    }
     // Attached files decide the kind of generation: a picture from pictures, a clip edited, a picture animated…
-    const routed = await routeFor(meta.mode, attachments);
+    const routed = await routeFor(meta.mode, attachments, meta.prompt);
     meta.mode = routed.mode;
     if (meta.mode === "edit") meta.seconds = editSeconds(attachments);
     else if (MODES[meta.mode].media === "IMAGE") meta.seconds = null;
@@ -519,7 +601,7 @@ export async function postMessage(
     if (source) {
       const parent = opts.parentAssetId
         ? await db.generatedAsset.findFirst({
-            where: { id: opts.parentAssetId, organizationId, mediaType: source, status: "READY", url: { not: null } },
+            where: { id: opts.parentAssetId, organizationId, mediaType: source, status: "READY", OR: [{ url: { not: null } }, { storageKey: { not: null } }] },
             select: { id: true },
           })
         : await lastDerivable(organizationId, threadId, source);
@@ -550,6 +632,7 @@ export async function postMessage(
       ...(fromFiles ? { startImage: null } : {}),
       ...(choices ? { choices } : {}),
       ...(attachments.length ? { attachments, routeNote: routed.reason } : {}),
+      ...(refsNote ? { refsNote } : {}),
     };
     base.using = await describeContext(organizationId, base);
     const model = await quoteModel(base);
@@ -592,7 +675,7 @@ export async function postMessage(
 export async function updateQuote(
   organizationId: string,
   messageId: string,
-  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string; choices?: StudioChoices },
+  patch: { seconds?: number; aspectRatio?: string; prompt?: string; mode?: "image" | "video"; modelKey?: string; choices?: StudioChoices; removeAttachment?: string },
 ): Promise<MessageView> {
   // One edit at a time per quote: two quick changes (a style, then a platform) must both survive.
   return db.$transaction(async (tx) => {
@@ -601,9 +684,24 @@ export async function updateQuote(
     if (!m) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
     let meta = { ...(m.meta as unknown as QuoteMeta) };
 
+    if (patch.removeAttachment) {
+      // One click takes a file off the quote; the kind of generation follows what is left.
+      const before = meta.attachments ?? [];
+      const left = before.filter((a) => a.id !== patch.removeAttachment);
+      if (left.length === before.length) throw new ApiError(422, "VALIDATION_FAILED", "That file is not on this quote.");
+      const base: GenerationMode = MODES[meta.mode].media === "IMAGE" ? "image" : "video";
+      const routed = left.length ? await routeFor(base, left, meta.prompt) : { mode: base, reason: null };
+      meta.attachments = left;
+      meta.mode = routed.mode;
+      meta.routeNote = routed.reason;
+      if (!left.some((a) => a.fromProject)) meta.refsNote = null;
+      meta.seconds = routed.mode === "edit" ? editSeconds(left) : MODES[routed.mode].media === "VIDEO" ? (meta.seconds ?? DEFAULT_SECONDS) : null;
+      meta.modelKey = null;
+    }
+
     if (patch.mode && meta.attachments?.length && MODES[patch.mode].media !== MODES[meta.mode].media) {
       // With files attached, Image or Video picks the kind of generation the files call for.
-      const routed = await routeFor(patch.mode, meta.attachments);
+      const routed = await routeFor(patch.mode, meta.attachments, meta.prompt);
       meta.mode = routed.mode;
       meta.routeNote = routed.reason;
       meta.aspectRatio = isAspectRatio(meta.aspectRatio) ? meta.aspectRatio : MODES[routed.mode].defaultAspect;
@@ -769,32 +867,40 @@ export async function requote(organizationId: string, messageId: string): Promis
   return messageView(created, new Map());
 }
 
-/** Starts a derived quote (animate an image, extend a clip) from a finished asset. */
-export async function deriveQuote(
-  organizationId: string,
-  assetId: string,
-  mode: "animate" | "extend",
-): Promise<MessageView> {
+/**
+ * "Build on this" (src/lib/build-on.ts): a quote that starts from a finished picture or clip, with its
+ * words, brand, product, characters and template carried over. A result made outside a project (the
+ * media library, a character page) gets a project of its own. Nothing is charged until Generate.
+ */
+export async function deriveQuote(organizationId: string, userId: string, assetId: string, action: BuildOnAction): Promise<MessageView> {
+  const spec = BUILD_ON[action];
   const asset = await db.generatedAsset.findFirst({
     where: { id: assetId, organizationId, status: "READY", archivedAt: null },
   });
-  const source = MODES[mode].source;
-  if (!asset || !asset.threadId || asset.mediaType !== source) {
-    throw new ApiError(422, "VALIDATION_FAILED", mode === "animate" ? "Pick a finished image." : "Pick a finished clip.");
+  if (!asset || asset.mediaType !== spec.from) {
+    throw new ApiError(422, "VALIDATION_FAILED", spec.from === "IMAGE" ? "Pick a finished image." : "Pick a finished clip.");
   }
-  if (!asset.url) {
-    throw new ApiError(422, "VALIDATION_FAILED", "This file can be downloaded but not used as a source for new generations.");
+  if (!asset.url && !asset.storageKey) {
+    throw new ApiError(422, "VALIDATION_FAILED", "This file can be downloaded but not used to start something new.");
+  }
+  const refused = modeUnavailable(spec.mode);
+  if (refused) throw new ApiError(422, "MODE_UNAVAILABLE", refused, { mode: spec.mode });
+  if ((await modelsForMode(spec.mode)).length === 0) {
+    throw new ApiError(422, "MODE_UNAVAILABLE", `“${spec.label}” is not available right now. Try another option, or describe a new ${spec.from === "IMAGE" ? "picture" : "video"}.`);
+  }
+  let threadId = asset.threadId;
+  if (!threadId) {
+    threadId = (await createThread(organizationId, userId, `Built on: ${(promptMetaOf(asset).userPrompt ?? asset.prompt).slice(0, 50)}`)).id;
   }
   // Start from the person's words for the parent (not the long prompt that was sent), and keep what shaped it.
   const pm = promptMetaOf(asset);
-  const lead = mode === "animate" ? "Bring this image to life: " : "Continue the scene: ";
-  const words = (pm.userPrompt ?? asset.prompt).replace(/\s*Changes requested:.*$/s, "").trim();
   const base: QuoteMeta = {
-    mode,
-    prompt: `${lead}${words}`.slice(0, 2000),
-    seconds: 5,
-    aspectRatio: isAspectRatio(asset.aspectRatio) ? asset.aspectRatio : MODES[mode].defaultAspect,
+    mode: spec.mode,
+    prompt: buildOnPrompt(action, pm.userPrompt ?? asset.prompt),
+    seconds: MODES[spec.mode].media === "IMAGE" ? null : spec.mode === "edit" ? Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, asset.durationSeconds ?? DEFAULT_SECONDS)) : 5,
+    aspectRatio: isAspectRatio(asset.aspectRatio) ? asset.aspectRatio : MODES[spec.mode].defaultAspect,
     parentAssetId: asset.id,
+    buildOn: action,
     ...(await resolveContext(organizationId, {
       templateId: pm.templateId ?? null,
       brandId: pm.brandId ?? asset.brandId ?? null,
@@ -809,7 +915,7 @@ export async function deriveQuote(
   const meta = onModel(base, await quoteModel(base));
   const created = await db.studioMessage.create({
     data: {
-      threadId: asset.threadId,
+      threadId,
       organizationId,
       role: "ASSISTANT",
       kind: "QUOTE",
@@ -817,7 +923,7 @@ export async function deriveQuote(
       meta: meta as unknown as Prisma.InputJsonValue,
     },
   });
-  await db.studioThread.update({ where: { id: asset.threadId }, data: { updatedAt: new Date() } });
+  await db.studioThread.update({ where: { id: threadId }, data: { updatedAt: new Date() } });
   return messageView(created, new Map());
 }
 
@@ -916,4 +1022,97 @@ export async function quoteFromScript(organizationId: string, messageId: string,
   });
   await db.studioThread.update({ where: { id: m.threadId }, data: { updatedAt: new Date() } });
   return messageView(created, new Map());
+}
+
+/**
+ * A ready-to-generate request from the assistant (src/lib/studio-request.ts) placed in a new Studio
+ * project as a quote: the kind, words, length, shape, model and what it uses are filled in, and a
+ * script comes with its script card. The person checks the price and presses Generate there; nothing
+ * is charged here. Ids are checked against the organisation, so another team's ids are dropped.
+ */
+export async function quoteFromRequest(organizationId: string, userId: string, r: StudioRequest): Promise<{ threadId: string; messageId: string }> {
+  const thread = await createThread(organizationId, userId, r.prompt.slice(0, 60));
+  const resolved = await resolveContext(organizationId, {
+    brandId: r.brandId,
+    productId: r.productId,
+    characterIds: r.characterIds,
+    templateId: r.templateId,
+    // A video starts from the product's or a character's picture only when asked.
+    startImage: r.startFrom === "picture" ? undefined : null,
+  });
+  await rememberContext(organizationId, thread.id, {
+    templateId: resolved.templateId ?? null,
+    brandId: resolved.brandId ?? null,
+    productId: resolved.productId ?? null,
+    campaignId: null,
+    characterIds: resolved.characterIds ?? [],
+  });
+  await db.studioMessage.create({ data: { threadId: thread.id, organizationId, role: "USER", kind: "TEXT", body: `From the assistant: ${r.prompt}`.slice(0, 4000) } });
+
+  let quote: MessageView;
+  if (r.script) {
+    const sm: ScriptMeta = {
+      prompt: r.prompt,
+      seconds: r.seconds ?? scriptSeconds(r.script),
+      aspectRatio: r.aspectRatio,
+      templateId: resolved.templateId ?? null,
+      characterIds: resolved.characterIds ?? [],
+      campaignId: null,
+      brandId: resolved.brandId ?? null,
+      productId: resolved.productId ?? null,
+      choices: null,
+      script: r.script,
+    };
+    const scriptMessage = await db.studioMessage.create({
+      data: { threadId: thread.id, organizationId, role: "ASSISTANT", kind: "SCRIPT", body: scriptText(r.script), meta: sm as unknown as Prisma.InputJsonValue },
+    });
+    quote = await quoteFromScript(organizationId, scriptMessage.id);
+    const patch: Parameters<typeof updateQuote>[2] = {};
+    if (r.modelKey && r.modelKey !== quote.meta?.modelKey && (await modelsForMode("video")).some((m) => m.key === r.modelKey)) patch.modelKey = r.modelKey;
+    if (quote.meta && r.aspectRatio !== quote.meta.aspectRatio) patch.aspectRatio = r.aspectRatio;
+    if (Object.keys(patch).length) quote = await updateQuote(organizationId, quote.id, patch).catch(() => quote);
+  } else {
+    // "animate" is a video with a starting picture (it runs as image-to-video at Generate); without one, an ordinary video.
+    const mode: GenerationMode = r.mode === "animate" ? "video" : r.mode;
+    const base: QuoteMeta = {
+      mode,
+      prompt: r.prompt,
+      seconds: MODES[mode].media === "IMAGE" ? null : (r.seconds ?? DEFAULT_SECONDS),
+      aspectRatio: r.aspectRatio,
+      parentAssetId: null,
+      ...resolved,
+    };
+    base.using = await describeContext(organizationId, base);
+    const options = await modelsForMode(mode);
+    const model = options.find((m) => m.key === r.modelKey) ?? options[0] ?? null;
+    const meta = onModel(base, model);
+    const created = await db.studioMessage.create({
+      data: { threadId: thread.id, organizationId, role: "ASSISTANT", kind: "QUOTE", body: await quoteSummary(await getPricing(), meta), meta: meta as unknown as Prisma.InputJsonValue },
+    });
+    quote = messageView(created, new Map());
+  }
+  return { threadId: thread.id, messageId: quote.id };
+}
+
+/**
+ * Sets whether an unclaimed quote's video starts from a finished picture (a story scene's picture):
+ * with a picture it runs as "animate" from it, without one as the video it was. Nothing is charged.
+ */
+export async function startQuoteFrom(organizationId: string, messageId: string, assetId: string | null): Promise<MessageView> {
+  const m = await db.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "QUOTE", assetId: null } });
+  if (!m?.meta) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
+  const old = m.meta as unknown as QuoteMeta;
+  let meta: QuoteMeta;
+  if (assetId) {
+    const picture = await db.generatedAsset.findFirst({ where: { id: assetId, organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null }, select: { id: true } });
+    if (!picture || (await modelsForMode("animate")).length === 0 || modeUnavailable("animate")) return messageView(m, new Map());
+    meta = { ...old, mode: "animate", parentAssetId: picture.id, startImage: null };
+  } else {
+    if (old.mode !== "animate" || !old.parentAssetId) return messageView(m, new Map());
+    meta = { ...old, mode: "video", parentAssetId: null };
+  }
+  meta.using = await describeContext(organizationId, meta);
+  meta = onModel(meta, await quoteModel({ ...meta, modelKey: null }));
+  const updated = await db.studioMessage.update({ where: { id: m.id }, data: { meta: meta as unknown as Prisma.InputJsonValue, body: await quoteSummary(await getPricing(), meta) } });
+  return messageView(updated, new Map());
 }

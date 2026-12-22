@@ -30,18 +30,22 @@ import {
   type StoryScene,
 } from "@/lib/narrative";
 import { editOf, type SceneEdit } from "@/lib/film";
+import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
+import { byKey, GENRES } from "@/lib/narrative";
+import { referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
-import { modelByKey, resolveModel } from "./ai-models";
+import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
 import { characterSchema, createCharacter } from "./characters";
-import { assetView, creditsFor } from "./generation";
+import { assetView, creditsFor, requestGeneration } from "./generation";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
 import { promptFacts } from "./prompt-context";
-import { createThread, quoteFromScript, type ScriptMeta } from "./studio";
+import { createThread, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
+import type { StoredAttachment } from "./studio-attachments";
 
 /**
  * Story Studio: an idea becomes story directions, the person picks one, and it
@@ -103,6 +107,12 @@ export interface SceneView extends StoryScene {
   /** The scene's quote in the Studio: what Generate will cost, and whether it was generated */
   quote: { messageId: string; generated: boolean; credits: number | null; model: string | null; seconds: number | null } | null;
   asset: { id: string; status: string; fileUrl: string | null; error: string | null; mediaType: string; durationSeconds: number | null } | null;
+  /** The scene's picture ("Create picture"): the newest one, which the clip can start from */
+  picture: { id: string; status: string; fileUrl: string | null; error: string | null } | null;
+  /** What a picture costs on the model it would use */
+  pictureCredits: number;
+  /** Whether the scene's quote starts its clip from the picture */
+  startsFromPicture: boolean;
   /** In the film or not, and the trims */
   edit: SceneEdit;
 }
@@ -158,6 +168,23 @@ async function storyView(s: Story): Promise<StoryView> {
   ]);
   const quoteIds = rows.map((r) => r.quoteMessageId).filter((x): x is string => Boolean(x));
   const quotes = quoteIds.length ? await db.studioMessage.findMany({ where: { id: { in: quoteIds }, organizationId: s.organizationId }, select: { id: true, assetId: true, meta: true } }) : [];
+  // Each scene's newest picture (src/lib/story-visuals.ts), found by the story they were made for.
+  const pictureRows = rows.length
+    ? await db.generatedAsset.findMany({ where: { organizationId: s.organizationId, mediaType: "IMAGE", archivedAt: null, metadata: { path: ["attachTo", "storyId"], equals: s.id } }, orderBy: { createdAt: "desc" }, take: 200 })
+    : [];
+  const pictureByScene = new Map<string, (typeof pictureRows)[number]>();
+  for (const p of pictureRows) {
+    const sceneId = (p.metadata as { attachTo?: { id?: string } } | null)?.attachTo?.id;
+    if (!sceneId) continue;
+    const have = pictureByScene.get(sceneId);
+    // The newest one, but a finished picture is not hidden by a newer one that failed.
+    if (!have || (have.status === "FAILED" && p.status === "READY")) pictureByScene.set(sceneId, p);
+  }
+  // A cast with library pictures is drawn from them (a model that works from pictures, priced as such).
+  const castPictures = s.characterIds.length ? await db.characterImage.count({ where: { characterId: { in: s.characterIds }, character: { organizationId: s.organizationId } } }) : 0;
+  const pictureCredits = await picturePlan(s, castPictures ? [{ key: "", mimeType: "image/png", kind: "IMAGE" }] : [])
+    .then((p) => p.credits)
+    .catch(() => pricing.imageCredits);
   const quoteCost = new Map<string, { credits: number | null; model: string | null; seconds: number | null }>();
   for (const q of quotes) {
     const m = q.meta as { mode?: string; seconds?: number | null; modelKey?: string | null } | null;
@@ -177,6 +204,9 @@ async function storyView(s: Story): Promise<StoryView> {
     const data = sceneOf(r);
     const q = r.quoteMessageId ? quoteById.get(r.quoteMessageId) : undefined;
     const a = q?.assetId ? assetById.get(q.assetId) : undefined;
+    const pic = pictureByScene.get(r.id);
+    const pv = pic ? assetView(pic) : null;
+    const qm = q?.meta as { mode?: string; parentAssetId?: string | null } | null | undefined;
     return {
       ...data,
       id: r.id,
@@ -184,6 +214,9 @@ async function storyView(s: Story): Promise<StoryView> {
       estimateCredits: creditsFor(pricing, "video", data.seconds, model ?? undefined),
       quote: q ? { messageId: q.id, generated: Boolean(q.assetId), ...(quoteCost.get(q.id) ?? { credits: null, model: null, seconds: null }) } : null,
       asset: a ? { id: a.id, status: a.status, fileUrl: a.fileUrl, error: a.error, mediaType: a.mediaType, durationSeconds: a.durationSeconds } : null,
+      picture: pv ? { id: pv.id, status: pv.status, fileUrl: pv.fileUrl, error: pv.error } : null,
+      pictureCredits,
+      startsFromPicture: Boolean(qm?.mode === "animate" && qm.parentAssetId),
       edit: editOf(r.edit),
     };
   });
@@ -506,11 +539,16 @@ export async function saveStoryCharacter(principal: Principal, storyId: string, 
  * charged here; Generate on the quote spends the credits it shows. Asking
  * again returns the same quote until it is generated (or the scene edited).
  */
-export async function produceScene(principal: Principal, storyId: string, sceneId: string, opts: { again?: boolean } = {}): Promise<{ story: StoryView; quoteMessageId: string }> {
+export async function produceScene(principal: Principal, storyId: string, sceneId: string, opts: { again?: boolean; fromPicture?: boolean } = {}): Promise<{ story: StoryView; quoteMessageId: string }> {
   const { story, row } = await ownedScene(principal, storyId, sceneId);
+  // The scene's finished picture is the clip's first frame unless the person turned that off.
+  const picture = opts.fromPicture === false ? null : await finishedPicture(story, row.id);
   if (row.quoteMessageId && !opts.again) {
     const q = await db.studioMessage.findUnique({ where: { id: row.quoteMessageId }, select: { id: true, assetId: true } });
-    if (q && !q.assetId) return { story: await storyView(story), quoteMessageId: q.id };
+    if (q && !q.assetId) {
+      await startQuoteFrom(story.organizationId, q.id, picture?.id ?? null);
+      return { story: await storyView(story), quoteMessageId: q.id };
+    }
   }
   const organizationId = story.organizationId;
   const book = story.book as unknown as BookMeta | null;
@@ -546,7 +584,83 @@ export async function produceScene(principal: Principal, storyId: string, sceneI
     data: { threadId, organizationId, role: "ASSISTANT", kind: "SCRIPT", body: scriptText(script), meta: meta as unknown as Prisma.InputJsonValue },
   });
   const quote = await quoteFromScript(organizationId, scriptMessage.id);
+  if (picture) await startQuoteFrom(organizationId, quote.id, picture.id);
   await db.storyScene.update({ where: { id: row.id }, data: { quoteMessageId: quote.id } });
   // Read again: the Studio project may have been created just now.
   return { story: await storyView(await db.story.findUniqueOrThrow({ where: { id: story.id } })), quoteMessageId: quote.id };
+}
+
+// ── scene pictures ──────────────────────────────────────────────────────
+
+/** The scene's newest finished picture, if any. */
+async function finishedPicture(story: Pick<Story, "id" | "organizationId">, sceneId: string) {
+  const rows = await db.generatedAsset.findMany({
+    where: { organizationId: story.organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null, metadata: { path: ["attachTo", "storyId"], equals: story.id } },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    select: { id: true, metadata: true },
+  });
+  return rows.find((r) => (r.metadata as { attachTo?: { id?: string } } | null)?.attachTo?.id === sceneId) ?? null;
+}
+
+/**
+ * How a scene's picture is made: from the cast's library pictures when there are any and a model that
+ * works from pictures is on (faces stay the same), otherwise from words. Credits on that model.
+ */
+async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; credits: number }> {
+  let mode: GenerationMode = "image";
+  if (refs.length && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
+  const model = await resolveModel(mode, null);
+  const sent = mode === "image-edit" ? refs.slice(0, FAMILIES[model.family].refs?.images ?? 1) : [];
+  void story;
+  return { mode, modelKey: model.key, refs: sent, credits: creditsFor(await getPricing(), mode, undefined, model) };
+}
+
+/**
+ * "Create picture" on a scene: one picture from the story's characters (their library pictures as
+ * references), setting, mood, style and the scene's beat, in the story's shape. It is charged like
+ * any picture (the button shows the price) and refunded if it fails. The scene keeps it, and the
+ * scene's clip starts from it.
+ */
+export async function createScenePicture(principal: Principal, storyId: string, sceneId: string, request?: Request): Promise<StoryView> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  const book = story.book as unknown as BookMeta | null;
+  if (!book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const scene = sceneOf(row);
+  const organizationId = story.organizationId;
+
+  // The story's library characters who are in this scene, with their pictures.
+  const library = story.characterIds.length
+    ? await db.character.findMany({
+        where: { id: { in: story.characterIds }, organizationId, archivedAt: null },
+        include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], take: 2, select: { storageKey: true, mimeType: true } } },
+      })
+    : [];
+  const cast = referencedCharacters(library.filter((c) => c.images.length > 0), scene);
+  const refs: StoredAttachment[] = cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ key: i.storageKey, mimeType: i.mimeType, kind: "IMAGE" as const })));
+  const plan = await picturePlan(story, refs);
+  const sentNames = cast.slice(0, plan.refs.length).map((c) => c.name);
+  const controls = storyControlsSchema.parse(story.controls ?? {});
+  const prompt = scenePicturePrompt(book, scene, row.position, {
+    genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
+    culture: controls.culture,
+    referenced: sentNames,
+  });
+
+  await requestGeneration({
+    organizationId,
+    userId: principal.userId,
+    mode: plan.mode,
+    prompt,
+    userPrompt: `Scene ${row.position}: ${scene.title}. ${scene.visual}`.slice(0, 2000),
+    aspectRatio: formatOf(story.format).aspectRatio,
+    brandId: story.brandId,
+    modelKey: plan.modelKey,
+    choices: { language: story.language as StudioChoices["language"] },
+    context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
+    attachments: plan.refs,
+    attachTo: { kind: "scene", id: row.id, storyId: story.id },
+  });
+  await auditAs(principal, "AI_GENERATE", "Story", story.id, { scenePicture: row.position, credits: plan.credits, references: plan.refs.length }, request);
+  return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
 }

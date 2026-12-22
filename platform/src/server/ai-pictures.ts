@@ -12,6 +12,7 @@ import { languageOf, studioChoicesSchema } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 
 import { modelsForMode, resolveModel } from "./ai-models";
+import { MAX_BRAND_ATTACHMENTS } from "./brand-profile";
 import { MAX_CHARACTER_IMAGES } from "./characters";
 import { wallet } from "./credits";
 import { assetView, creditsFor, parallelLimit, requestGeneration } from "./generation";
@@ -21,7 +22,7 @@ import type { StoredAttachment } from "./studio-attachments";
 import { editableTemplate, MAX_TEMPLATE_IMAGES } from "./templates";
 
 /**
- * "Make pictures with AI" on a character or a template. The person describes the
+ * "Create image" on a character, a template or a brand. The person describes the
  * picture, sees what it will cost, and accepts or cancels; nothing is charged
  * before they accept. Each picture is a normal generation (credits, the prompt
  * director, the media library) that, once finished, is added to the character's
@@ -45,7 +46,7 @@ export const aiPictureSchema = z.object({
 });
 export type AiPictureInput = z.infer<typeof aiPictureSchema>;
 
-export type PictureTargetKind = "character" | "template";
+export type PictureTargetKind = "character" | "template" | "brand";
 
 export interface AiPictureQuote {
   count: number;
@@ -89,6 +90,19 @@ async function targetFor(principal: Principal, kind: PictureTargetKind, id: stri
     if (!c) throw new ApiError(404, "NOT_FOUND", "Character not found.");
     if (c.archivedAt) throw new ApiError(409, "CONFLICT", "This character is archived. Restore it first.");
     return { kind, id: c.id, organizationId, name: c.name, description: c.description, brandId: c.brandId, images: c.images, max: MAX_CHARACTER_IMAGES, platform: false };
+  }
+  if (kind === "brand") {
+    // A brand's pictures (its logo, cover and kept pictures) guide new ones; documents are never sent.
+    const b = await db.brand.findFirst({
+      where: { id, organizationId },
+      include: { attachments: { where: { kind: "IMAGE" }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { storageKey: true, mimeType: true } } },
+    });
+    if (!b) throw new ApiError(404, "NOT_FOUND", "Brand not found.");
+    if (b.status !== "ACTIVE") throw new ApiError(409, "CONFLICT", "This brand is archived. Restore it first.");
+    const g = (b.guidelines ?? {}) as Record<string, unknown>;
+    const about = [b.slogan && `Slogan: ${b.slogan}`, typeof g.voice === "string" && g.voice && `Voice: ${g.voice}`, typeof g.colors === "string" && g.colors && `Colours: ${g.colors}`].filter(Boolean).join(". ");
+    const own = [b.logoKey, b.coverImageKey].filter((k): k is string => Boolean(k)).map((k) => ({ storageKey: k, mimeType: k.endsWith(".jpg") ? "image/jpeg" : k.endsWith(".webp") ? "image/webp" : "image/png" }));
+    return { kind, id: b.id, organizationId, name: b.name, description: about, brandId: b.id, images: [...own, ...b.attachments], max: MAX_BRAND_ATTACHMENTS, platform: false };
   }
   // The template editor's own rule: an organisation's template, or a platform template for a platform admin.
   const t = await editableTemplate(principal, id);
@@ -157,6 +171,7 @@ async function plan(target: Target, input: AiPictureInput): Promise<AiPictureQuo
 }
 
 async function countImages(target: Target): Promise<number> {
+  if (target.kind === "brand") return db.brandAttachment.count({ where: { brandId: target.id } });
   return target.kind === "character"
     ? db.characterImage.count({ where: { characterId: target.id } })
     : db.templateImage.count({ where: { templateId: target.id } });
@@ -168,7 +183,9 @@ function pictureWords(target: Target, input: AiPictureInput): string {
   const about =
     target.kind === "character"
       ? `Character ${target.name}${target.description ? `: ${target.description.replace(/[.\s]+$/, "")}` : ""}. The same person in every picture.`
-      : `For the template "${target.name}"${target.description ? `: ${target.description.replace(/[.\s]+$/, "").slice(0, 300)}` : ""}.`;
+      : target.kind === "brand"
+        ? `For the brand ${target.name}${target.description ? ` (${target.description.replace(/[.\s]+$/, "").slice(0, 300)})` : ""}, in its colours and style.`
+        : `For the template "${target.name}"${target.description ? `: ${target.description.replace(/[.\s]+$/, "").slice(0, 300)}` : ""}.`;
   const words = lang ? ` Any words in the picture are in ${lang.label}.` : "";
   return `${input.prompt.replace(/[.\s]+$/, "")}. ${about}${words} ${QUALITY_CLAUSE}`.slice(0, 2000);
 }
@@ -203,7 +220,8 @@ export async function aiPictures(principal: Principal, kind: PictureTargetKind, 
         brandId: target.brandId,
       },
       attachments: refs,
-      purpose: target.kind,
+      // A brand picture follows the Studio's own recipe; characters and templates have their own.
+      purpose: target.kind === "brand" ? "studio" : target.kind,
       attachTo: { kind: target.kind, id: target.id, ...(target.platform ? { platform: true } : {}) },
     });
     assets.push(assetView(asset));
@@ -212,7 +230,7 @@ export async function aiPictures(principal: Principal, kind: PictureTargetKind, 
     organizationId: target.organizationId,
     userId: principal.userId,
     action: "AI_GENERATE",
-    entity: target.kind === "character" ? "Character" : "Template",
+    entity: target.kind === "character" ? "Character" : target.kind === "brand" ? "Brand" : "Template",
     entityId: target.id,
     changes: { pictures: assets.length, for: target.kind, credits: quote.credits, model: quote.model.key },
     request,

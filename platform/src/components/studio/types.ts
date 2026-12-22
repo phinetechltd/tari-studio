@@ -1,5 +1,6 @@
 /** Shapes the Studio's API returns (see src/server/studio.ts and src/server/generation.ts). */
 
+import type { BuildOnAction } from "@/lib/build-on";
 import type { GenerationMode } from "@/lib/generation-models";
 import type { StudioChoices, VideoScript } from "@/lib/prompt-recipes";
 import type { AttachmentKind } from "@/lib/studio-routing";
@@ -60,12 +61,16 @@ export interface QuoteMeta {
   attachments?: AttachedFile[];
   /** How the attachments changed the kind of generation */
   routeNote?: string | null;
+  /** Earlier media from this project the words pointed back to, in a sentence */
+  refsNote?: string | null;
   /** When the model takes fewer files than were attached */
   fitNote?: string | null;
   /** The script the video follows (from /script) */
   script?: VideoScript | null;
   /** A /script the worker is still writing */
   pending?: boolean;
+  /** Made with "Build on this" from an earlier result */
+  buildOn?: BuildOnAction | null;
 }
 
 /** A file attached in the Studio (src/server/studio-attachments.ts). */

@@ -24,7 +24,7 @@ import type { StartImageRef } from "@/lib/studio-context";
 
 import { alertProviderOutOfCredits, claimAlert, recordUsage } from "./ai-credits";
 import { modelByKey, resolveModel } from "./ai-models";
-import { GenerationProviderError, generationProviderFor, providerForRequest } from "./higgsfield";
+import { GenerationProviderError, generationProviderFor, modeUnavailable, providerForRequest } from "./higgsfield";
 import { reserveSlot } from "./generation-limits";
 import { DeferJob, enqueue } from "./jobs";
 import { notify } from "./notify";
@@ -88,8 +88,8 @@ export interface GenerationRequest {
   attachments?: StoredAttachment[];
   /** A script the person approved; the director writes the prompt from it */
   script?: VideoScript | null;
-  /** A finished picture is added to this character or template */
-  attachTo?: { kind: "character" | "template"; id: string; platform?: boolean } | null;
+  /** A finished picture is added to this character, template or brand, or kept as a story scene's picture */
+  attachTo?: { kind: "character" | "template" | "brand" | "scene"; id: string; platform?: boolean; storyId?: string } | null;
   /** What the picture is for (the director's recipe) */
   purpose?: "studio" | "character" | "template";
 }
@@ -160,6 +160,9 @@ export async function requestGeneration(
   const startImage = req.mode === "video" && req.context?.startImage && model.endpoints.animate ? req.context.startImage : null;
   const mode: GenerationMode = startImage ? "animate" : req.mode;
   const spec = MODES[mode];
+  // A kind the generation service in use does not make is refused here, before anything is charged.
+  const refused = modeUnavailable(mode);
+  if (refused) throw new ApiError(422, "MODE_UNAVAILABLE", refused, { mode });
 
   const limit = await parallelLimit(req.organizationId, pricing);
   if (limit !== null) {
@@ -179,31 +182,38 @@ export async function requestGeneration(
   const attachedVideos = attached.filter((a) => a.kind === "VIDEO");
   // An attached picture is the first frame of an animate request; no earlier result is needed.
   const attachedSource = mode === "animate" && attachedImages.length > 0;
-  if (mode === "edit" && attachedVideos.length === 0) throw new ApiError(422, "VALIDATION_FAILED", "Attach the clip to change.");
-  if ((mode === "image-edit" && attachedImages.length === 0) || (mode === "reference" && attached.length === 0)) {
+  // An earlier result this one builds on (src/lib/build-on.ts): the source of animate and extend, the clip
+  // a video edit changes, or the first picture of a picture made from pictures.
+  const parentMedia = spec.source ?? (mode === "edit" ? "VIDEO" : mode === "image-edit" ? "IMAGE" : null);
+  const parent = req.parentAssetId
+    ? await db.generatedAsset.findFirst({
+        where: { id: req.parentAssetId, organizationId: req.organizationId, status: "READY", archivedAt: null },
+        select: { mediaType: true, url: true, storageKey: true },
+      })
+    : null;
+  if (req.parentAssetId && (!parent || (parentMedia && parent.mediaType !== parentMedia) || (!parent.url && !parent.storageKey))) {
+    throw new ApiError(422, "VALIDATION_FAILED", `Pick a finished ${(parentMedia ?? "image").toLowerCase()} to build on.`);
+  }
+  const fromParent = Boolean(parent && parentMedia);
+  if (mode === "edit" && attachedVideos.length === 0 && !fromParent) throw new ApiError(422, "VALIDATION_FAILED", "Attach the clip to change.");
+  if ((mode === "image-edit" && attachedImages.length === 0 && !fromParent) || (mode === "reference" && attached.length === 0)) {
     throw new ApiError(422, "VALIDATION_FAILED", `${spec.label} needs the files you attach.`);
   }
-  if (spec.source && !startImage && !attachedSource) {
-    if (!req.parentAssetId) throw new ApiError(422, "VALIDATION_FAILED", `${spec.label} starts from an existing ${spec.source.toLowerCase()}.`);
-    const parent = await db.generatedAsset.findFirst({
-      where: { id: req.parentAssetId, organizationId: req.organizationId, status: "READY", archivedAt: null },
-      select: { mediaType: true, url: true },
-    });
-    if (!parent || parent.mediaType !== spec.source || !parent.url) {
-      throw new ApiError(422, "VALIDATION_FAILED", `Pick a finished ${spec.source.toLowerCase()} to ${req.mode}.`);
-    }
+  if (spec.source && !startImage && !attachedSource && !fromParent) {
+    throw new ApiError(422, "VALIDATION_FAILED", `${spec.label} starts from an existing ${spec.source.toLowerCase()}.`);
   }
 
   // Validate the provider body now, so a bad request fails here and not in the worker.
   try {
     const placeholder = (kind: string) => attached.filter((a) => a.kind === kind).map((_, i) => `https://placeholder.invalid/${kind}/${i}`);
-    const asSource = mode === "edit" ? placeholder("VIDEO").slice(1) : mode === "animate" && attachedSource ? [] : placeholder("VIDEO");
+    const asSource = mode === "edit" && !fromParent ? placeholder("VIDEO").slice(1) : mode === "animate" && attachedSource ? [] : placeholder("VIDEO");
+    const images = mode === "image-edit" && fromParent ? ["https://placeholder.invalid/parent", ...placeholder("IMAGE")] : placeholder("IMAGE");
     buildModelInput(model.family, mode, {
       prompt,
       seconds: req.seconds,
       aspectRatio: req.aspectRatio,
       sourceUrl: spec.source || mode === "edit" ? "https://placeholder.invalid/source" : undefined,
-      imageUrls: mode === "animate" ? [] : placeholder("IMAGE"),
+      imageUrls: mode === "animate" ? [] : images.slice(0, FAMILIES[model.family].refs?.images ?? images.length),
       videoUrls: asSource,
       audioUrls: placeholder("AUDIO"),
     });
@@ -244,7 +254,7 @@ export async function requestGeneration(
           ...(req.revision ? { revision: { fromAssetId: req.revision.fromAssetId, change: req.revision.change.slice(0, 500) } } : {}),
           ...(attached.length ? { attachments: attached.map((a) => ({ key: a.key, mimeType: a.mimeType, kind: a.kind, durationSeconds: a.durationSeconds ?? null })) } : {}),
           ...(req.script ? { script: JSON.parse(JSON.stringify(req.script)) as Prisma.InputJsonObject } : {}),
-          ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}) } } : {}),
+          ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}), ...(req.attachTo.storyId ? { storyId: req.attachTo.storyId } : {}) } } : {}),
           ...(req.purpose && req.purpose !== "studio" ? { purpose: req.purpose } : {}),
         } satisfies Prisma.InputJsonValue,
       },
@@ -374,7 +384,7 @@ async function keepProviderDetail(assetId: string, detail: string): Promise<void
 export async function submitGeneration(assetId: string, finalAttempt: boolean): Promise<void> {
   const asset = await db.generatedAsset.findUnique({
     where: { id: assetId },
-    include: { parent: { select: { url: true } } },
+    include: { parent: { select: { url: true, storageKey: true, mimeType: true, mediaType: true } } },
   });
   if (!asset || asset.status !== "GENERATING") return;
   if (asset.externalRequestId) {
@@ -417,8 +427,26 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
 
     const provider = await generationProviderFor(asset.organizationId);
     billedTo = provider.billedTo;
+    // The earlier result it builds on goes to the provider from our copy (a provider's link expires); a
+    // clip still at the provider is used where it is.
+    let parentUrl: string | undefined;
+    if (asset.parent) {
+      const p = asset.parent;
+      if (p.mediaType === "VIDEO" && p.url) parentUrl = p.url;
+      else if (p.storageKey) {
+        try {
+          const sent = await providerUrlsFor([{ key: p.storageKey, mimeType: p.mimeType ?? (p.mediaType === "IMAGE" ? "image/png" : "video/mp4"), kind: p.mediaType === "IMAGE" ? "IMAGE" : "VIDEO" }], provider);
+          parentUrl = sent.images[0] ?? sent.videos[0];
+        } catch (e) {
+          if (e instanceof GenerationProviderError) throw e;
+          console.error("[generation] earlier result unreadable", asset.id, e);
+          await failGeneration(asset.id, "The picture or clip this builds on could not be read. Your credits were returned.");
+          return;
+        }
+      } else parentUrl = p.url ?? undefined;
+    }
     // A starting picture is sent to the provider first; a video is never started from a picture it never received.
-    let sourceUrl = asset.parent?.url ?? undefined;
+    let sourceUrl = mode === "image-edit" ? undefined : parentUrl;
     if (meta.startImage && !sourceUrl) {
       sourceUrl = await providerUrlFor(asset.organizationId, meta.startImage, meta, provider);
     }
@@ -435,11 +463,14 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
         return;
       }
       if (mode === "animate" && !sourceUrl) sourceUrl = refs.images.shift();
-      if (mode === "edit") sourceUrl = refs.videos.shift();
+      if (mode === "edit" && !sourceUrl) sourceUrl = refs.videos.shift();
     }
+    const family = await familyOf(asset, mode);
+    // A picture made from an earlier picture: that picture leads, the attached ones follow (within the model's limit).
+    if (mode === "image-edit" && parentUrl) refs.images = [parentUrl, ...refs.images].slice(0, FAMILIES[family].refs?.images ?? 1);
     let input: Record<string, unknown>;
     try {
-      input = buildModelInput(await familyOf(asset, mode), mode, {
+      input = buildModelInput(family, mode, {
         prompt,
         seconds: asset.durationSeconds ?? undefined,
         aspectRatio: (asset.aspectRatio ?? MODES[mode].defaultAspect) as AspectRatio,
@@ -625,7 +656,8 @@ export function assetView(a: GeneratedAsset) {
     threadId: a.threadId,
     orderId: a.orderId,
     parentAssetId: a.parentAssetId,
-    canDerive: a.status === "READY" && Boolean(a.url),
+    /** Finished, with a file a new generation can start from (src/lib/build-on.ts) */
+    canDerive: a.status === "READY" && Boolean(a.url || a.storageKey),
     fileUrl: a.status === "READY" && a.storageKey ? `/api/content/assets/${a.id}/file` : null,
     downloadCount: a.downloadCount,
     createdAt: a.createdAt.toISOString(),

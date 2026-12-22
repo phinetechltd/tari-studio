@@ -379,7 +379,7 @@ export function AssistantPanel(props: {
           <div key={p.id} className="rounded-xl border border-primary/25 bg-primary/[0.06] p-3 text-sm">
             <div className="flex items-start gap-2">
               {p.kind === "link" ? <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden /> : <Wand2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />}
-              <p className="min-w-0 flex-1 break-words">{p.summary}</p>
+              <p className="min-w-0 flex-1 whitespace-pre-line break-words">{p.summary}</p>
             </div>
             {p.status === "PENDING" ? (
               <div className="mt-2.5 flex flex-wrap gap-2 pl-6">

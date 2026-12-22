@@ -117,32 +117,56 @@ export function bytePlusVideoBody(cfg: Pick<BytePlusConfig, "videoModel" | "vide
     throw new GenerationProviderError(`Clips and audio need a Seedance 2 model on BytePlus (the video model is ${cfg.videoModel}). The platform admin can change it in Settings.`, false);
   }
   const first = str(input.image_url);
-  const ratio = first ? undefined : (str(input.aspect_ratio) ?? "16:9");
-  const duration = typeof input.duration === "number" ? input.duration : undefined;
+  const images = urls(input.image_urls);
   const resolution = str(input.resolution) ?? "720p";
-  // Seedance 2 is told what the clips are for; the director's prompt already describes the change.
-  const lead = mode === "edit" ? "Edit video 1 as follows, keeping everything else the same: " : mode === "extend" ? "Continue video 1 seamlessly from its last frame: " : "";
-  const prompt = `${lead}${String(input.prompt ?? "").trim()}`;
-  const text = v2
-    ? prompt
-    : `${prompt} ${[`--resolution ${resolution}`, ...(ratio ? [`--ratio ${ratio}`] : []), ...(duration ? [`--duration ${duration}`] : []), "--watermark false"].join(" ")}`;
+  const duration = typeof input.duration === "number" ? input.duration : undefined;
+  const raw = String(input.prompt ?? "").trim();
+
+  if (!v2) {
+    const ratio = first ? undefined : (str(input.aspect_ratio) ?? "16:9");
+    const flags = [`--resolution ${resolution}`, ...(ratio ? [`--ratio ${ratio}`] : []), ...(duration ? [`--duration ${duration}`] : []), "--watermark false"];
+    const content: Array<Record<string, unknown>> = [{ type: "text", text: `${raw} ${flags.join(" ")}` }];
+    if (first) content.push({ type: "image_url", image_url: { url: first }, role: "first_frame" });
+    const last = str(input.end_image_url);
+    if (last) content.push({ type: "image_url", image_url: { url: last }, role: "last_frame" });
+    for (const url of images) content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+    return { model: cfg.videoModel, content, ...(cfg.videoAudio ? { generate_audio: true } : {}) };
+  }
+
+  // Seedance 2.x (docs.byteplus.com, "Dreamina-Seedance-2.6 and 2.5 series tutorial"): the task type
+  // follows the assets and the prompt's intent. Files are named @Image1, @Video1, @Audio1 per kind in
+  // order; an edit must say so and keeps the clip's shape and length (ratio adaptive, duration -1);
+  // an extension and a first frame keep the source's shape (ratio adaptive).
+  const task: "first_frame" | "edit" | "extend" | "reference" | "text" = first
+    ? "first_frame"
+    : mode === "edit"
+      ? "edit"
+      : mode === "extend"
+        ? "extend"
+        : clips.length || images.length || audios.length
+          ? "reference"
+          : "text";
+  const lead = (verb: string) => (/^\s*(edit|extend)\b/i.test(raw) && /@Video1/i.test(raw) ? "" : `${verb} @Video1: `);
+  const text = task === "edit" ? `${lead("Edit")}${raw}` : task === "extend" ? `${lead("Extend")}${raw}` : raw;
 
   const content: Array<Record<string, unknown>> = [{ type: "text", text }];
   if (first) content.push({ type: "image_url", image_url: { url: first }, role: "first_frame" });
   const last = str(input.end_image_url);
   if (last) content.push({ type: "image_url", image_url: { url: last }, role: "last_frame" });
-  for (const url of urls(input.image_urls)) content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
+  for (const url of images) content.push({ type: "image_url", image_url: { url }, role: "reference_image" });
   for (const url of clips) content.push({ type: "video_url", video_url: { url }, role: "reference_video" });
   for (const url of audios) content.push({ type: "audio_url", audio_url: { url }, role: "reference_audio" });
 
+  const ratio = task === "first_frame" || task === "edit" || task === "extend" ? "adaptive" : (str(input.aspect_ratio) ?? "16:9");
   return {
     model: cfg.videoModel,
     content,
-    ...(v2
-      ? { resolution, ...(ratio ? { ratio } : {}), ...(duration && mode !== "edit" ? { duration } : {}), watermark: false, generate_audio: cfg.videoAudio }
-      : cfg.videoAudio
-        ? { generate_audio: true }
-        : {}),
+    resolution,
+    ratio,
+    duration: task === "edit" ? -1 : (duration ?? -1),
+    ...(task === "edit" || task === "extend" || task === "reference" ? { omni_reference_task_type: task } : {}),
+    generate_audio: cfg.videoAudio,
+    watermark: false,
   };
 }
 

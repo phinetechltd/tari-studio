@@ -401,16 +401,16 @@ Open the brand's page to see **What the Studio has learned**. You can add your o
         body: `Under **Characters**, add a person or mascot with a specific description of how they look and act, and up to six pictures. Pick them in the Studio and their description goes into the prompt.`,
       },
       {
-        heading: "Make pictures with AI",
-        body: `On a character, or on one of your templates, press **Make pictures with AI**:
+        heading: "Create image",
+        body: `On a character, a brand, or one of your templates, press **Create image**:
 
 1. Describe the picture.
 2. Choose how many (1 to 4), the shape, and the language of any words in it.
-3. For a character with pictures, leave **Keep this character's look** ticked: the current pictures guide the new ones so the face stays the same.
+3. For a character with pictures, leave **Keep this character's look** ticked: the current pictures guide the new ones so the face stays the same. On a brand, **Use your logo and brand pictures as a guide** keeps its colours and style.
 4. Press **See the cost**. You see the credits, your balance and the model.
 5. Press **Accept and make**, or **Cancel**. Nothing is charged before you accept.
 
-Finished pictures are added automatically: up to 6 per character and 24 per template. Your plan may make one at a time; the cost box says so.`,
+Finished pictures are added automatically: up to 6 per character, 24 per template, and to a brand's pictures (12 files per brand). Your plan may make one at a time; the cost box says so.`,
         shot: shot("character-ai-pictures", "Making a character's pictures with AI, with the cost shown before accepting"),
       },
       {
@@ -652,7 +652,7 @@ Set how many generations render at once across the platform and per model. Keep 
       },
       {
         heading: "Templates",
-        body: `**Platform admin → Templates** holds the platform's own templates, shared with every team, and lets you review and hide public templates from teams. Platform templates also have **Make pictures with AI**, paid from your own organisation's credits.`,
+        body: `**Platform admin → Templates** holds the platform's own templates, shared with every team, and lets you review and hide public templates from teams. Platform templates also have **Create image**, paid from your own organisation's credits.`,
       },
     ],
   },

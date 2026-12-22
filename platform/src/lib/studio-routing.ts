@@ -13,25 +13,38 @@ import { MODES, type GenerationMode } from "./generation-models";
  *   this photo to life", "use it as the first frame") → animate (the picture is the first frame)
  *   nothing attached                            → what was asked for (words only)
  *
- * Higgsfield's upload accepts JPEG, PNG, WebP and GIF pictures, MP4 video and WAV
- * audio; reference clips and audio may total 30 seconds.
+ * Generation services take JPEG, PNG and WebP pictures, MP4 video and WAV audio, with
+ * reference clips and audio totalling 30 seconds each. Phone formats are accepted too and
+ * converted on upload: a MOV or WebM clip becomes MP4, MP3/M4A/AAC/OGG audio becomes WAV,
+ * and audio longer than 30 seconds keeps its first 30 (src/server/media-convert.ts).
+ *
+ * A PDF is a brief, not a reference: its text is read on upload and the prompt director
+ * writes the picture or the video's script from it. It never changes the kind of generation.
  */
 
-export type AttachmentKind = "IMAGE" | "VIDEO" | "AUDIO";
+export type AttachmentKind = "IMAGE" | "VIDEO" | "AUDIO" | "DOCUMENT";
+/** The kinds a model receives as files. */
+export type MediaAttachmentKind = Exclude<AttachmentKind, "DOCUMENT">;
 
 export const ATTACHMENT_RULES: Record<AttachmentKind, { types: readonly string[]; maxBytes: number; maxSeconds?: number; label: string }> = {
   IMAGE: { types: ["image/png", "image/jpeg", "image/webp"], maxBytes: 10 * 1024 * 1024, label: "picture" },
-  VIDEO: { types: ["video/mp4"], maxBytes: 100 * 1024 * 1024, maxSeconds: 30, label: "clip" },
-  AUDIO: { types: ["audio/wav", "audio/x-wav", "audio/wave"], maxBytes: 20 * 1024 * 1024, maxSeconds: 30, label: "audio file" },
+  VIDEO: { types: ["video/mp4", "video/quicktime", "video/webm"], maxBytes: 100 * 1024 * 1024, maxSeconds: 30, label: "clip" },
+  AUDIO: {
+    types: ["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg"],
+    maxBytes: 20 * 1024 * 1024,
+    maxSeconds: 30,
+    label: "audio file",
+  },
+  DOCUMENT: { types: ["application/pdf"], maxBytes: 15 * 1024 * 1024, label: "PDF" },
 };
 
 /** Attached files per message. */
 export const MAX_ATTACHMENTS = 10;
 
-export const ATTACHMENT_ACCEPT = [...ATTACHMENT_RULES.IMAGE.types, ...ATTACHMENT_RULES.VIDEO.types, ...ATTACHMENT_RULES.AUDIO.types].join(",");
+export const ATTACHMENT_ACCEPT = [...ATTACHMENT_RULES.IMAGE.types, ...ATTACHMENT_RULES.VIDEO.types, ".mov", ...ATTACHMENT_RULES.AUDIO.types, ".mp3", ".m4a", ...ATTACHMENT_RULES.DOCUMENT.types].join(",");
 
 export function attachmentKind(mimeType: string): AttachmentKind | null {
-  for (const kind of ["IMAGE", "VIDEO", "AUDIO"] as const) if (ATTACHMENT_RULES[kind].types.includes(mimeType)) return kind;
+  for (const kind of ["IMAGE", "VIDEO", "AUDIO", "DOCUMENT"] as const) if (ATTACHMENT_RULES[kind].types.includes(mimeType)) return kind;
   return null;
 }
 
@@ -83,6 +96,12 @@ export function routeMode(requested: GenerationMode, c: AttachmentCounts, prompt
  * model's limits, only the first files of each kind it takes are kept.
  */
 export function filesForMode<T extends { kind: AttachmentKind }>(mode: GenerationMode, list: readonly T[], limits?: AttachmentCounts | null): T[] {
+  // A PDF brief goes with every kind of request: the director reads it, the model never receives it.
+  const briefs = list.filter((a) => a.kind === "DOCUMENT");
+  return [...mediaForMode(mode, list.filter((a) => a.kind !== "DOCUMENT"), limits), ...briefs];
+}
+
+function mediaForMode<T extends { kind: AttachmentKind }>(mode: GenerationMode, list: readonly T[], limits?: AttachmentCounts | null): T[] {
   let pool: T[];
   if (mode === "image-edit") pool = list.filter((a) => a.kind === "IMAGE");
   else if (mode === "animate") pool = list.filter((a) => a.kind === "IMAGE").slice(0, 1);
@@ -90,7 +109,7 @@ export function filesForMode<T extends { kind: AttachmentKind }>(mode: Generatio
   else pool = [];
   if (!limits || mode === "animate") return pool;
   // The clip being edited is the source, not one of the references.
-  const room: Record<AttachmentKind, number> = { IMAGE: limits.images, VIDEO: limits.videos + (mode === "edit" ? 1 : 0), AUDIO: limits.audios };
+  const room: Record<AttachmentKind, number> = { IMAGE: limits.images, VIDEO: limits.videos + (mode === "edit" ? 1 : 0), AUDIO: limits.audios, DOCUMENT: 0 };
   return pool.filter((f) => room[f.kind]-- > 0);
 }
 

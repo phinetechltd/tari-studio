@@ -1,0 +1,23 @@
+Found 2 matches for /AI \(|nvidia.*answered|AI.*(fail|timeout|HTTP)/:
+
+- generic [active] [ref=f11e1]:
+  - generic [ref=f11e2]:
+    - main [ref=f11e117]:
+      - generic [ref=f11e118]:
+        - region [ref=f11e137]:
+          - generic [ref=f11e141]:
+            - generic [ref=f11e207]:
+              - list [ref=f11e219]:
+                - listitem [ref=f11e220]:
+                  ...
+                  - generic [ref=f11e225]: reachable
+                - listitem [ref=f11e226]:
+                  - img "Failed" [ref=f11e227]
+                  - generic [ref=f11e229]: AI (nvidia:moonshotai/kimi-k3)
+                  - generic [ref=f11e230]: "nvidia:moonshotai/kimi-k3: NVIDIA request failed: The operation was aborted due to timeout"
+                - listitem [ref=f11e231]:
+                  - img "Failed" [ref=f11e232]
+                  - generic [ref=f11e234]: AI (nvidia:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)
+                  - generic [ref=f11e235]: "nvidia:nvidia/nemotron-3-nano-omni-30b-a3b-reasoning: NVIDIA API error 503: {\"error\":{\"message\":\"ResourceExhausted: Worker local total request limit reached (16/16)\",\"type\":\"Service Unavailable\",\"code\":503}}"
+                - listitem [ref=f11e236]:
+                  - img "Skipped" [ref=f11e237]

@@ -347,6 +347,23 @@ export interface DirectorBrief {
   script?: VideoScript | null;
   /** Files the person attached, described for the director (they reach the model as references) */
   attachments?: { images: number; videos: number; audios: number } | null;
+  /** Text read from PDF briefs the person attached: the director takes the facts and message from them */
+  documents?: Array<{ name: string; text: string }> | null;
+}
+
+/**
+ * How the prompt names attached files: @Image1, @Video1, @Audio1, numbered per kind in the order
+ * they were attached (the order they reach the model). Seedance 2 reads exactly these names.
+ */
+export function referenceNames(c: { images: number; videos: number; audios: number }, mode?: string): string {
+  const list = (n: number, word: string) => Array.from({ length: n }, (_, i) => `@${word}${i + 1}`).join(", ");
+  return [
+    c.images ? `${list(c.images, "Image")}: the reference picture(s)` : "",
+    c.videos ? `${list(c.videos, "Video")}: the clip(s)${mode === "edit" ? "; @Video1 is the video to change" : mode === "extend" ? "; @Video1 is the video to continue" : ""}` : "",
+    c.audios ? `${list(c.audios, "Audio")}: the audio` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
 }
 
 /** How long the finished prompt may be. Every family takes up to 2,000 characters; shorter, focused prompts follow better. */
@@ -401,14 +418,15 @@ function videoRecipe(brief: DirectorBrief): string {
   }
   if (brief.mode === "reference") {
     lines.push(
-      "Pictures, clips or sound are attached as references, not as the opening shot. Take each person's face, hair, build and clothing, the product and the look from them, give each a role, and place them in the scene the idea describes alongside every other character it names. Refer to them by role (\"the woman from the first picture\"); never copy a reference's background or framing unless the idea asks for it.",
+      "Pictures, clips or sound are attached as references, not as the opening shot. Take each person's face, hair, build and clothing, the product and the look from them, give each a role, and place them in the scene the idea describes alongside every other character it names. Name each file exactly as listed in the data (\"the woman in @Image1\", \"the dance moves of @Video1\", \"set to @Audio1\"); never copy a reference's background or framing unless the idea asks for it.",
+      "When audio is attached, it is the soundtrack or the voice: cut and move to its beat, and when it has speech or singing, the person who speaks or sings does so in sync. Add no other music.",
     );
   }
   if (brief.mode === "edit") {
-    lines.push("A clip is attached to be changed. Keep its people, timing and camera unless the idea asks otherwise; describe only what changes, then the rest stays as it is.");
+    lines.push("A clip is attached to be changed. Start the prompt with \"Edit @Video1:\" and say plainly what to add, remove, replace or change; keep its people, timing and camera unless the idea asks otherwise.");
   }
   if (brief.mode === "extend") {
-    lines.push("This continues an existing clip. Carry on the same setting, people, light and motion seamlessly from where it ends; no cut to a new scene unless the idea asks for one.");
+    lines.push("Start the prompt with \"Extend @Video1:\" when a clip is attached. This continues an existing clip. Carry on the same setting, people, light and motion seamlessly from where it ends; no cut to a new scene unless the idea asks for one.");
   }
   return lines.join("\n");
 }
@@ -487,7 +505,10 @@ export function directorSystem(brief: DirectorBrief): string {
     ...(family.media === "VIDEO" ? [VIDEO_TEXT_RULE] : []),
     NO_TOOL_NAMES,
     ...(brief.attachments && brief.attachments.images + brief.attachments.videos + brief.attachments.audios > 0
-      ? ["- The person attached reference files (listed in the data). The model receives them: refer to them plainly (\"the person in the reference picture\", \"the product from the reference\", \"the attached clip\") and keep what they show."]
+      ? ["- The person attached reference files (listed in the data with their names, such as @Image1). The model receives them: refer to each by that exact name (\"the person in @Image1\", \"the product in @Image2\", \"@Video1\") and keep what they show."]
+      : []),
+    ...(brief.documents?.length
+      ? ["- The person attached a written brief (in the data). Take the product, offer, facts, names and key message from it, and only from it; never invent what it does not say. For a video, build the scenes and spoken lines from it, keeping only what fits the length."]
       : []),
     "- Respect everything the brand says never to do, and avoid everything listed under \"avoid\".",
     "- No real public figures, no children in a sales role, nothing sexual, hateful, violent or unsafe.",
@@ -600,18 +621,8 @@ export function directorInput(brief: DirectorBrief): string {
     tag("choices", choices),
     tag("project", session),
     tag("script", brief.script ? scriptText(brief.script) : ""),
-    tag(
-      "attachments",
-      brief.attachments && brief.attachments.images + brief.attachments.videos + brief.attachments.audios > 0
-        ? [
-            brief.attachments.images ? `${brief.attachments.images} reference picture(s)` : "",
-            brief.attachments.videos ? `${brief.attachments.videos} clip(s)${brief.mode === "edit" ? " (the first is the video to change)" : ""}` : "",
-            brief.attachments.audios ? `${brief.attachments.audios} audio file(s)` : "",
-          ]
-            .filter(Boolean)
-            .join(", ")
-        : "",
-    ),
+    tag("attachments", brief.attachments && brief.attachments.images + brief.attachments.videos + brief.attachments.audios > 0 ? referenceNames(brief.attachments, brief.mode) : ""),
+    tag("brief_document", (brief.documents ?? []).map((d) => `${clip(d.name, 120)}:\n${clip(d.text, 6000)}`).join("\n\n")),
   ]
     .filter(Boolean)
     .join("\n\n");

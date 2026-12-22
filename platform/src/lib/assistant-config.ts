@@ -91,6 +91,27 @@ export const ASSISTANT_TOOLS = [
     description: "Prepares an image in the Studio from the conversation. It shows the credit cost and nothing is charged until the person presses Generate there.",
     defaultPaidOnly: true,
   },
+  {
+    key: "write_script",
+    label: "Write a video script",
+    kind: "READ",
+    description: "Writes or revises a timed video script (scenes, what is seen, lines, voice-over, on-screen words) and checks it fits a video. Free; nothing is made.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "draft_concept",
+    label: "Draft ad ideas",
+    kind: "READ",
+    description: "Drafts an ad concept (hook, idea, visual beats, call to action) the person can refine. Free; nothing is made.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "send_to_studio",
+    label: "Send to the Studio",
+    kind: "GENERATE",
+    description: "Puts a script, concept or prompt in the Studio as a ready-to-generate quote (kind, length, shape, model, brand, product, characters). Nothing is charged until the person presses Generate there.",
+    defaultPaidOnly: false,
+  },
 ] as const;
 
 export type AssistantToolKey = (typeof ASSISTANT_TOOLS)[number]["key"];

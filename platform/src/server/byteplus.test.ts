@@ -44,12 +44,13 @@ describe("BytePlus ModelArk adapter", () => {
     const input = buildModelInput("seedance", "edit", { prompt: "Make it night time", aspectRatio: "9:16", sourceUrl: "https://app/clip.mp4", audioUrls: ["https://app/song.wav"] });
     const body = bytePlusVideoBody(v2, input, "edit");
     const content = body.content as Array<Record<string, unknown>>;
-    assert.match(String(content[0]!.text), /^Edit video 1 as follows/);
-    assert.doesNotMatch(String(content[0]!.text), /--/);
+    assert.equal(content[0]!.text, "Edit @Video1: Make it night time");
     assert.deepEqual(content.slice(1).map((c) => [c.type, c.role]), [["video_url", "reference_video"], ["audio_url", "reference_audio"]]);
+    assert.deepEqual([body.omni_reference_task_type, body.ratio, body.duration], ["edit", "adaptive", -1], "an edit keeps the clip's shape and length");
     assert.equal(body.generate_audio, true);
     assert.equal(body.watermark, false);
-    assert.equal("duration" in body, false, "an edit keeps the clip's length");
+    const again = bytePlusVideoBody(v2, { ...input, prompt: "Edit @Video1: remove the man" }, "edit");
+    assert.equal((again.content as Array<{ text?: string }>)[0]!.text, "Edit @Video1: remove the man", "the director's own lead is kept");
   });
 
   it("sends reference pictures (not a first frame) and settings for a Seedance 2 reference video", () => {
@@ -58,7 +59,18 @@ describe("BytePlus ModelArk adapter", () => {
     const body = bytePlusVideoBody(v2, input, "reference");
     const roles = (body.content as Array<Record<string, unknown>>).slice(1).map((c) => c.role);
     assert.deepEqual(roles, ["reference_image"]);
-    assert.deepEqual([body.ratio, body.duration, body.resolution], ["9:16", 10, "720p"]);
+    assert.deepEqual([body.ratio, body.duration, body.resolution, body.omni_reference_task_type], ["9:16", 10, "720p", "reference"]);
+  });
+
+  it("makes a video from audio alone, and keeps a first frame's shape", () => {
+    const v2 = { ...cfg, videoModel: "dreamina-seedance-2-6-261215" };
+    const sung = bytePlusVideoBody(v2, buildModelInput("seedance", "reference", { prompt: "A singer performs @Audio1 on a Nairobi rooftop", aspectRatio: "9:16", seconds: 15, audioUrls: ["https://app/song.wav"] }), "reference");
+    assert.deepEqual((sung.content as Array<Record<string, unknown>>).slice(1).map((c) => c.role), ["reference_audio"]);
+    assert.equal(sung.omni_reference_task_type, "reference");
+    const opened = bytePlusVideoBody(v2, buildModelInput("seedance", "animate", { prompt: "The waves move", aspectRatio: "9:16", seconds: 5, sourceUrl: "https://app/a.png" }), "animate");
+    assert.deepEqual([opened.ratio, "omni_reference_task_type" in opened], ["adaptive", false]);
+    const extended = bytePlusVideoBody(v2, buildModelInput("seedance", "extend", { prompt: "the dancers keep going", aspectRatio: "9:16", seconds: 8, sourceUrl: "https://app/c.mp4" }), "extend");
+    assert.deepEqual([(extended.content as Array<{ text?: string }>)[0]!.text, extended.ratio, extended.duration, extended.omni_reference_task_type], ["Extend @Video1: the dancers keep going", "adaptive", 8, "extend"]);
   });
 
   it("refuses clips and audio on a Seedance 1 model, with a clear way out", () => {

@@ -46,8 +46,10 @@ describe("Studio attachments", () => {
     assert.equal(attachmentKind("image/webp"), "IMAGE");
     assert.equal(attachmentKind("video/mp4"), "VIDEO");
     assert.equal(attachmentKind("audio/wav"), "AUDIO");
-    assert.equal(attachmentKind("video/quicktime"), null, "Higgsfield's upload takes MP4 only");
-    assert.equal(attachmentKind("audio/mpeg"), null, "and WAV only");
+    // Phone formats are taken and converted to MP4 / WAV on upload (src/server/media-convert.ts).
+    assert.equal(attachmentKind("video/quicktime"), "VIDEO");
+    assert.equal(attachmentKind("audio/mpeg"), "AUDIO");
+    assert.equal(attachmentKind("application/zip"), null);
   });
 
   it("sends each set of files to the right kind of generation", () => {
@@ -86,5 +88,16 @@ describe("Studio attachments", () => {
     assert.deepEqual(filesForMode("edit", list, { images: 2, videos: 0, audios: 1 }).map((x) => x.n), [1, 2, 3, 4], "the edited clip is not a reference");
     assert.deepEqual(filesForMode("video", list), [], "words only");
     assert.deepEqual(filesForMode("extend", list), [], "an extension keeps its clip");
+  });
+
+  it("treats a PDF as a brief: it never changes the kind of generation and always goes with the request", () => {
+    const list = [{ n: 1, kind: "DOCUMENT" as const }, { n: 2, kind: "IMAGE" as const }];
+    assert.equal(routeMode("video", countAttachments(list)).mode, "reference");
+    assert.equal(routeMode("video", countAttachments([list[0]!])).mode, "video", "a PDF alone: words (the brief) only");
+    assert.deepEqual(filesForMode("video", [list[0]!]).map((x) => x.n), [1]);
+    assert.deepEqual(filesForMode("reference", list, { images: 1, videos: 0, audios: 0 }).map((x) => x.n), [2, 1]);
+    assert.equal(attachmentKind("application/pdf"), "DOCUMENT");
+    assert.equal(attachmentKind("video/quicktime"), "VIDEO");
+    assert.equal(attachmentKind("audio/mpeg"), "AUDIO");
   });
 });
