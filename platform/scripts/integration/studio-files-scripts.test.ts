@@ -132,11 +132,11 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     assert.ok(await db.providerFile.findUnique({ where: { provider_sha256: { provider: "SIMULATOR", sha256 } } }));
     assert.deepEqual((await directorBrief(done)).attachments, { images: 1, videos: 0, audios: 0 });
 
-    // The same picture with Video picked: it becomes the first frame.
+    // The same picture with Video picked: it guides the video (a reference), it does not open it.
     const [, again] = await postMessage(t.org.id, thread.id, "/image a poster of the shop", { attachmentIds: [pic.id] });
     const moved = await updateQuote(t.org.id, again!.id, { mode: "video" });
-    assert.equal(moved.meta!.mode, "animate");
-    assert.match(moved.meta!.routeNote ?? "", /first frame/);
+    assert.equal(moved.meta!.mode, "reference");
+    assert.match(moved.meta!.routeNote ?? "", /used in the scene you describe/);
     assert.equal(moved.meta!.startImage, null, "attached files take the place of a starting picture");
   });
 
@@ -240,7 +240,7 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     // Kiswahili and English, picked on the quote, reaches the director.
     await updateQuote(t.org.id, quote.id, { choices: { language: "sw-en" } });
     const asset = await generate(t, quote.id);
-    assert.match(asset.prompt, /On-screen text, large and clearly legible: "KES 4,750 a PC"/, "the composed prompt follows the script");
+    assert.match(asset.prompt, /On-screen text, in very large plain capitals, held still: "KES 4,750 a PC"/, "the composed prompt follows the script");
     assert.match(asset.prompt, /Kiswahili and English/);
     const brief = await directorBrief(asset);
     assert.deepEqual(brief.script?.scenes[1]?.onScreenText, ["KES 4,750 a PC"]);
