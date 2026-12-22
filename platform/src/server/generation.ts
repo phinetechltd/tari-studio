@@ -22,7 +22,10 @@ import { isPaidPlan, PricingError, videoCreditsFor, type Pricing } from "@/lib/p
 import { cleanScript, type StudioChoices, type VideoScript } from "@/lib/prompt-recipes";
 import type { StartImageRef } from "@/lib/studio-context";
 
-import { alertProviderOutOfCredits, claimAlert, recordUsage } from "./ai-credits";
+import { bytePlusCost, ledgerFor, readBytePlusUsage, usdMicrosToLedgerMilli } from "@/lib/provider-ledgers";
+
+import { alertProviderOutOfCredits, claimAlert, getBytePlusPrices, recordUsage } from "./ai-credits";
+import { isBytePlusRequest } from "./byteplus";
 import { modelByKey, resolveModel } from "./ai-models";
 import { GenerationProviderError, generationProviderFor, modeUnavailable, providerForRequest } from "./higgsfield";
 import { reserveSlot } from "./generation-limits";
@@ -403,6 +406,7 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
   const mode = (meta.mode ?? (asset.mediaType === "IMAGE" ? "image" : "video")) as GenerationMode;
 
   let billedTo: "platform" | "organization" = "platform";
+  let generationProviderName: string | null = null;
   try {
     // The prompt director rewrites the request once (or the composed prompt is kept); never blocks the generation.
     const prompt = await directAssetPrompt(asset);
@@ -427,6 +431,7 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
 
     const provider = await generationProviderFor(asset.organizationId);
     billedTo = provider.billedTo;
+    generationProviderName = provider.name;
     // The earlier result it builds on goes to the provider from our copy (a provider's link expires); a
     // clip still at the provider is used where it is.
     let parentUrl: string | undefined;
@@ -497,7 +502,7 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
   } catch (e) {
     if (e instanceof DeferJob) throw e;
     if (e instanceof GenerationProviderError && e.outOfCredits && billedTo === "platform") {
-      await alertProviderOutOfCredits(e.message).catch((error) => console.error("[generation] out-of-credits alert", error));
+      await alertProviderOutOfCredits(e.message, ledgerFor(generationProviderName)).catch((error) => console.error("[generation] out-of-credits alert", error));
     }
     const retryable = e instanceof GenerationProviderError ? e.retryable : true;
     if (!retryable || finalAttempt) {
@@ -611,6 +616,9 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
         usdMicros: asset.providerUsdMicros,
         note: state.url.startsWith("sim://") ? "simulator" : undefined,
       }).catch((error) => console.error("[generation] usage not recorded", error));
+    } else if (isBytePlusRequest(asset.externalRequestId)) {
+      // BytePlus has no estimate: the render costs its reported usage (tokens, or the picture) at the admin's rates.
+      await recordBytePlusUsage(asset, state.raw).catch((error) => console.error("[generation] BytePlus usage not recorded", asset.id, error));
     }
     await audit({
       organizationId: asset.organizationId,
@@ -621,6 +629,25 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
       changes: { bytes: saved.bytes, mimeType: saved.mimeType },
     });
   }
+}
+
+/** Books a finished BytePlus render to the BytePlus balance (once per asset) and keeps its cost on the asset. */
+async function recordBytePlusUsage(asset: GeneratedAsset, raw: unknown): Promise<void> {
+  const cost = bytePlusCost(asset.mediaType === "IMAGE" ? "IMAGE" : "VIDEO", readBytePlusUsage(raw), await getBytePlusPrices(), {
+    resolution: asset.resolution,
+    seconds: asset.durationSeconds,
+  });
+  if (cost.usdMicros <= 0) return;
+  await db.generatedAsset.update({ where: { id: asset.id }, data: { providerUsdMicros: cost.usdMicros } });
+  await recordUsage({
+    ledger: "BYTEPLUS",
+    assetId: asset.id,
+    organizationId: asset.organizationId,
+    modelKey: asset.modelKey,
+    milliCredits: Math.max(1, usdMicrosToLedgerMilli(cost.usdMicros)),
+    usdMicros: cost.usdMicros,
+    note: cost.tokens !== null ? `${cost.tokens.toLocaleString("en-KE")} tokens${cost.estimated ? " (estimated from size and length)" : ""}` : "1 picture",
+  });
 }
 
 /** A client-safe view of an asset: the file is always served through our route, never the provider URL. */

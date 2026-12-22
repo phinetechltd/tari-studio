@@ -6,6 +6,8 @@ import { db } from "@/lib/db";
 import { effectiveLimits } from "@/lib/limits";
 import { paged, pageRequest, type PageRequest } from "@/lib/pagination";
 
+import type { LedgerKey } from "@/lib/provider-ledgers";
+
 import { fromMilli, monthStartEAT, PROVIDER } from "./ai-credits";
 
 /**
@@ -25,15 +27,16 @@ export interface ModelUsageRow {
   providerUsd: number;
 }
 
-export async function usageReport(days = 30, now = new Date()) {
+/** The report for one platform's ledger (Higgsfield credits, or BytePlus dollars, in the "providerCredits" figures). */
+export async function usageReport(days = 30, now = new Date(), ledger: LedgerKey = PROVIDER) {
   const since = new Date(now.getTime() - days * DAY);
 
   const [byModel, failedByModel, ledgerByModel, ledgerByOrg, ledgerRows, textByModel, textByOrg, textRows] = await Promise.all([
     db.generatedAsset.groupBy({ by: ["modelKey"], where: { createdAt: { gte: since }, status: "READY" }, _count: { _all: true }, _sum: { tokensCharged: true } }),
     db.generatedAsset.groupBy({ by: ["modelKey"], where: { createdAt: { gte: since }, status: "FAILED" }, _count: { _all: true } }),
-    db.providerCreditLedger.groupBy({ by: ["modelKey"], where: { provider: PROVIDER, kind: "USAGE", createdAt: { gte: since } }, _sum: { milliCredits: true, usdMicros: true } }),
-    db.providerCreditLedger.groupBy({ by: ["organizationId"], where: { provider: PROVIDER, kind: "USAGE", createdAt: { gte: since } }, _sum: { milliCredits: true }, _count: { _all: true } }),
-    db.providerCreditLedger.findMany({ where: { provider: PROVIDER, kind: "USAGE", createdAt: { gte: since } }, select: { createdAt: true, milliCredits: true } }),
+    db.providerCreditLedger.groupBy({ by: ["modelKey"], where: { provider: ledger, kind: "USAGE", createdAt: { gte: since } }, _sum: { milliCredits: true, usdMicros: true } }),
+    db.providerCreditLedger.groupBy({ by: ["organizationId"], where: { provider: ledger, kind: "USAGE", createdAt: { gte: since } }, _sum: { milliCredits: true }, _count: { _all: true } }),
+    db.providerCreditLedger.findMany({ where: { provider: ledger, kind: "USAGE", createdAt: { gte: since } }, select: { createdAt: true, milliCredits: true } }),
     db.aiUsage.groupBy({ by: ["model"], where: { createdAt: { gte: since } }, _count: { _all: true }, _sum: { costMicros: true, inputTokens: true, outputTokens: true } }),
     db.aiUsage.groupBy({ by: ["organizationId"], where: { createdAt: { gte: since } }, _sum: { costMicros: true }, _count: { _all: true } }),
     db.aiUsage.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true, costMicros: true } }),
@@ -106,8 +109,8 @@ export async function usageReport(days = 30, now = new Date()) {
 }
 
 /** The provider ledger's latest movements (top-ups, adjustments, expiries), for the admin page. */
-export async function recentLedgerMoves(req: PageRequest = pageRequest(1, 15)) {
-  const where: Prisma.ProviderCreditLedgerWhereInput = { provider: PROVIDER, kind: { in: ["TOPUP", "ADJUST", "EXPIRE"] } };
+export async function recentLedgerMoves(req: PageRequest = pageRequest(1, 15), ledger: LedgerKey = PROVIDER) {
+  const where: Prisma.ProviderCreditLedgerWhereInput = { provider: ledger, kind: { in: ["TOPUP", "ADJUST", "EXPIRE"] } };
   const [rows, total] = await Promise.all([db.providerCreditLedger.findMany({ where, orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take }), db.providerCreditLedger.count({ where })]);
   const people = await db.user.findMany({ where: { id: { in: rows.map((r) => r.createdById).filter((x): x is string => Boolean(x)) } }, select: { id: true, name: true } });
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
@@ -128,11 +131,12 @@ export async function recentLedgerMoves(req: PageRequest = pageRequest(1, 15)) {
 /** One organisation's AI this month: generations by model, and text AI against its plan's allowance. */
 export async function organizationAiUsage(organizationId: string, now = new Date()) {
   const since = monthStartEAT(now);
-  const [org, gens, text, provider] = await Promise.all([
+  const [org, gens, text, provider, bytePlus] = await Promise.all([
     db.organization.findUnique({ where: { id: organizationId }, select: { plan: true, limitsOverride: true } }),
     db.generatedAsset.groupBy({ by: ["modelKey", "status"], where: { organizationId, createdAt: { gte: since } }, _count: { _all: true }, _sum: { tokensCharged: true } }),
     db.aiUsage.aggregate({ where: { organizationId, createdAt: { gte: since } }, _sum: { costMicros: true }, _count: { _all: true } }),
     db.providerCreditLedger.aggregate({ where: { organizationId, provider: PROVIDER, kind: "USAGE", createdAt: { gte: since } }, _sum: { milliCredits: true } }),
+    db.providerCreditLedger.aggregate({ where: { organizationId, provider: "BYTEPLUS", kind: "USAGE", createdAt: { gte: since } }, _sum: { usdMicros: true } }),
   ]);
   const limit = org ? effectiveLimits(org.plan, org.limitsOverride).aiCreditsMicros : null;
   const byModel = new Map<string, { ready: number; failed: number; credits: number }>();
@@ -148,6 +152,8 @@ export async function organizationAiUsage(organizationId: string, now = new Date
   return {
     models: Array.from(byModel, ([modelKey, v]) => ({ modelKey, ...v })).sort((a, b) => b.credits - a.credits),
     providerCredits: fromMilli(-(provider._sum.milliCredits ?? 0)),
+    /** What its BytePlus renders cost the platform this month, US dollars */
+    bytePlusUsd: -(bytePlus._sum.usdMicros ?? 0) / 1_000_000 + 0,
     textUsd: (text._sum.costMicros ?? 0) / 1_000_000,
     textCalls: text._count._all,
     textLimitUsd: limit === null ? null : limit / 1_000_000,

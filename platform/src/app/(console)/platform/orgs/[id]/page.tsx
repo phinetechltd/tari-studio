@@ -149,6 +149,7 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
                 Text AI (captions, replies, briefs): <span className="font-medium text-ink">US${ai.textUsd.toFixed(2)}</span> in {ai.textCalls} call{ai.textCalls === 1 ? "" : "s"}
                 {ai.textLimitUsd !== null ? ` of a US$${ai.textLimitUsd.toFixed(2)} monthly allowance` : ", no limit on this plan"}.
                 {ai.providerCredits ? ` Higgsfield charged the platform about ${ai.providerCredits.toLocaleString("en-KE", { maximumFractionDigits: 1 })} credits for its renders.` : ""}
+                {ai.bytePlusUsd ? ` BytePlus renders cost the platform about US$${ai.bytePlusUsd.toFixed(2)}.` : ""}
               </p>
               {ai.models.length ? (
                 <table className="mt-3 w-full text-sm">
