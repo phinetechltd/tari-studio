@@ -582,7 +582,8 @@ export async function postMessage(
   } else {
     // No files attached, but the words point back ("the same woman", "the last video"): the project's earlier media come along.
     let refsNote: string | null = null;
-    if (attachments.length === 0 && !MODES[meta.mode].source) {
+    // A PDF brief alone is not media, so it does not stop the project's earlier media from coming along.
+    if (!attachments.some((a) => (a.kind as string) !== "DOCUMENT") && !MODES[meta.mode].source) {
       const earlier = await sessionReferences(organizationId, thread, trimmed);
       if (earlier) {
         attachments.push(...earlier.attachments);
