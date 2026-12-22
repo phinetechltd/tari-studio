@@ -11,13 +11,15 @@ import { FAMILIES, secondsLabel } from "@/lib/generation-models";
 import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { hasPrice } from "@/lib/ai-models";
-import { budgetPercent, getBudget, providerBalance } from "@/server/ai-credits";
+import { budgetPercent, getBudget, monthStartEAT, PROVIDER, providerBalance } from "@/server/ai-credits";
+import { higgsfieldUsage } from "@/server/higgsfield-usage";
 import { textPricesRaw } from "@/server/ai-prices";
 import { listModels } from "@/server/ai-models";
 import { recentLedgerMoves, usageReport } from "@/server/ai-usage";
 import { getPricing } from "@/server/pricing-store";
 
 import { BudgetForm, CreditMoves, ModelRow, TextPricesForm, type ModelRowView } from "./ai-controls";
+import { GenerationSwitch, type GenerationPlatform } from "./generation-switch";
 
 export const metadata: Metadata = { title: "AI & credits" };
 export const dynamic = "force-dynamic";
@@ -26,15 +28,17 @@ const dateFmt = new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone
 const n1 = (v: number) => v.toLocaleString("en-KE", { maximumFractionDigits: 1 });
 
 /**
- * Platform admin → AI & credits: the platform's Higgsfield balance (recorded
- * here, since Higgsfield has no balance API), alert levels, the model
- * catalogue customers choose from, and where the spend goes.
+ * Platform admin → AI & credits: which platform renders pictures and video (Higgsfield or
+ * BytePlus), the platform's Higgsfield balance (recorded here, since Higgsfield has no balance
+ * API) checked against Higgsfield's own usage report, alert levels, the model catalogue
+ * customers choose from, and where the spend goes.
  */
 export default async function AiCreditsPage({ searchParams }: { searchParams: Promise<{ movesPage?: string }> }) {
   await requirePlatform();
   const { movesPage } = await searchParams;
   const since = new Date(Date.now() - 30 * 86_400_000);
-  const [balance, budget, models, report, movesListing, pricing, observed] = await Promise.all([
+  const monthStart = monthStartEAT();
+  const [balance, budget, models, report, movesListing, pricing, observed, reported, ledgerMonth, unpriced] = await Promise.all([
     providerBalance(),
     getBudget(),
     listModels({ force: true }),
@@ -47,7 +51,21 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
       _sum: { providerMilliCredits: true, durationSeconds: true },
       _count: { _all: true },
     }),
+    // Higgsfield's own count this month, to check the ledger against.
+    higgsfieldUsage(monthStart),
+    db.providerCreditLedger.aggregate({ where: { provider: PROVIDER, kind: "USAGE", createdAt: { gte: monthStart } }, _sum: { usdMicros: true }, _count: { _all: true } }),
+    // Finished Higgsfield renders this month that never got a cost (so never reduced the balance).
+    db.generatedAsset.count({
+      where: {
+        status: "READY",
+        readyAt: { gte: monthStart },
+        providerMilliCredits: null,
+        externalRequestId: { not: null },
+        NOT: [{ externalRequestId: { startsWith: "sim_" } }, { externalRequestId: { startsWith: "bp" } }],
+      },
+    }),
   ]);
+  const recordedUsd = -(ledgerMonth._sum.usdMicros ?? 0) / 1_000_000;
   const moves = movesListing.items;
   const prices = await textPricesRaw();
   // Every text model seen in the last 30 days, and any the admin priced before.
@@ -100,7 +118,7 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         title="AI & credits"
-        subtitle="The platform's Higgsfield balance, alert levels, the models customers can choose, and where the spend goes."
+        subtitle="Which platform renders pictures and video, the Higgsfield balance checked against Higgsfield's own count, alert levels, the models customers can choose, and where the spend goes."
         actions={
           <a href={onBytePlus ? "https://console.byteplus.com/ark" : "https://console.higgsfield.ai"} target="_blank" rel="noreferrer" className="btn-quiet">
             {onBytePlus ? "BytePlus console" : "Higgsfield console"}
@@ -109,8 +127,15 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
       />
 
       <Hint id="platform.ai" title="Keep this balance honest">
-        Higgsfield has no balance API, so record each top-up here and use “Match the Higgsfield console” now and then. Every finished render subtracts what Higgsfield estimated it cost.
+        Higgsfield has no balance API, so record each top-up here. Every finished render subtracts what Higgsfield estimated it cost, and Higgsfield&apos;s own usage report below shows whether anything was missed; use “Match the Higgsfield console” to correct it.
       </Hint>
+
+      <GenerationSwitch
+        current={e.GENERATION_PROVIDER as GenerationPlatform}
+        keys={{ higgsfield: Boolean(e.HF_CREDENTIALS?.includes(":")), byteplus: Boolean(e.BYTEPLUS_API_KEY) }}
+        showSimulator={process.env.NODE_ENV !== "production" || e.GENERATION_PROVIDER === "simulator"}
+        bytePlusModels={{ image: e.BYTEPLUS_IMAGE_MODEL, video: e.BYTEPLUS_VIDEO_MODEL }}
+      />
 
       {!live ? (
         <Notice tone="info" title="Generation is on the simulator">
@@ -122,16 +147,17 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
         </Notice>
       ) : onBytePlus ? (
         <Notice tone="info" title="Generation runs on BytePlus ModelArk">
-          New renders go to Seedream (pictures) and Seedance (video). BytePlus has no cost estimate per request, so the balance below only moves with Higgsfield renders: check spend in the BytePlus billing console. Change platform in{" "}
-          <Link href="/settings" className="underline">
-            Settings
-          </Link>
-          .
+          New renders go to Seedream (pictures) and Seedance (video). BytePlus has no cost estimate per request, so the balance below only moves with Higgsfield renders: check spend in the BytePlus billing console.
         </Notice>
       ) : null}
       {low ? (
         <Notice tone="warning" title="Credits are below your alert level">
           About {n1(balance.credits)} left against an alert level of {n1(budget.lowBalanceCredits!)}. Top up on console.higgsfield.ai, then record it below.
+        </Notice>
+      ) : null}
+      {unpriced > 0 ? (
+        <Notice tone="warning" title={`${unpriced} Higgsfield render${unpriced === 1 ? "" : "s"} this month never reduced the balance`}>
+          They finished without a cost estimate, so the recorded balance is too high. Compare with Higgsfield&apos;s count below and use “Match the Higgsfield console” to correct it.
         </Notice>
       ) : null}
       {!balance.hasTopUps ? (
@@ -161,6 +187,37 @@ export default async function AiCreditsPage({ searchParams }: { searchParams: Pr
           icon={<MessageSquareText className="h-4 w-4" />}
         />
       </div>
+
+      <section className="card mt-6 p-5" aria-labelledby="hf-usage">
+        <h2 id="hf-usage" className="font-semibold">
+          Higgsfield&apos;s own count this month
+        </h2>
+        {reported.usage ? (
+          <>
+            <p className="mt-1 text-sm text-muted">
+              Higgsfield reports <strong className="text-wash">US${reported.usage.usd.toFixed(2)}</strong> for {reported.usage.generations} finished generation
+              {reported.usage.generations === 1 ? "" : "s"}; this ledger recorded <strong className="text-wash">US${recordedUsd.toFixed(2)}</strong> for {ledgerMonth._count._all}.
+              {Math.abs(reported.usage.usd - recordedUsd) >= Math.max(0.5, reported.usage.usd * 0.05)
+                ? ` That is US$${Math.abs(reported.usage.usd - recordedUsd).toFixed(2)} ${reported.usage.usd > recordedUsd ? "more than recorded: the balance is too high" : "less than recorded"}. Higgsfield's report can lag a few hours; if the gap stays, match the console.`
+                : " They agree."}
+            </p>
+            {reported.usage.byModel.length ? (
+              <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-2">
+                {reported.usage.byModel.slice(0, 8).map((m) => (
+                  <li key={m.model} className="flex justify-between gap-3 rounded-lg bg-black/20 px-3 py-1.5">
+                    <span className="truncate text-muted">{m.model}</span>
+                    <span className="shrink-0">
+                      {m.generations} · US${m.usd.toFixed(2)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </>
+        ) : (
+          <p className="mt-1 text-sm text-muted">{reported.error}</p>
+        )}
+      </section>
 
       <section className="mt-10" aria-labelledby="models">
         <SectionTitle id="models">Models customers can choose</SectionTitle>

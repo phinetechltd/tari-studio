@@ -94,6 +94,10 @@ describe("AI models, provider credits and notifications", () => {
     assert.deepEqual(parseEstimate({ credits: "1.500", usd: "0.094" }), { milliCredits: 1500, usdMicros: 94_000 });
     assert.deepEqual(parseEstimate({ credits: 2 }), { milliCredits: 2000, usdMicros: null });
     assert.equal(parseEstimate({ error: "nope" }), null);
+    // Higgsfield now answers in dollars only: converted at the given credits-per-dollar rate.
+    assert.deepEqual(parseEstimate({ usd: "0.094" }, 16), { milliCredits: 1504, usdMicros: 94_000 });
+    assert.deepEqual(parseEstimate({ usd: "0.5" }, 10), { milliCredits: 5000, usdMicros: 500_000 });
+    assert.equal(parseEstimate({ usd: "" }), null);
   });
 
   it("offers enabled models only, the mode's default first, and refuses a disabled one", async () => {

@@ -7,6 +7,7 @@ import { MODES, normaliseStatus, outputUrl, type GenerationMode, type RemoteStat
 import { configuredProviderName, providerName } from "@/lib/providers";
 import { modeRefusal } from "@/lib/build-on";
 
+import { creditsPerUsd } from "./ai-credits";
 import { byteplus, isBytePlusRequest } from "./byteplus";
 
 /**
@@ -62,14 +63,25 @@ export interface GenerationProvider {
   uploadImage(bytes: Uint8Array, mimeType: string): Promise<string>;
 }
 
-/** "1.500" credits, "0.094" dollars → integers. Null for anything unreadable. */
-export function parseEstimate(body: unknown): CostEstimate | null {
+/**
+ * Higgsfield's estimate → integers. It used to give credits and dollars ({"credits": "1.500",
+ * "usd": "0.094"}); it now bills a dollar balance and answers with dollars only ({"usd": "0.094"}).
+ * Dollars are then turned into ledger credits at `creditsPerUsd`, so the balance keeps going down.
+ * Null for anything unreadable.
+ */
+export function parseEstimate(body: unknown, creditsPerUsd: number = DEFAULT_CREDITS_PER_USD): CostEstimate | null {
   const b = body as { credits?: unknown; usd?: unknown } | null;
-  const credits = Number(b?.credits);
-  if (!b || !Number.isFinite(credits) || credits < 0) return null;
-  const usd = Number(b.usd);
-  return { milliCredits: Math.round(credits * 1000), usdMicros: Number.isFinite(usd) && usd >= 0 ? Math.round(usd * 1_000_000) : null };
+  if (!b || typeof b !== "object") return null;
+  const usdRaw = b.usd === undefined || b.usd === null || b.usd === "" ? NaN : Number(b.usd);
+  const usdMicros = Number.isFinite(usdRaw) && usdRaw >= 0 ? Math.round(usdRaw * 1_000_000) : null;
+  const creditsRaw = b.credits === undefined || b.credits === null || b.credits === "" ? NaN : Number(b.credits);
+  if (Number.isFinite(creditsRaw) && creditsRaw >= 0) return { milliCredits: Math.round(creditsRaw * 1000), usdMicros };
+  if (usdMicros === null || !(creditsPerUsd > 0)) return null;
+  return { milliCredits: Math.round((usdMicros / 1_000_000) * creditsPerUsd * 1000), usdMicros };
 }
+
+/** Higgsfield's own rate when credits were still quoted: 1.5 credits for $0.094, about 16 credits a dollar. */
+export const DEFAULT_CREDITS_PER_USD = 16;
 
 const BASE = "https://api.higgsfield.ai";
 
@@ -103,9 +115,13 @@ function higgsfield(credentials: string, billedTo: GenerationProvider["billedTo"
           body: JSON.stringify(input),
           signal: AbortSignal.timeout(15_000),
         });
-        if (!res.ok) return null;
-        return parseEstimate(await res.json().catch(() => null));
-      } catch {
+        const body = await res.json().catch(() => null);
+        const parsed = res.ok ? parseEstimate(body, await creditsPerUsd()) : null;
+        // A missing estimate means the render is never deducted from the balance: say so in the logs.
+        if (!parsed) console.warn(`[higgsfield] no usable estimate for ${endpoint} (HTTP ${res.status}): ${JSON.stringify(body).slice(0, 200)}`);
+        return parsed;
+      } catch (e) {
+        console.warn(`[higgsfield] estimate failed for ${endpoint}: ${(e as Error).message}`);
         return null; // an estimate is bookkeeping; never a reason to fail the render
       }
     },

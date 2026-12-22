@@ -66,6 +66,21 @@ async function consume(tx: Tx, milli: number, now = new Date()): Promise<void> {
   }
 }
 
+/**
+ * Ledger credits per dollar: what the latest top-up recorded with a price cost (credits ÷ dollars),
+ * or Higgsfield's former rate of about 16 a dollar. Turns a dollar-only estimate into credits.
+ */
+export async function creditsPerUsd(): Promise<number> {
+  const last = await db.providerCreditLedger.findFirst({
+    where: { provider: PROVIDER, kind: "TOPUP", usdMicros: { gt: 0 } },
+    orderBy: { createdAt: "desc" },
+    select: { milliCredits: true, usdMicros: true },
+  });
+  if (!last?.usdMicros) return 16;
+  const rate = last.milliCredits / 1000 / (last.usdMicros / 1_000_000);
+  return Number.isFinite(rate) && rate > 0 ? rate : 16;
+}
+
 export interface ProviderBalance {
   /** Thousandths of a credit; negative when usage ran past the recorded top-ups */
   milliCredits: number;

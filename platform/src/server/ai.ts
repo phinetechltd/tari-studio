@@ -322,11 +322,17 @@ async function callNvidia({ prompt, model, maxTokens, system, timeoutMs, thinkin
     text,
     requestId: json.id,
     model: json.model ?? resolveModel(model),
-    inputTokens: json.usage?.prompt_tokens ?? 0,
-    outputTokens: json.usage?.completion_tokens ?? 0,
+    // No usage block means no recorded cost: estimate it from what was sent and received instead.
+    inputTokens: json.usage?.prompt_tokens ?? approxTokens(`${system ?? ""}${prompt}`),
+    outputTokens: json.usage?.completion_tokens ?? approxTokens(text),
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
   };
+}
+
+/** Tokens in a text, roughly (about four characters each), for replies that leave out their usage. */
+export function approxTokens(text: string): number {
+  return Math.ceil(text.length / 4);
 }
 
 // ── fixtures (development and CI stand-in; refused in production) ─────────
@@ -842,12 +848,13 @@ async function chatNvidia(call: ChatCall): Promise<ProviderOutput> {
     choices: Array<{ message: { content: string | null } }>;
     usage?: { prompt_tokens: number; completion_tokens: number };
   };
+  const reply = (json.choices[0]?.message.content ?? "").trim();
   return {
-    text: (json.choices[0]?.message.content ?? "").trim(),
+    text: reply,
     requestId: json.id,
     model: json.model ?? resolveModel(call.model),
-    inputTokens: json.usage?.prompt_tokens ?? 0,
-    outputTokens: json.usage?.completion_tokens ?? 0,
+    inputTokens: json.usage?.prompt_tokens ?? approxTokens(`${call.system}${call.messages.map((m) => m.content ?? "").join("")}`),
+    outputTokens: json.usage?.completion_tokens ?? approxTokens(reply),
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
   };
