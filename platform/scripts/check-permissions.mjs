@@ -63,6 +63,9 @@ const PUBLIC_ALLOWLIST = new Set([
   "l/[code]",
   // Signed, expiring media links for Meta to fetch when publishing (src/server/media-links.ts).
   "media/[token]",
+  // Reference clips and audio BytePlus fetches while rendering: HMAC-signed, six-hour links that
+  // name only files under provider-files/ (src/server/provider-links.ts).
+  "api/provider-files/[name]",
   // Generations a platform admin pinned to the landing page; nothing else is served.
   "showcase/[id]",
   // Files shared to the installed app before its service worker runs: redirects to the Studio, reads nothing.
