@@ -262,6 +262,35 @@ export function generationProvider(): GenerationProvider {
   return higgsfieldFromEnv();
 }
 
+/** The paid platforms, by their setting name. */
+export type LivePlatform = "higgsfield" | "byteplus";
+
+/** Whether a platform has its key saved (it may still refuse a request for other reasons). */
+export function platformConfigured(name: LivePlatform): boolean {
+  const e = env();
+  return name === "byteplus" ? Boolean(e.BYTEPLUS_API_KEY?.trim()) : Boolean(e.HF_CREDENTIALS?.includes(":"));
+}
+
+/**
+ * The platforms a new generation may use, in order: the chosen one, then (with GENERATION_FALLBACK
+ * on) the other one when it has its key. A chosen platform without its key is skipped when the
+ * other can stand in. The simulator never falls back.
+ */
+export function generationPlatforms(): LivePlatform[] | ["simulator"] {
+  const chosen = providerName("GENERATION");
+  if (chosen === "simulator") return ["simulator"];
+  const first = chosen as LivePlatform;
+  const other: LivePlatform = first === "byteplus" ? "higgsfield" : "byteplus";
+  if (env().GENERATION_FALLBACK === "off" || !platformConfigured(other)) return [first];
+  return platformConfigured(first) ? [first, other] : [other];
+}
+
+/** The provider client for one platform. */
+export function providerFor(name: LivePlatform | "simulator"): GenerationProvider {
+  if (name === "simulator") return simulator();
+  return name === "byteplus" ? bytePlusFromEnv() : higgsfieldFromEnv();
+}
+
 /**
  * The provider for an organisation's generations: generation is platform-managed,
  * so every organisation runs on the deployment's chosen platform and keys. The
@@ -289,7 +318,15 @@ export async function providerForRequest(requestId: string, organizationId?: str
  * credits or fails later in the worker.
  */
 export function modeUnavailable(mode: GenerationMode): string | null {
-  return modeRefusal(configuredProviderName("GENERATION"), mode, { videoModel: env().BYTEPLUS_VIDEO_MODEL });
+  // With a fallback, a kind of generation is unavailable only when every platform in the chain refuses it.
+  let platforms: string[];
+  try {
+    platforms = generationPlatforms();
+  } catch {
+    platforms = [configuredProviderName("GENERATION")];
+  }
+  const refusals = platforms.map((p) => modeRefusal(p, mode, { videoModel: env().BYTEPLUS_VIDEO_MODEL }));
+  return refusals.every((r) => r !== null) ? refusals[0]! : null;
 }
 
 /** The kinds of generation the service in use does not make (the Studio shows them as unavailable). */
