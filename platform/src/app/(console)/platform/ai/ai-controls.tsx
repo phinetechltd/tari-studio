@@ -438,3 +438,16 @@ export function BytePlusPricesForm({ prices }: { prices: { imageUsd: number; vid
     </form>
   );
 }
+
+/** Charges finished Higgsfield renders whose cost was never booked, at Higgsfield's own rates. */
+export function ChargeMissed({ count }: { count: number }) {
+  const { busy, message, save } = useSave();
+  return (
+    <div className="mt-3">
+      <button type="button" className="btn-primary !min-h-[36px] text-sm" disabled={busy} onClick={() => void save("/api/platform/ai/credits", "POST", { action: "catchup" }, "Charged. The balance and reports now include them.")}>
+        {busy ? "Charging…" : `Charge ${count === 1 ? "it" : `all ${count}`} now`}
+      </button>
+      <Feedback message={message} />
+    </div>
+  );
+}

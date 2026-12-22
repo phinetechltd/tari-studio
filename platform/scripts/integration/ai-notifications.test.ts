@@ -98,6 +98,10 @@ describe("AI models, provider credits and notifications", () => {
     assert.deepEqual(parseEstimate({ usd: "0.094" }, 16), { milliCredits: 1504, usdMicros: 94_000 });
     assert.deepEqual(parseEstimate({ usd: "0.5" }, 10), { milliCredits: 5000, usdMicros: 500_000 });
     assert.equal(parseEstimate({ usd: "" }), null);
+    // Wan 3.0 (AK1, AK2) answers with a price list in words: priced from the request's resolution and length.
+    const wan = { type: "description", pricing_description: "Standard self-serve rates in USD per video second: 480p: $0.0375; 720p: $0.0750; 1080p: $0.1500. Total price = selected rate × output duration in seconds." };
+    assert.deepEqual(parseEstimate(wan, 16, { resolution: "720p", duration: 10 }), { milliCredits: 12_000, usdMicros: 750_000 });
+    assert.equal(parseEstimate(wan, 16, { resolution: "720p" }), null, "no length, no price");
   });
 
   it("offers enabled models only, the mode's default first, and refuses a disabled one", async () => {

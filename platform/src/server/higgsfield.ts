@@ -7,6 +7,8 @@ import { MODES, normaliseStatus, outputUrl, type GenerationMode, type RemoteStat
 import { configuredProviderName, providerName } from "@/lib/providers";
 import { modeRefusal } from "@/lib/build-on";
 
+import { usdFromDescription, type PricedRequest } from "@/lib/higgsfield-pricing";
+
 import { creditsPerUsd } from "./ai-credits";
 import { byteplus, isBytePlusRequest } from "./byteplus";
 
@@ -67,11 +69,19 @@ export interface GenerationProvider {
  * Higgsfield's estimate → integers. It used to give credits and dollars ({"credits": "1.500",
  * "usd": "0.094"}); it now bills a dollar balance and answers with dollars only ({"usd": "0.094"}).
  * Dollars are then turned into ledger credits at `creditsPerUsd`, so the balance keeps going down.
- * Null for anything unreadable.
+ * Some models (Wan 3.0) answer with a price list in words ({"type": "description", "pricing_description":
+ * "... USD per video second: 480p: $0.0375; 720p: $0.0750 ..."}): the request's resolution and length
+ * price it (src/lib/higgsfield-pricing.ts). Null for anything unreadable.
  */
-export function parseEstimate(body: unknown, creditsPerUsd: number = DEFAULT_CREDITS_PER_USD): CostEstimate | null {
-  const b = body as { credits?: unknown; usd?: unknown } | null;
+export function parseEstimate(body: unknown, creditsPerUsd: number = DEFAULT_CREDITS_PER_USD, request: PricedRequest = {}): CostEstimate | null {
+  const b = body as { credits?: unknown; usd?: unknown; type?: unknown; pricing_description?: unknown } | null;
   if (!b || typeof b !== "object") return null;
+  if (b.usd === undefined && b.credits === undefined && typeof b.pricing_description === "string") {
+    const usd = usdFromDescription(b.pricing_description, request);
+    if (usd === null || !(creditsPerUsd > 0)) return null;
+    const usdMicros = Math.round(usd * 1_000_000);
+    return { milliCredits: Math.round(usd * creditsPerUsd * 1000), usdMicros };
+  }
   const usdRaw = b.usd === undefined || b.usd === null || b.usd === "" ? NaN : Number(b.usd);
   const usdMicros = Number.isFinite(usdRaw) && usdRaw >= 0 ? Math.round(usdRaw * 1_000_000) : null;
   const creditsRaw = b.credits === undefined || b.credits === null || b.credits === "" ? NaN : Number(b.credits);
@@ -116,7 +126,7 @@ function higgsfield(credentials: string, billedTo: GenerationProvider["billedTo"
           signal: AbortSignal.timeout(15_000),
         });
         const body = await res.json().catch(() => null);
-        const parsed = res.ok ? parseEstimate(body, await creditsPerUsd()) : null;
+        const parsed = res.ok ? parseEstimate(body, await creditsPerUsd(), { resolution: input.resolution, duration: input.duration }) : null;
         // A missing estimate means the render is never deducted from the balance: say so in the logs.
         if (!parsed) console.warn(`[higgsfield] no usable estimate for ${endpoint} (HTTP ${res.status}): ${JSON.stringify(body).slice(0, 200)}`);
         return parsed;
