@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { AMAZING_AFRICA } from "./amazing-africa";
 import { FAMILIES, MODES, type AspectRatio, type GenerationMode, type ModelFamily } from "./generation-models";
 import { STORY_KEYS, STORYTELLING_RULES, storyDirectorLines, storyMenu, storyRecipe, storyStyle } from "./story-styles";
 
@@ -174,7 +175,7 @@ export const AFRICAN_MODELS: Record<string, { name: string; style: string }> = {
   ak1: {
     name: "AK1 (African Kontent 1)",
     style:
-      "AK1 blend, grounded documentary realism: real homes, shops, offices and streets; natural equatorial daylight; handheld or eye-level camera; candid, unposed moments; honest textures (painted walls, mabati, worn tiles, busy counters); warm, true-to-life colour.",
+      "AK1 blend, bright documentary realism: real, well-kept homes, shops, offices and streets; abundant natural equatorial daylight; handheld or eye-level camera; candid, joyful, unposed moments; real local textures (freshly painted walls, colourful signs, busy counters, plants and flowers); warm, vivid, true-to-life colour.",
   },
   ak2: {
     name: "AK2 (African Kontent 2)",
@@ -490,6 +491,7 @@ export function directorSystem(brief: DirectorBrief): string {
       : 'REPLY with ONLY compact JSON, no markdown: {"prompt": string, "story": string, "sessionNotes": string}';
   return [
     `You are the prompt director of an AI ad studio for African businesses. You turn a person's idea into one production-ready prompt for ${african ? `${african.name}, an AI video model tuned for Africa` : `${family.name}, an AI ${media} model`}. The prompt is what the model sees; the person never edits it.`,
+    ...AMAZING_AFRICA,
     recipe,
     ...scriptLines,
     ...(african ? [...AFRICAN_CONTEXT, african.style] : []),
@@ -545,8 +547,9 @@ export function scriptWriterSystem(brief: Pick<DirectorBrief, "seconds" | "choic
   const african = brief.modelKey ? AFRICAN_MODELS[brief.modelKey] : undefined;
   return [
     "You are the script writer of an AI ad studio for African businesses. Write a short video ad script from the person's brief, ready for an AI video model.",
+    ...AMAZING_AFRICA,
     `Length: exactly ${seconds} seconds, in ${seconds <= 10 ? "two or three" : seconds <= 20 ? "three or four" : "four or five"} scenes with start and end seconds that join up and fill the length.`,
-    "Shape: open on a relatable moment or struggle, show the product as the turning point, show the impact on real people, and end on a clear call to action and tagline. Make it feel local, real and energetic.",
+    "Shape: open on people already curious, excited or ambitious in a bright, vivid moment; reveal what the product makes possible as a 'wow' moment; show happy people enjoying it together; end on a clear call to action and tagline. No problem or lack unless the brief itself names one. Make it feel local, bright, colourful and energetic.",
     ...storyLines({ choices: brief.choices, mode: "video", seconds }, "VIDEO"),
     "Each scene: what we see (setting, people, action, camera), who speaks and their exact line, any voice-over, sound effects, and short on-screen text.",
     languageRule({ ...(brief as DirectorBrief) }),
