@@ -2,11 +2,13 @@
 
 import {
   Bell,
+  BookOpenText,
   Building,
   CircleUserRound,
   Clapperboard,
   Cpu,
   CreditCard,
+  Download,
   House,
   Images,
   Inbox,
@@ -15,11 +17,13 @@ import {
   ListChecks,
   Megaphone,
   Menu,
+  Newspaper,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Receipt,
+  Repeat,
   Rocket,
   Settings,
   Share2,
@@ -41,6 +45,8 @@ import type { Principal } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
 import { BrandLogo } from "./brand-logo";
+import { FloatingAssistant } from "./assistant/floating-assistant";
+import { InstallAppButton } from "./pwa/install-app";
 import type { NavIcon, NavItem } from "./console-shell";
 import { callApi } from "./json-form";
 import { OrgSwitcher, SignOutButton, ThemeToggle } from "./shell-controls";
@@ -50,12 +56,14 @@ const COLLAPSED_KEY = "console-sidebar-collapsed";
 const ICONS: Record<NavIcon, LucideIcon> = {
   home: House,
   studio: Clapperboard,
+  story: BookOpenText,
   library: Images,
   campaigns: Megaphone,
   social: Share2,
   inbox: Inbox,
   leads: UsersRound,
   automations: Workflow,
+  autopilot: Repeat,
   brands: Layers,
   catalogue: Package,
   templates: LayoutTemplate,
@@ -71,6 +79,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   ai: Cpu,
   bell: Bell,
   profile: CircleUserRound,
+  blog: Newspaper,
   setup: Rocket,
 };
 
@@ -86,6 +95,15 @@ export interface SidebarProps {
   unread: number;
   canCreate: boolean;
   canBuy: boolean;
+  /** The floating assistant's settings; null hides it (platform mode, or no assistant licence). */
+  assistant?: {
+    name: string;
+    welcome: string;
+    tier: "free" | "paid";
+    vision: boolean;
+    maxInputChars: number;
+  } | null;
+  assistantThreads?: Array<{ id: string; title: string }>;
 }
 
 /** The nav item a path belongs to: the longest href that matches, so /app does not light up on /app/orders. */
@@ -107,6 +125,8 @@ export function ConsoleFrame(props: SidebarProps & { children: ReactNode }) {
   const pathname = usePathname();
   // The Studio fills the screen with the side menu folded away. Opening the menu there is a visit, not a saved choice.
   const immersive = pathname === "/content";
+  // Full-height screens own their scrolling (the chat scrolls, the composer stays in view).
+  const fullHeight = immersive || pathname === "/app/assistant";
   const [openHere, setOpenHere] = useState(false);
 
   useEffect(() => {
@@ -133,6 +153,15 @@ export function ConsoleFrame(props: SidebarProps & { children: ReactNode }) {
       document.body.style.overflow = overflow;
     };
   }, [drawerOpen]);
+
+  // Phones get a bottom tab bar, except on full-height screens whose composer owns the bottom edge.
+  const showTabs = !fullHeight;
+  useEffect(() => {
+    // Fixed things near the bottom (prompt bar, assistant button, banners) lift by --tabbar (globals.css).
+    const root = document.documentElement;
+    root.classList.toggle("has-tabbar", showTabs);
+    return () => root.classList.remove("has-tabbar");
+  }, [showTabs]);
 
   const railCollapsed = immersive ? !openHere : collapsed;
   const toggleCollapsed = () => {
@@ -204,13 +233,74 @@ export function ConsoleFrame(props: SidebarProps & { children: ReactNode }) {
       </header>
 
       <main className={cn("transition-[padding] duration-200", railWidth)}>
-        {immersive ? (
+        {fullHeight ? (
           <div className="h-[calc(100dvh-60px)] min-h-[420px] w-full overflow-hidden">{props.children}</div>
         ) : (
-          <div className="mx-auto max-w-[1320px] px-4 pb-28 pt-4 sm:px-6 lg:pt-6">{props.children}</div>
+          <div className="mx-auto max-w-[1320px] px-4 pb-[calc(var(--tabbar)+7rem)] pt-4 sm:px-6 lg:pt-6">{props.children}</div>
         )}
       </main>
+
+      {showTabs ? <MobileTabBar items={props.items} platformMode={props.platformMode} pathname={pathname} onMore={() => setDrawerOpen(true)} menuOpen={drawerOpen} /> : null}
+
+      {props.assistant ? (
+        <FloatingAssistant
+          assistantName={props.assistant.name}
+          welcome={props.assistant.welcome}
+          tier={props.assistant.tier}
+          vision={props.assistant.vision}
+          maxInputChars={props.assistant.maxInputChars}
+          initialThreads={props.assistantThreads ?? []}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** The tabs a phone shows, in order of preference; the first four the person may open are used. */
+const TAB_ORDER = {
+  tenant: ["/app", "/content", "/content/assets", "/app/inbox", "/app/social", "/app/brands", "/app/orders", "/app/products"],
+  platform: ["/platform", "/platform/queue", "/platform/payments", "/platform/ai", "/platform/blog"],
+} as const;
+
+/** Shorter names where the menu's would not fit under an icon. */
+const TAB_LABEL: Record<string, string> = { "/content": "Create", "/content/assets": "Library", "/platform": "Orgs", "/platform/queue": "Tasks", "/platform/ai": "AI" };
+
+/**
+ * The bottom tab bar on phones (and in the installed app): the places people go
+ * most, plus More for the full menu. Permission-aware, because it is built from
+ * the same filtered menu items as the rail.
+ */
+function MobileTabBar({ items, platformMode, pathname, onMore, menuOpen }: { items: NavItem[]; platformMode: boolean; pathname: string; onMore: () => void; menuOpen: boolean }) {
+  const tabs = TAB_ORDER[platformMode ? "platform" : "tenant"]
+    .map((href) => items.find((i) => i.href === href))
+    .filter((i): i is NavItem => Boolean(i))
+    .slice(0, 4);
+  const active = activeHref(items, pathname);
+  const tabClass = "flex h-full w-full flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors";
+
+  return (
+    <nav aria-label="Quick" className="fixed inset-x-0 bottom-0 z-30 border-t border-wash/[0.08] bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
+      <ul className="mx-auto flex h-16 max-w-xl items-stretch">
+        {tabs.map((t) => {
+          const Icon = ICONS[t.icon];
+          const on = active === t.href;
+          return (
+            <li key={t.href} className="flex-1">
+              <Link href={t.href} aria-current={on ? "page" : undefined} className={cn(tabClass, on ? "text-primary" : "text-muted hover:text-ink")}>
+                <Icon className="h-5 w-5" strokeWidth={on ? 2.2 : 1.7} aria-hidden />
+                {TAB_LABEL[t.href] ?? t.label}
+              </Link>
+            </li>
+          );
+        })}
+        <li className="flex-1">
+          <button type="button" onClick={onMore} aria-expanded={menuOpen} aria-controls="console-rail" className={cn(tabClass, menuOpen ? "text-primary" : "text-muted hover:text-ink")}>
+            <Menu className="h-5 w-5" strokeWidth={1.7} aria-hidden />
+            More
+          </button>
+        </li>
+      </ul>
+    </nav>
   );
 }
 
@@ -223,11 +313,16 @@ function TokenPill({ tokens, canBuy }: { tokens: NonNullable<SidebarProps["token
       title={
         tokens.unmetered
           ? "Your organisation's plan is not charged credits."
-          : `${tokens.credits} credits in your wallet.${canBuy ? " Top up or change plan in Billing." : ""}`
+          : `${tokens.credits} credits in your balance.${canBuy ? " Top up or change plan in Billing." : ""}`
       }
     >
       <Sparkles className="h-3.5 w-3.5" aria-hidden />
-      <span className="whitespace-nowrap">{label}</span>
+      {/* Phones get the short form so the top bar never runs out of room. */}
+      <span className="hidden whitespace-nowrap sm:inline">{label}</span>
+      <span className="whitespace-nowrap sm:hidden" aria-hidden>
+        {tokens.unmetered ? "∞" : tokens.credits.toLocaleString("en-KE")}
+      </span>
+      <span className="sr-only sm:hidden">{label}</span>
     </Link>
   );
 }
@@ -423,7 +518,13 @@ function Rail(
         ))}
       </nav>
 
-      <div className="shrink-0 space-y-2 border-t border-wash/[0.06] px-3 py-3">
+      <div className="shrink-0 space-y-2 border-t border-wash/[0.06] px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3">
+        <InstallAppButton
+          className={cn("flex h-10 w-full items-center gap-3 rounded-full px-3 text-sm text-ink/75 transition-colors hover:bg-wash/[0.05] hover:text-ink", collapsed && "justify-center px-0")}
+        >
+          <Download className="h-[18px] w-[18px] shrink-0" strokeWidth={1.6} aria-hidden />
+          {collapsed ? <span className="sr-only">Install app</span> : <span className="truncate">Install app</span>}
+        </InstallAppButton>
         {!collapsed ? (
           <OrgSwitcher
             current={principal.organizationId}

@@ -12,7 +12,7 @@ export const PUT = handler({ permission: "platform:manage", allowPlatform: true 
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the settings as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return saveNotificationPolicy(principal, (body as { policy?: unknown } | null)?.policy, request);
 });

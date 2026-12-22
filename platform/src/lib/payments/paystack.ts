@@ -24,6 +24,8 @@ export interface CheckoutInitInput {
   /** Ours; Paystack echoes it on the redirect and in webhooks */
   reference: string;
   callbackUrl: string;
+  /** KES (default) or USD; amountCents is in this currency's cents */
+  currency?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -56,6 +58,7 @@ export interface ChargeInput {
   amountCents: number;
   authorizationCode: string;
   reference: string;
+  currency?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -128,7 +131,7 @@ export function paystackProvider(secretKey: string | undefined): CheckoutProvide
         body: JSON.stringify({
           email: input.email,
           amount: input.amountCents,
-          currency: "KES",
+          currency: input.currency ?? "KES",
           reference: input.reference,
           callback_url: input.callbackUrl,
           metadata: input.metadata ?? {},
@@ -157,7 +160,7 @@ export function paystackProvider(secretKey: string | undefined): CheckoutProvide
         body: JSON.stringify({
           email: input.email,
           amount: input.amountCents,
-          currency: "KES",
+          currency: input.currency ?? "KES",
           authorization_code: input.authorizationCode,
           reference: input.reference,
           metadata: input.metadata ?? {},
@@ -222,7 +225,7 @@ export function paystackSimulator(baseUrl: string): CheckoutProvider {
       return {
         status: "SUCCEEDED",
         amountCents: input.amountCents,
-        currency: "KES",
+        currency: input.currency ?? "KES",
         channel: "card",
         receiptRef: `SIM${input.reference.slice(-8).toUpperCase()}`,
         authorization: { code: input.authorizationCode, reusable: true, label: "Visa •••• 4081" },

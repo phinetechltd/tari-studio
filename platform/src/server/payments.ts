@@ -5,7 +5,7 @@ import type { PaymentIntent } from "@prisma/client";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { callbackUrl, checkoutProvider, checkoutProviderFor, isCheckoutProviderName, stkProvider, stkProviderFor } from "@/lib/payments";
 import { newReference, type CardAuthorization } from "@/lib/payments/paystack";
 
@@ -46,6 +46,8 @@ interface IntentFields {
   planKey?: string | null;
   billingCycle?: string | null;
   amountCents: number;
+  /** KES (default) or USD; amountCents is in this currency's cents. M-Pesa is always KES. */
+  currency?: string;
   createdById?: string | null;
   request?: Request;
 }
@@ -62,6 +64,7 @@ export interface StartPaymentInput extends IntentFields {
 /** M-Pesa: records the intent, then sends the STK push. The intent exists before any money can move. */
 export async function startPayment(input: StartPaymentInput): Promise<{ intent: PaymentIntent; message: string | null }> {
   const provider = stkProvider();
+  if ((input.currency ?? "KES") !== "KES") throw new Error("M-Pesa payments are in Kenyan shillings only");
 
   const intent = await db.paymentIntent.create({
     data: {
@@ -131,6 +134,7 @@ export async function startCheckout(
     result = await provider.initialize({
       email: input.email,
       amountCents: input.amountCents,
+      currency: input.currency ?? "KES",
       reference,
       callbackUrl: returnUrl,
       metadata: { intentId: intent.id, purpose: input.purpose, organizationId: input.organizationId },
@@ -171,6 +175,7 @@ export async function chargeSavedCard(input: IntentFields & { email: string; aut
       amountCents: input.amountCents,
       authorizationCode: input.authorizationCode,
       reference,
+      currency: input.currency ?? "KES",
       metadata: { intentId: intent.id, purpose: input.purpose, organizationId: input.organizationId, renewal: true },
     });
   } catch (e) {
@@ -190,6 +195,7 @@ function intentData(input: IntentFields) {
     planKey: input.planKey ?? null,
     billingCycle: input.billingCycle ?? null,
     amountCents: input.amountCents,
+    currency: input.currency ?? "KES",
     createdById: input.createdById ?? null,
   };
 }
@@ -206,7 +212,7 @@ async function auditStart(input: IntentFields, intentId: string, provider: strin
       orderId: input.orderId ?? null,
       plan: input.planKey ?? undefined,
       credits: input.credits || undefined,
-      amount: formatKES(input.amountCents),
+      amount: formatMoney(input.amountCents, input.currency ?? "KES"),
       provider,
       error: ok ? undefined : error,
     },
@@ -280,7 +286,7 @@ async function applyVerdict(intent: PaymentIntent, input: Verdict): Promise<Paym
       verdict = {
         ...verdict,
         status: "FAILED",
-        failureReason: `Paystack reported ${verdict.currency ?? "?"} ${(verdict.amountCents / 100).toFixed(2)}, expected ${formatKES(intent.amountCents)}. Not applied; contact support.`,
+        failureReason: `Paystack reported ${verdict.currency ?? "?"} ${(verdict.amountCents / 100).toFixed(2)}, expected ${formatMoney(intent.amountCents, intent.currency)}. Not applied; contact support.`,
       };
     }
   }
@@ -361,7 +367,7 @@ async function applyVerdict(intent: PaymentIntent, input: Verdict): Promise<Paym
       entityId: intent.id,
       changes: {
         purpose: intent.purpose,
-        amount: formatKES(intent.amountCents),
+        amount: formatMoney(intent.amountCents, intent.currency),
         orderId: intent.orderId,
         plan: intent.planKey ?? undefined,
         credits: intent.credits || undefined,
@@ -429,7 +435,7 @@ async function notifyOrderPaid(orderId: string, provider: string): Promise<void>
     event: "order.paid",
     organizationId: order.organizationId,
     title: `${order.number} paid: ${what} order from ${order.customerName}`,
-    body: `${formatKES(order.amountCents)} received by ${via}. Ready to produce.`,
+    body: `${formatMoney(order.amountCents, "KES")} received by ${via}. Ready to produce.`,
     href: `/app/orders/${order.id}`,
   });
 }
@@ -444,7 +450,7 @@ async function notifyPurchase(intent: PaymentIntent): Promise<void> {
       event: "billing.payment_received",
       organizationId: intent.organizationId,
       title: plan ? `Payment received: ${plan} plan (${cycle})` : `Payment received: ${intent.credits.toLocaleString("en-KE")} credits`,
-      body: `${formatKES(intent.amountCents)} by ${via}.${intent.receiptRef ? ` Receipt ${intent.receiptRef}.` : ""}`,
+      body: `${formatMoney(intent.amountCents, intent.currency)} by ${via}.${intent.receiptRef ? ` Receipt ${intent.receiptRef}.` : ""}`,
       href: "/billing",
     });
     if (plan) {
@@ -452,7 +458,7 @@ async function notifyPurchase(intent: PaymentIntent): Promise<void> {
       await notify({
         event: "platform.subscription_paid",
         title: `${org?.name ?? "An organisation"} paid for ${plan} (${cycle})`,
-        body: `${formatKES(intent.amountCents)} by ${via}.`,
+        body: `${formatMoney(intent.amountCents, intent.currency)} by ${via}.`,
         href: `/platform/orgs/${intent.organizationId}`,
       });
     }

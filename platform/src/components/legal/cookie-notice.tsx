@@ -24,7 +24,7 @@ export function CookieNotice() {
     <div
       role="region"
       aria-label="Cookie notice"
-      className="fixed inset-x-3 bottom-3 z-[60] mx-auto flex max-w-2xl flex-col gap-3 rounded-2xl border border-primary/30 bg-raised/95 p-4 text-sm text-ink shadow-2xl backdrop-blur-xl sm:flex-row sm:items-center"
+      className="fixed inset-x-3 bottom-[calc(var(--tabbar)+0.75rem)] z-[60] mx-auto flex max-w-2xl flex-col gap-3 rounded-2xl border border-primary/30 bg-raised/95 p-4 text-sm text-ink shadow-2xl backdrop-blur-xl sm:flex-row sm:items-center"
     >
       <p className="text-muted">
         We use only essential cookies, to keep you signed in and remember your theme. No ads, no tracking.{" "}

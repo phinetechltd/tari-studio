@@ -12,13 +12,14 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { canonicalPhone, normaliseEmail } from "@/lib/identity";
 import { nextNumber } from "@/lib/numbering";
-import { paystackAvailable } from "@/lib/payments";
+import { mpesaAvailable, paystackAvailable } from "@/lib/payments";
 import { EXTRA_KEYS, MAX_IMAGES_PER_ORDER, PricingError, quoteCreditOrder, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS } from "@/lib/pricing";
 import { hit } from "@/lib/ratelimit";
 
 import { notify } from "./notify";
 import { refreshIfDue, settleIntent, startCheckout, startPayment } from "./payments";
 import { getPricing } from "./pricing-store";
+import { queuePush } from "./web-push";
 
 /**
  * Done-for-you orders from the public landing page.
@@ -231,16 +232,11 @@ async function alertStaff(order: Order, summary: string) {
     select: { userId: true },
   });
   if (staff.length === 0) return;
+  const note = { title: `${order.number}: new request from ${order.customerName}`, body: `${summary}. Waiting for a price.`, href: `/app/orders/${order.id}` };
   await db.notification.createMany({
-    data: staff.map((m) => ({
-      organizationId: order.organizationId,
-      userId: m.userId,
-      kind: "QUOTE_REQUESTED",
-      title: `${order.number}: new request from ${order.customerName}`,
-      body: `${summary}. Waiting for a price.`,
-      href: `/app/orders/${order.id}`,
-    })),
+    data: staff.map((m) => ({ organizationId: order.organizationId, userId: m.userId, kind: "QUOTE_REQUESTED", ...note })),
   });
+  await queuePush(staff.map((m) => m.userId), { ...note, tag: "QUOTE_REQUESTED" }, { dedupeKey: `push.send:order:${order.id}`, organizationId: order.organizationId });
 }
 
 /** Starts collecting an order's price by the chosen method. */
@@ -416,6 +412,9 @@ export async function retryOrderPayment(
     return { ...publicView(await reload(order.id), intent), message };
   }
 
+  if (!mpesaAvailable()) {
+    throw new ApiError(409, "METHOD_UNAVAILABLE", "The M-Pesa phone prompt is off. Pay on Paystack instead: M-Pesa, card or Apple Pay.");
+  }
   let phone = order.customerPhone;
   if (phoneInput) {
     const parsed = phoneField.safeParse(phoneInput);

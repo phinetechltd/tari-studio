@@ -1,0 +1,666 @@
+import "server-only";
+
+import type { Prisma, Story, StoryScene as SceneRow } from "@prisma/client";
+import { z } from "zod";
+
+import { ApiError } from "@/lib/api";
+import { auditAs } from "@/lib/audit";
+import { db } from "@/lib/db";
+import {
+  bookSeconds,
+  developInput,
+  developSystem,
+  directionsInput,
+  directionsSystem,
+  formatOf,
+  parseBook,
+  parseDirections,
+  parseSceneRewrite,
+  sceneRewriteInput,
+  sceneRewriteSystem,
+  sceneSchema,
+  sceneToScript,
+  storyControlsSchema,
+  storyInputSchema,
+  type StoryBook,
+  type StoryCharacter,
+  type StoryContext,
+  type StoryDirection,
+  type StoryInput,
+  type StoryScene,
+} from "@/lib/narrative";
+import { editOf, type SceneEdit } from "@/lib/film";
+import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
+import { byKey, GENRES } from "@/lib/narrative";
+import { referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
+import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
+import type { Principal } from "@/lib/rbac";
+import { orgIdOf } from "@/lib/tenant";
+
+import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
+import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
+import { characterSchema, createCharacter } from "./characters";
+import { assetView, creditsFor, requestGeneration } from "./generation";
+import { enqueue } from "./jobs";
+import { getPricing } from "./pricing-store";
+import { promptFacts } from "./prompt-context";
+import { createThread, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
+import type { StoredAttachment } from "./studio-attachments";
+
+/**
+ * Story Studio: an idea becomes story directions, the person picks one, and it
+ * is developed into a storybook whose scenes can each be produced as a clip.
+ *
+ *   createStory      (request)  saves the idea and queues story.directions
+ *   runDirections    (worker)   writes 3 to 5 directions          DIRECTIONS -> CHOOSING
+ *   chooseDirection  (request)  records the pick, queues story.develop
+ *   runDevelop       (worker)   writes the storybook and scenes   DEVELOPING -> READY
+ *   produceScene     (request)  turns a scene into a priced Studio quote; Generate spends credits
+ *
+ * Writing uses the plan's AI writing allowance; producing uses credits, shown on the quote first.
+ * The long AI calls run in the worker so no request waits on them; a run that cannot finish
+ * leaves the story FAILED with a reason the person can act on, never stuck.
+ */
+
+export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "READY" | "FAILED";
+
+const DIRECTIONS_TIMEOUT_MS = 120_000;
+const DEVELOP_TIMEOUT_MS = 240_000;
+const REWRITE_TIMEOUT_MS = 45_000;
+
+type BookMeta = Omit<StoryBook, "scenes">;
+
+// ── reading ─────────────────────────────────────────────────────────────
+
+function inputOf(s: Story): StoryInput {
+  return storyInputSchema.parse({
+    idea: s.idea,
+    genres: s.genres,
+    structure: s.structure,
+    techniques: s.techniques,
+    controls: storyControlsSchema.parse(s.controls ?? {}),
+    format: s.format,
+    language: s.language,
+    brandId: s.brandId,
+    characterIds: s.characterIds,
+  });
+}
+
+async function contextFor(s: Pick<Story, "organizationId" | "brandId" | "characterIds" | "idea">): Promise<StoryContext> {
+  const facts = await promptFacts(s.organizationId, { mode: "video", prompt: s.idea, brandId: s.brandId, characterIds: s.characterIds });
+  return { brand: facts.brand, characters: facts.characters };
+}
+
+async function owned(principal: Principal, id: string): Promise<Story> {
+  const s = await db.story.findFirst({ where: { id, organizationId: orgIdOf(principal), archivedAt: null } });
+  if (!s) throw new ApiError(404, "NOT_FOUND", "Story not found.");
+  return s;
+}
+
+const sceneOf = (row: Pick<SceneRow, "data">): StoryScene => sceneSchema.parse(row.data);
+
+export interface SceneView extends StoryScene {
+  id: string;
+  position: number;
+  /** About what one take costs on the default video model, before any change on the quote */
+  estimateCredits: number;
+  /** The scene's quote in the Studio: what Generate will cost, and whether it was generated */
+  quote: { messageId: string; generated: boolean; credits: number | null; model: string | null; seconds: number | null } | null;
+  asset: { id: string; status: string; fileUrl: string | null; error: string | null; mediaType: string; durationSeconds: number | null } | null;
+  /** The scene's picture ("Create picture"): the newest one, which the clip can start from */
+  picture: { id: string; status: string; fileUrl: string | null; error: string | null } | null;
+  /** What a picture costs on the model it would use */
+  pictureCredits: number;
+  /** Whether the scene's quote starts its clip from the picture */
+  startsFromPicture: boolean;
+  /** In the film or not, and the trims */
+  edit: SceneEdit;
+}
+
+export interface FilmView {
+  status: "ASSEMBLING" | "READY" | "FAILED";
+  error: string | null;
+  seconds: number | null;
+  burnCaptions: boolean;
+  builtAt: string | null;
+  asset: { id: string; fileUrl: string | null } | null;
+  hasCaptions: boolean;
+}
+
+export interface StoryView {
+  id: string;
+  title: string;
+  idea: string;
+  status: StoryStatus;
+  error: string | null;
+  genres: string[];
+  structure: string;
+  techniques: string[];
+  controls: z.infer<typeof storyControlsSchema>;
+  format: string;
+  language: string;
+  brand: { id: string; name: string } | null;
+  characterIds: string[];
+  directions: StoryDirection[];
+  chosen: number | null;
+  chosenNote: string | null;
+  book: BookMeta | null;
+  scenes: SceneView[];
+  totalSeconds: number;
+  estimateCredits: number;
+  threadId: string | null;
+  film: FilmView | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function getStory(principal: Principal, id: string): Promise<StoryView> {
+  const s = await owned(principal, id);
+  return storyView(s);
+}
+
+async function storyView(s: Story): Promise<StoryView> {
+  const [rows, brand, pricing, model] = await Promise.all([
+    db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" } }),
+    s.brandId ? db.brand.findUnique({ where: { id: s.brandId }, select: { id: true, name: true } }) : null,
+    getPricing(),
+    resolveModel("video", null).catch(() => null),
+  ]);
+  const quoteIds = rows.map((r) => r.quoteMessageId).filter((x): x is string => Boolean(x));
+  const quotes = quoteIds.length ? await db.studioMessage.findMany({ where: { id: { in: quoteIds }, organizationId: s.organizationId }, select: { id: true, assetId: true, meta: true } }) : [];
+  // Each scene's newest picture (src/lib/story-visuals.ts), found by the story they were made for.
+  const pictureRows = rows.length
+    ? await db.generatedAsset.findMany({ where: { organizationId: s.organizationId, mediaType: "IMAGE", archivedAt: null, metadata: { path: ["attachTo", "storyId"], equals: s.id } }, orderBy: { createdAt: "desc" }, take: 200 })
+    : [];
+  const pictureByScene = new Map<string, (typeof pictureRows)[number]>();
+  for (const p of pictureRows) {
+    const sceneId = (p.metadata as { attachTo?: { id?: string } } | null)?.attachTo?.id;
+    if (!sceneId) continue;
+    const have = pictureByScene.get(sceneId);
+    // The newest one, but a finished picture is not hidden by a newer one that failed.
+    if (!have || (have.status === "FAILED" && p.status === "READY")) pictureByScene.set(sceneId, p);
+  }
+  // A cast with library pictures is drawn from them (a model that works from pictures, priced as such).
+  const castPictures = s.characterIds.length ? await db.characterImage.count({ where: { characterId: { in: s.characterIds }, character: { organizationId: s.organizationId } } }) : 0;
+  const pictureCredits = await picturePlan(s, castPictures ? [{ key: "", mimeType: "image/png", kind: "IMAGE" }] : [])
+    .then((p) => p.credits)
+    .catch(() => pricing.imageCredits);
+  const quoteCost = new Map<string, { credits: number | null; model: string | null; seconds: number | null }>();
+  for (const q of quotes) {
+    const m = q.meta as { mode?: string; seconds?: number | null; modelKey?: string | null } | null;
+    const qm = m?.modelKey ? await modelByKey(m.modelKey) : null;
+    quoteCost.set(q.id, {
+      credits: m?.mode ? creditsFor(pricing, m.mode as Parameters<typeof creditsFor>[1], m.seconds ?? undefined, qm ?? undefined) : null,
+      model: qm?.label ?? null,
+      seconds: m?.seconds ?? null,
+    });
+  }
+  const assetIds = quotes.map((q) => q.assetId).filter((x): x is string => Boolean(x));
+  const assets = assetIds.length ? await db.generatedAsset.findMany({ where: { id: { in: assetIds }, organizationId: s.organizationId } }) : [];
+  const quoteById = new Map(quotes.map((q) => [q.id, q]));
+  const assetById = new Map(assets.map((a) => [a.id, assetView(a)]));
+
+  const scenes: SceneView[] = rows.map((r) => {
+    const data = sceneOf(r);
+    const q = r.quoteMessageId ? quoteById.get(r.quoteMessageId) : undefined;
+    const a = q?.assetId ? assetById.get(q.assetId) : undefined;
+    const pic = pictureByScene.get(r.id);
+    const pv = pic ? assetView(pic) : null;
+    const qm = q?.meta as { mode?: string; parentAssetId?: string | null } | null | undefined;
+    return {
+      ...data,
+      id: r.id,
+      position: r.position,
+      estimateCredits: creditsFor(pricing, "video", data.seconds, model ?? undefined),
+      quote: q ? { messageId: q.id, generated: Boolean(q.assetId), ...(quoteCost.get(q.id) ?? { credits: null, model: null, seconds: null }) } : null,
+      asset: a ? { id: a.id, status: a.status, fileUrl: a.fileUrl, error: a.error, mediaType: a.mediaType, durationSeconds: a.durationSeconds } : null,
+      picture: pv ? { id: pv.id, status: pv.status, fileUrl: pv.fileUrl, error: pv.error } : null,
+      pictureCredits,
+      startsFromPicture: Boolean(qm?.mode === "animate" && qm.parentAssetId),
+      edit: editOf(r.edit),
+    };
+  });
+  const directions = Array.isArray(s.directions) ? (s.directions as unknown as StoryDirection[]) : [];
+  const f = s.film && typeof s.film === "object" && !Array.isArray(s.film) ? (s.film as { status?: string; error?: string | null; seconds?: number | null; burnCaptions?: boolean; builtAt?: string | null; assetId?: string | null; captionsKey?: string | null }) : null;
+  const filmAsset = f?.assetId ? await db.generatedAsset.findFirst({ where: { id: f.assetId, organizationId: s.organizationId } }) : null;
+  const film: FilmView | null = f?.status
+    ? {
+        status: f.status as FilmView["status"],
+        error: f.error ?? null,
+        seconds: f.seconds ?? null,
+        burnCaptions: Boolean(f.burnCaptions),
+        builtAt: f.builtAt ?? null,
+        asset: filmAsset ? { id: filmAsset.id, fileUrl: assetView(filmAsset).fileUrl } : null,
+        hasCaptions: Boolean(f.captionsKey),
+      }
+    : null;
+  return {
+    id: s.id,
+    title: s.title,
+    idea: s.idea,
+    status: s.status as StoryStatus,
+    error: s.error,
+    genres: s.genres,
+    structure: s.structure,
+    techniques: s.techniques,
+    controls: storyControlsSchema.parse(s.controls ?? {}),
+    format: s.format,
+    language: s.language,
+    brand,
+    characterIds: s.characterIds,
+    directions,
+    chosen: s.chosen,
+    chosenNote: s.chosenNote,
+    book: (s.book as unknown as BookMeta | null) ?? null,
+    scenes,
+    totalSeconds: bookSeconds(scenes),
+    estimateCredits: scenes.reduce((n, x) => n + x.estimateCredits, 0),
+    threadId: s.threadId,
+    film,
+    createdAt: s.createdAt.toISOString(),
+    updatedAt: s.updatedAt.toISOString(),
+  };
+}
+
+export async function listStories(organizationId: string, opts: { q?: string; take?: number } = {}) {
+  const rows = await db.story.findMany({
+    where: { organizationId, archivedAt: null, ...(opts.q ? { OR: [{ title: { contains: opts.q, mode: "insensitive" } }, { idea: { contains: opts.q, mode: "insensitive" } }] } : {}) },
+    orderBy: { updatedAt: "desc" },
+    take: Math.min(200, opts.take ?? 100),
+    select: { id: true, title: true, idea: true, status: true, format: true, genres: true, structure: true, updatedAt: true, brand: { select: { id: true, name: true } }, _count: { select: { scenes: true } } },
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    idea: r.idea,
+    status: r.status as StoryStatus,
+    format: r.format,
+    genres: r.genres,
+    structure: r.structure,
+    brand: r.brand,
+    scenes: r._count.scenes,
+    updatedAt: r.updatedAt.toISOString(),
+  }));
+}
+
+// ── creating and choosing ───────────────────────────────────────────────
+
+/** The idea as a title until the writer names the story: whole words, at most 80 characters. */
+export function workingTitle(idea: string): string {
+  const flat = idea.replace(/\s+/g, " ").trim();
+  if (flat.length <= 80) return flat;
+  const cut = flat.slice(0, 79);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[,.;:!?-]+$/, "")}…`;
+}
+
+export async function createStory(principal: Principal, raw: unknown, request?: Request): Promise<StoryView> {
+  const organizationId = orgIdOf(principal);
+  const input = storyInputSchema.parse(raw);
+  if (input.brandId) {
+    const b = await db.brand.findFirst({ where: { id: input.brandId, organizationId, status: "ACTIVE" }, select: { id: true } });
+    if (!b) throw new ApiError(422, "VALIDATION_FAILED", "Pick one of your own brands.");
+  }
+  if (input.characterIds.length) {
+    const n = await db.character.count({ where: { id: { in: input.characterIds }, organizationId, archivedAt: null } });
+    if (n !== new Set(input.characterIds).size) throw new ApiError(422, "VALIDATION_FAILED", "One of the characters is not available.");
+  }
+  // Refused now, rather than failing later in the worker, when the month's AI writing is used up.
+  await assertAiAllowance(organizationId);
+
+  const s = await db.story.create({
+    data: {
+      organizationId,
+      brandId: input.brandId ?? null,
+      createdById: principal.userId,
+      title: workingTitle(input.idea),
+      idea: input.idea,
+      genres: input.genres,
+      structure: input.structure,
+      techniques: input.techniques,
+      controls: input.controls as unknown as Prisma.InputJsonValue,
+      format: input.format,
+      language: input.language,
+      characterIds: input.characterIds,
+      status: "DIRECTIONS",
+    },
+  });
+  await enqueue("story.directions", { storyId: s.id }, { organizationId, dedupeKey: `story.directions:${s.id}:0`, maxAttempts: 2 });
+  await auditAs(principal, "CREATE", "Story", s.id, { format: input.format, genres: input.genres }, request);
+  return storyView(s);
+}
+
+/** Asks for a fresh set of directions (the idea and settings may be changed at the same time). */
+export async function redoDirections(principal: Principal, id: string, raw: unknown, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, id);
+  if (s.status === "DIRECTIONS" || s.status === "DEVELOPING") throw new ApiError(409, "CONFLICT", "The story is being written right now. Wait for it to finish.");
+  const patch = storyInputSchema.partial().parse(raw ?? {});
+  const merged = storyInputSchema.parse({ ...inputOf(s), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
+  await assertAiAllowance(s.organizationId);
+  const updated = await db.story.update({
+    where: { id: s.id },
+    data: {
+      idea: merged.idea,
+      genres: merged.genres,
+      structure: merged.structure,
+      techniques: merged.techniques,
+      controls: merged.controls as unknown as Prisma.InputJsonValue,
+      format: merged.format,
+      language: merged.language,
+      status: "DIRECTIONS",
+      error: null,
+    },
+  });
+  await enqueue("story.directions", { storyId: s.id }, { organizationId: s.organizationId, dedupeKey: `story.directions:${s.id}:${Date.now()}`, maxAttempts: 2 });
+  await auditAs(principal, "UPDATE", "Story", s.id, { directions: "again" }, request);
+  return storyView(updated);
+}
+
+const chooseSchema = z.object({ index: z.coerce.number().int().min(0).max(9), note: z.string().trim().max(1000).nullable().optional() });
+
+export async function chooseDirection(principal: Principal, id: string, raw: unknown, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, id);
+  const { index, note } = chooseSchema.parse(raw);
+  if (s.status !== "CHOOSING" && s.status !== "READY" && s.status !== "FAILED") throw new ApiError(409, "CONFLICT", "The story is being written right now. Wait for it to finish.");
+  const directions = Array.isArray(s.directions) ? (s.directions as unknown[]) : [];
+  if (!directions[index]) throw new ApiError(422, "VALIDATION_FAILED", "Pick one of the directions shown.");
+  await assertAiAllowance(s.organizationId);
+  const updated = await db.story.update({ where: { id: s.id }, data: { chosen: index, chosenNote: note?.trim() || null, status: "DEVELOPING", error: null } });
+  await enqueue("story.develop", { storyId: s.id }, { organizationId: s.organizationId, dedupeKey: `story.develop:${s.id}:${Date.now()}`, maxAttempts: 2 });
+  await auditAs(principal, "UPDATE", "Story", s.id, { chosen: index }, request);
+  return storyView(updated);
+}
+
+export async function archiveStory(principal: Principal, id: string, request?: Request): Promise<void> {
+  const s = await owned(principal, id);
+  await db.story.update({ where: { id: s.id }, data: { archivedAt: new Date() } });
+  await auditAs(principal, "ARCHIVE", "Story", s.id, {}, request);
+}
+
+export async function renameStory(principal: Principal, id: string, title: string): Promise<StoryView> {
+  const s = await owned(principal, id);
+  const t = title.trim().slice(0, 120);
+  if (t.length < 2) throw new ApiError(422, "VALIDATION_FAILED", "Give the story a title.");
+  return storyView(await db.story.update({ where: { id: s.id }, data: { title: t } }));
+}
+
+// ── the worker ──────────────────────────────────────────────────────────
+
+/** What the person reads when writing could not finish; the technical cause is in the worker log. */
+function failureText(error: unknown): string {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "AiNotConfiguredError") return "Story writing is not switched on for this platform yet. Ask the platform admin to set up an AI provider.";
+  if (name === "LimitReachedError" || (error instanceof Error && /allowance|limit/i.test(error.message))) return "This month's AI writing allowance is used up. It starts again on the 1st, or upgrade your plan.";
+  if (name === "AiRefusedError") return "The writer declined this idea. Reword it and try again.";
+  return "The writer did not finish in time. Try again; it usually works on the second go.";
+}
+
+const isRetryable = (e: unknown) => e instanceof Error && (e.name === "AiUnavailableError" || e.name === "AiProviderError" || e.message === "UNUSABLE_ANSWER");
+
+export async function runDirections(storyId: string, finalAttempt: boolean): Promise<void> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.status !== "DIRECTIONS" || s.archivedAt) return;
+  const input = inputOf(s);
+  try {
+    const ctx = await contextFor(s);
+    const r = await generateForOrganization(s.organizationId, directionsInput(input, ctx), {
+      feature: "story_directions",
+      system: directionsSystem(input),
+      maxTokens: 6000,
+      thinking: false,
+      providerTimeoutMs: DIRECTIONS_TIMEOUT_MS,
+      brandId: s.brandId,
+    });
+    const directions = parseDirections(r.text);
+    if (!directions) {
+      console.warn(`[stories] unusable directions for ${s.id} from ${r.model} (${r.text.length} chars): ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+      throw new Error("UNUSABLE_ANSWER");
+    }
+    await db.story.updateMany({ where: { id: s.id, status: "DIRECTIONS" }, data: { status: "CHOOSING", directions: directions as unknown as Prisma.InputJsonValue, error: null } });
+  } catch (error) {
+    if (isRetryable(error) && !finalAttempt) throw error;
+    console.error(`[stories] directions failed for ${s.id}`, error);
+    await db.story.updateMany({ where: { id: s.id, status: "DIRECTIONS" }, data: { status: "FAILED", error: failureText(error) } });
+  }
+}
+
+export async function runDevelop(storyId: string, finalAttempt: boolean): Promise<void> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.status !== "DEVELOPING" || s.archivedAt) return;
+  const directions = Array.isArray(s.directions) ? (s.directions as unknown as StoryDirection[]) : [];
+  const direction = s.chosen !== null ? directions[s.chosen] : undefined;
+  if (!direction) {
+    await db.story.update({ where: { id: s.id }, data: { status: "FAILED", error: "Pick a direction first." } });
+    return;
+  }
+  const input = inputOf(s);
+  try {
+    const ctx = await contextFor(s);
+    const r = await generateForOrganization(s.organizationId, developInput(input, direction, s.chosenNote, ctx), {
+      feature: "story_develop",
+      system: developSystem(input),
+      maxTokens: 14000,
+      thinking: false,
+      providerTimeoutMs: DEVELOP_TIMEOUT_MS,
+      brandId: s.brandId,
+    });
+    const book = parseBook(r.text, s.format);
+    if (!book) {
+      console.warn(`[stories] unusable storybook for ${s.id} from ${r.model} (${r.text.length} chars): ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+      throw new Error("UNUSABLE_ANSWER");
+    }
+    const { scenes, ...meta } = book;
+    await db.$transaction(async (tx) => {
+      // Only the run that still finds the story developing writes it.
+      const won = await tx.story.updateMany({
+        where: { id: s.id, status: "DEVELOPING" },
+        data: { status: "READY", title: meta.title.slice(0, 120), book: meta as unknown as Prisma.InputJsonValue, error: null },
+      });
+      if (won.count !== 1) return;
+      await tx.storyScene.deleteMany({ where: { storyId: s.id } });
+      await tx.storyScene.createMany({
+        data: scenes.map((sc, i) => ({ storyId: s.id, organizationId: s.organizationId, position: i + 1, data: sc as unknown as Prisma.InputJsonValue })),
+      });
+    });
+  } catch (error) {
+    if (isRetryable(error) && !finalAttempt) throw error;
+    console.error(`[stories] develop failed for ${s.id}`, error);
+    await db.story.updateMany({ where: { id: s.id, status: "DEVELOPING" }, data: { status: "FAILED", error: failureText(error) } });
+  }
+}
+
+// ── editing ─────────────────────────────────────────────────────────────
+
+async function ownedScene(principal: Principal, storyId: string, sceneId: string) {
+  const s = await owned(principal, storyId);
+  if (s.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const row = await db.storyScene.findFirst({ where: { id: sceneId, storyId: s.id } });
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Scene not found.");
+  return { story: s, row };
+}
+
+/** A scene whose quote was never generated loses it when edited, so the next production follows the edit. */
+async function saveScene(row: SceneRow, scene: StoryScene) {
+  let quoteMessageId = row.quoteMessageId;
+  if (quoteMessageId) {
+    const q = await db.studioMessage.findUnique({ where: { id: quoteMessageId }, select: { assetId: true } });
+    if (!q?.assetId) quoteMessageId = null;
+  }
+  await db.storyScene.update({ where: { id: row.id }, data: { data: scene as unknown as Prisma.InputJsonValue, quoteMessageId } });
+}
+
+export async function updateScene(principal: Principal, storyId: string, sceneId: string, raw: unknown): Promise<StoryView> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  const patch = sceneSchema.partial().parse(raw);
+  const scene = sceneSchema.parse({ ...sceneOf(row), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
+  await saveScene(row, { ...scene, seconds: Math.min(30, Math.max(4, Math.round(scene.seconds))) });
+  return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}
+
+/** The writer rewrites one scene as asked. Quick enough to answer in the request. */
+export async function rewriteScene(principal: Principal, storyId: string, sceneId: string, change: string): Promise<StoryView> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  const ask = change.trim();
+  if (ask.length < 3) throw new ApiError(422, "VALIDATION_FAILED", "Say what to change in the scene.");
+  const book = story.book as unknown as BookMeta | null;
+  if (!book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const input = inputOf(story);
+  const r = await generateAi(sceneRewriteInput(book, sceneOf(row), row.position, ask.slice(0, 1000)), {
+    feature: "story_scene",
+    system: sceneRewriteSystem(input),
+    maxTokens: 4000,
+    thinking: false,
+    providerTimeoutMs: REWRITE_TIMEOUT_MS,
+    brandId: story.brandId,
+  }, principal);
+  const scene = parseSceneRewrite(r.text);
+  if (!scene) throw new ApiError(502, "AI_REFUSED", "The writer's answer could not be used. Try again, or say the change in other words.");
+  await saveScene(row, scene);
+  return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}
+
+/** Keeps a story character in the team's character library, so later ads and stories can reuse the same person. */
+export async function saveStoryCharacter(principal: Principal, storyId: string, index: number, request?: Request): Promise<{ id: string; name: string }> {
+  const story = await owned(principal, storyId);
+  const book = story.book as unknown as BookMeta | null;
+  const ch: StoryCharacter | undefined = book?.characters?.[index];
+  if (!ch) throw new ApiError(404, "NOT_FOUND", "Character not found in this story.");
+  const description = [ch.look, ch.role && `Role: ${ch.role}`, ch.voice && `Voice: ${ch.voice}`].filter(Boolean).join(". ").slice(0, 600);
+  const created = await createCharacter(principal, characterSchema.parse({ name: ch.name.slice(0, 80).padEnd(2, "."), description, brandId: story.brandId }), request);
+  await db.story.update({ where: { id: story.id }, data: { characterIds: [...new Set([...story.characterIds, created.id])].slice(0, 3) } });
+  return { id: created.id, name: ch.name };
+}
+
+// ── production ──────────────────────────────────────────────────────────
+
+/**
+ * Turns a scene into a priced quote in the story's Studio project: a script
+ * message the director follows word for word, then the quote. Nothing is
+ * charged here; Generate on the quote spends the credits it shows. Asking
+ * again returns the same quote until it is generated (or the scene edited).
+ */
+export async function produceScene(principal: Principal, storyId: string, sceneId: string, opts: { again?: boolean; fromPicture?: boolean } = {}): Promise<{ story: StoryView; quoteMessageId: string }> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  // The scene's finished picture is the clip's first frame unless the person turned that off.
+  const picture = opts.fromPicture === false ? null : await finishedPicture(story, row.id);
+  if (row.quoteMessageId && !opts.again) {
+    const q = await db.studioMessage.findUnique({ where: { id: row.quoteMessageId }, select: { id: true, assetId: true } });
+    if (q && !q.assetId) {
+      await startQuoteFrom(story.organizationId, q.id, picture?.id ?? null);
+      return { story: await storyView(story), quoteMessageId: q.id };
+    }
+  }
+  const organizationId = story.organizationId;
+  const book = story.book as unknown as BookMeta | null;
+  const scene = sceneOf(row);
+  const format = formatOf(story.format);
+
+  let threadId = story.threadId;
+  if (threadId) {
+    const t = await db.studioThread.findFirst({ where: { id: threadId, organizationId, archivedAt: null }, select: { id: true } });
+    if (!t) threadId = null;
+  }
+  if (!threadId) {
+    threadId = (await createThread(organizationId, principal.userId, `Story: ${story.title}`.slice(0, 120))).id;
+    await db.story.update({ where: { id: story.id }, data: { threadId } });
+  }
+
+  const script = sceneToScript(scene, book?.characters ?? []);
+  const choices: StudioChoices = { language: story.language as StudioChoices["language"], platform: format.aspectRatio === "9:16" ? "tiktok" : format.aspectRatio === "1:1" ? "square" : "youtube" };
+  const meta: ScriptMeta = {
+    prompt: `${story.title}, scene ${row.position}: ${scene.summary || scene.title}`.slice(0, 2000),
+    seconds: scene.seconds,
+    aspectRatio: format.aspectRatio,
+    templateId: null,
+    characterIds: story.characterIds.slice(0, 3),
+    campaignId: null,
+    brandId: story.brandId,
+    productId: null,
+    choices,
+    script,
+  };
+  await db.studioMessage.create({ data: { threadId, organizationId, role: "USER", kind: "TEXT", body: `Scene ${row.position}: ${scene.title}`.slice(0, 4000) } });
+  const scriptMessage = await db.studioMessage.create({
+    data: { threadId, organizationId, role: "ASSISTANT", kind: "SCRIPT", body: scriptText(script), meta: meta as unknown as Prisma.InputJsonValue },
+  });
+  const quote = await quoteFromScript(organizationId, scriptMessage.id);
+  if (picture) await startQuoteFrom(organizationId, quote.id, picture.id);
+  await db.storyScene.update({ where: { id: row.id }, data: { quoteMessageId: quote.id } });
+  // Read again: the Studio project may have been created just now.
+  return { story: await storyView(await db.story.findUniqueOrThrow({ where: { id: story.id } })), quoteMessageId: quote.id };
+}
+
+// ── scene pictures ──────────────────────────────────────────────────────
+
+/** The scene's newest finished picture, if any. */
+async function finishedPicture(story: Pick<Story, "id" | "organizationId">, sceneId: string) {
+  const rows = await db.generatedAsset.findMany({
+    where: { organizationId: story.organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null, metadata: { path: ["attachTo", "storyId"], equals: story.id } },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+    select: { id: true, metadata: true },
+  });
+  return rows.find((r) => (r.metadata as { attachTo?: { id?: string } } | null)?.attachTo?.id === sceneId) ?? null;
+}
+
+/**
+ * How a scene's picture is made: from the cast's library pictures when there are any and a model that
+ * works from pictures is on (faces stay the same), otherwise from words. Credits on that model.
+ */
+async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; credits: number }> {
+  let mode: GenerationMode = "image";
+  if (refs.length && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
+  const model = await resolveModel(mode, null);
+  const sent = mode === "image-edit" ? refs.slice(0, FAMILIES[model.family].refs?.images ?? 1) : [];
+  void story;
+  return { mode, modelKey: model.key, refs: sent, credits: creditsFor(await getPricing(), mode, undefined, model) };
+}
+
+/**
+ * "Create picture" on a scene: one picture from the story's characters (their library pictures as
+ * references), setting, mood, style and the scene's beat, in the story's shape. It is charged like
+ * any picture (the button shows the price) and refunded if it fails. The scene keeps it, and the
+ * scene's clip starts from it.
+ */
+export async function createScenePicture(principal: Principal, storyId: string, sceneId: string, request?: Request): Promise<StoryView> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  const book = story.book as unknown as BookMeta | null;
+  if (!book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const scene = sceneOf(row);
+  const organizationId = story.organizationId;
+
+  // The story's library characters who are in this scene, with their pictures.
+  const library = story.characterIds.length
+    ? await db.character.findMany({
+        where: { id: { in: story.characterIds }, organizationId, archivedAt: null },
+        include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], take: 2, select: { storageKey: true, mimeType: true } } },
+      })
+    : [];
+  const cast = referencedCharacters(library.filter((c) => c.images.length > 0), scene);
+  const refs: StoredAttachment[] = cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ key: i.storageKey, mimeType: i.mimeType, kind: "IMAGE" as const })));
+  const plan = await picturePlan(story, refs);
+  const sentNames = cast.slice(0, plan.refs.length).map((c) => c.name);
+  const controls = storyControlsSchema.parse(story.controls ?? {});
+  const prompt = scenePicturePrompt(book, scene, row.position, {
+    genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
+    culture: controls.culture,
+    referenced: sentNames,
+  });
+
+  await requestGeneration({
+    organizationId,
+    userId: principal.userId,
+    mode: plan.mode,
+    prompt,
+    userPrompt: `Scene ${row.position}: ${scene.title}. ${scene.visual}`.slice(0, 2000),
+    aspectRatio: formatOf(story.format).aspectRatio,
+    brandId: story.brandId,
+    modelKey: plan.modelKey,
+    choices: { language: story.language as StudioChoices["language"] },
+    context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
+    attachments: plan.refs,
+    attachTo: { kind: "scene", id: row.id, storyId: story.id },
+  });
+  await auditAs(principal, "AI_GENERATE", "Story", story.id, { scenePicture: row.position, credits: plan.credits, references: plan.refs.length }, request);
+  return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}

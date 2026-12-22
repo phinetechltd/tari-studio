@@ -87,7 +87,7 @@ export function OrgBilling({
     await post(
       `/api/platform/orgs/${orgId}/subscription`,
       { action: "grant", plan, cycle: String(data.get("cycle")), reason: String(data.get("reason") ?? "") },
-      "Complimentary plan started; its first month of credits is in the wallet.",
+      "Complimentary plan started; its first month of credits is in the credit balance.",
       "grant",
     );
   }

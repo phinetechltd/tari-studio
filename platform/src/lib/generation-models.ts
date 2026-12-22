@@ -10,9 +10,18 @@ import { PricingError, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS, type Pricing } from
  *     take a *public* source URL, so they work from generated media only.
  *
  * The aspect ratios offered are the ones both families accept.
+ *
+ * Modes (what the request starts from), checked against docs.higgsfield.ai on 10 Oct 2026:
+ *   image        words → picture                   (Soul 2, Ideogram 4)
+ *   image-edit   1–3 of your pictures → picture     (Qwen Image 3 edit: image_urls; Ideogram 4: image_url)
+ *   video        words → video                     (Seedance 2.5, Wan 3.0, Kling, Hailuo)
+ *   animate      one picture as the first frame    (image-to-video: image_url, optional end_image_url)
+ *   reference    pictures, clips or audio as references (reference-to-video: image_urls, video_urls, audio_urls)
+ *   edit         a video changed by words          (Seedance 2.5 video-edit: video_url; length follows the source)
+ *   extend       a finished clip continued         (Seedance 2.5 video-extend: video_url)
  */
 
-export type GenerationMode = "image" | "video" | "animate" | "extend";
+export type GenerationMode = "image" | "image-edit" | "video" | "animate" | "reference" | "edit" | "extend";
 export type MediaType = "IMAGE" | "VIDEO";
 
 export const ASPECT_RATIOS = ["1:1", "9:16", "16:9", "3:4", "4:3"] as const;
@@ -66,7 +75,81 @@ export const MODES: Record<GenerationMode, ModeSpec> = {
     defaultAspect: "9:16",
     resolution: "720p",
   },
+  // The next three start from files the person attached, not from an earlier result.
+  "image-edit": {
+    mode: "image-edit",
+    label: "Image from your pictures",
+    endpoint: "alibaba/qwen-image-3/edit",
+    media: "IMAGE",
+    source: null,
+    defaultAspect: "1:1",
+    resolution: "2k",
+  },
+  reference: {
+    mode: "reference",
+    label: "Video from your references",
+    endpoint: "bytedance/seedance-2.5/reference-to-video",
+    media: "VIDEO",
+    source: null,
+    defaultAspect: "9:16",
+    resolution: "720p",
+  },
+  edit: {
+    mode: "edit",
+    label: "Change your video",
+    endpoint: "bytedance/seedance-2.5/video-edit",
+    media: "VIDEO",
+    source: null,
+    defaultAspect: "9:16",
+    resolution: "720p",
+  },
 };
+
+/** Modes that need files the person attached (pictures, a clip, audio). */
+export const ATTACHMENT_MODES: readonly GenerationMode[] = ["image-edit", "reference", "edit"];
+
+/**
+ * Rules for images people upload (characters, products, brand art, template packs) that can
+ * become the first frame of a generation. Higgsfield documents the accepted types
+ * (JPEG, PNG, WebP, GIF) and a presigned-upload flow, but publishes no maximum size or
+ * dimensions, so these limits are ours: conservative, and in this one place to change.
+ */
+export const INPUT_IMAGE_LIMITS = {
+  maxBytes: 10 * 1024 * 1024,
+  /** Shortest and longest side, in pixels */
+  minSide: 300,
+  maxSide: 4096,
+  /** Larger images are scaled down to this before they are sent to Higgsfield */
+  sendMaxSide: 2048,
+  /** GIF is accepted by Higgsfield but we keep to still-photo formats */
+  formats: ["image/jpeg", "image/png", "image/webp"],
+  /** Pictures kept per product or character */
+  perItem: 6,
+  /** Pictures in a template's pack */
+  perPack: 24,
+} as const;
+
+export const INPUT_IMAGE_HELP = `PNG, JPEG or WebP, up to ${INPUT_IMAGE_LIMITS.maxBytes / 1024 / 1024} MB, at least ${INPUT_IMAGE_LIMITS.minSide} px and at most ${INPUT_IMAGE_LIMITS.maxSide} px on the longest side.`;
+
+/** Why an image of this size is refused, or null when it is fine. */
+export function imageSizeProblem(width: number, height: number): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return "That image could not be read.";
+  if (Math.min(width, height) < INPUT_IMAGE_LIMITS.minSide) {
+    return `That image is too small (${width}×${height}). Use one at least ${INPUT_IMAGE_LIMITS.minSide} px on its short side.`;
+  }
+  if (Math.max(width, height) > INPUT_IMAGE_LIMITS.maxSide) {
+    return `That image is too large (${width}×${height}). Use one no more than ${INPUT_IMAGE_LIMITS.maxSide} px on its long side.`;
+  }
+  return null;
+}
+
+/** The size an image is sent at: unchanged, or scaled down so its long side is at most `sendMaxSide`. */
+export function sendSize(width: number, height: number): { width: number; height: number } {
+  const longest = Math.max(width, height);
+  if (longest <= INPUT_IMAGE_LIMITS.sendMaxSide) return { width, height };
+  const k = INPUT_IMAGE_LIMITS.sendMaxSide / longest;
+  return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
+}
 
 export function isAspectRatio(v: unknown): v is AspectRatio {
   return typeof v === "string" && (ASPECT_RATIOS as readonly string[]).includes(v);
@@ -76,9 +159,18 @@ export interface InputArgs {
   prompt: string;
   seconds?: number;
   aspectRatio: AspectRatio;
-  /** Public URL of the source image (animate) or video (extend) */
+  /** Public URL of the source image (animate) or video (extend, edit) */
   sourceUrl?: string;
+  /** The last frame of an image-to-video (animate) */
+  endImageUrl?: string;
+  /** Reference pictures, clips and audio the person attached (public provider URLs) */
+  imageUrls?: string[];
+  videoUrls?: string[];
+  audioUrls?: string[];
 }
+
+/** What a model avoids drawing, for the families that take a negative prompt (Qwen Image 3). */
+export const QUALITY_NEGATIVE = "deformed or extra fingers, fused fingers, distorted hands, garbled or misspelled text, gibberish letters, watermark, blurry face";
 
 // ── model families ────────────────────────────────────────────────────────
 //
@@ -91,8 +183,18 @@ export interface InputArgs {
 //   - Hailuo 2.3 standard: 6 or 10 s only, 768p, no aspect ratio and no sound;
 //     `prompt_optimizer` defaults on; image-to-video takes `image_url`.
 
-export type ModelFamily = "soul" | "seedance" | "kling" | "hailuo";
-export const MODEL_FAMILIES = ["soul", "seedance", "kling", "hailuo"] as const;
+//   - Wan 3.0 (alibaba/wan-3.0/…): 2 to 30 s, 480p/720p/1080p, generate_audio;
+//     image-to-video takes image_url and an optional end_image_url; reference-to-video
+//     takes up to 10 image_urls, 5 video_urls and 5 audio_urls (30 s in total).
+//   - Seedance 2.5 reference-to-video (up to 30 images, 10 clips, 10 audio) and
+//     video-edit (video_url; no duration: it follows the source). Only text-to-video
+//     takes output_format; the others reject unknown fields.
+//   - Ideogram 4 (ideogram/v4.0): sharp, correctly spelled text; prompt up to 2,048
+//     characters; one optional image_url reference.
+//   - Qwen Image 3 edit (alibaba/qwen-image-3/edit): 1 to 3 image_urls, negative_prompt.
+
+export type ModelFamily = "soul" | "seedance" | "kling" | "hailuo" | "wan" | "ideogram" | "qwen";
+export const MODEL_FAMILIES = ["soul", "seedance", "kling", "hailuo", "wan", "ideogram", "qwen"] as const;
 
 export type SecondsRule = { min: number; max: number } | { choices: readonly number[] };
 
@@ -107,6 +209,10 @@ export interface FamilySpec {
   aspects: readonly AspectRatio[] | null;
   resolution: string;
   sound: boolean;
+  /** How many attached files a request may carry, by kind */
+  refs?: { images: number; videos: number; audios: number };
+  /** Longest prompt the model takes */
+  maxPrompt?: number;
 }
 
 export const FAMILIES: Record<ModelFamily, FamilySpec> = {
@@ -114,12 +220,25 @@ export const FAMILIES: Record<ModelFamily, FamilySpec> = {
   seedance: {
     name: "Seedance",
     media: "VIDEO",
-    modes: ["video", "animate", "extend"],
+    modes: ["video", "animate", "reference", "edit", "extend"],
     seconds: { min: VIDEO_MIN_SECONDS, max: VIDEO_MAX_SECONDS },
     aspects: ASPECT_RATIOS,
     resolution: "720p",
     sound: true,
+    refs: { images: 30, videos: 9, audios: 10 },
   },
+  wan: {
+    name: "Wan 3.0",
+    media: "VIDEO",
+    modes: ["video", "animate", "reference"],
+    seconds: { min: 2, max: 30 },
+    aspects: ASPECT_RATIOS,
+    resolution: "720p",
+    sound: true,
+    refs: { images: 10, videos: 5, audios: 5 },
+  },
+  ideogram: { name: "Ideogram 4", media: "IMAGE", modes: ["image", "image-edit"], seconds: null, aspects: ASPECT_RATIOS, resolution: "auto", sound: false, refs: { images: 1, videos: 0, audios: 0 }, maxPrompt: 2048 },
+  qwen: { name: "Qwen Image 3", media: "IMAGE", modes: ["image-edit"], seconds: null, aspects: ASPECT_RATIOS, resolution: "2k", sound: false, refs: { images: 3, videos: 0, audios: 0 } },
   kling: {
     name: "Kling",
     media: "VIDEO",
@@ -131,6 +250,15 @@ export const FAMILIES: Record<ModelFamily, FamilySpec> = {
   },
   hailuo: { name: "Hailuo", media: "VIDEO", modes: ["video", "animate"], seconds: { choices: [6, 10] }, aspects: null, resolution: "768p", sound: false },
 };
+
+/**
+ * Whether a family can start from a picture (image-to-video, `image_url`). Higgsfield's
+ * text-to-image endpoint (Soul) has no reference-image input in its public schema, so
+ * for images the brand, product, character and template reach the model as words only.
+ */
+export function supportsStartImage(family: ModelFamily): boolean {
+  return FAMILIES[family].modes.includes("animate");
+}
 
 export function isModelFamily(v: unknown): v is ModelFamily {
   return typeof v === "string" && (MODEL_FAMILIES as readonly string[]).includes(v);
@@ -154,6 +282,45 @@ export interface CatalogueModel {
   sortOrder: number;
 }
 
+/**
+ * A model as a customer's browser gets it: what it makes (kinds, lengths, shapes) and
+ * what it costs. Never the provider's endpoints or the engine family behind it: those
+ * stay on the server and on platform-admin pages (AK1 and AK2 are names, not engines).
+ */
+export interface CustomerModel {
+  key: string;
+  label: string;
+  media: MediaType;
+  /** The kinds of generation it makes */
+  modes: GenerationMode[];
+  enabled: boolean;
+  defaultFor: GenerationMode[];
+  creditsPerImage: number | null;
+  creditsPerStep: number | null;
+  description: string | null;
+  sortOrder: number;
+  seconds: SecondsRule | null;
+  aspects: readonly AspectRatio[] | null;
+}
+
+export function toCustomerModel(m: CatalogueModel): CustomerModel {
+  const spec = FAMILIES[m.family];
+  return {
+    key: m.key,
+    label: m.label,
+    media: m.media,
+    modes: (Object.keys(m.endpoints) as GenerationMode[]).filter((mode) => Boolean(m.endpoints[mode])),
+    enabled: m.enabled,
+    defaultFor: m.defaultFor,
+    creditsPerImage: m.creditsPerImage,
+    creditsPerStep: m.creditsPerStep,
+    description: m.description,
+    sortOrder: m.sortOrder,
+    seconds: spec.seconds,
+    aspects: spec.aspects,
+  };
+}
+
 /** What the Studio used before the catalogue existed; also the answer when the table is empty. */
 export const BUILT_IN_MODELS: CatalogueModel[] = [
   {
@@ -175,14 +342,34 @@ export const BUILT_IN_MODELS: CatalogueModel[] = [
     label: "Seedance 2.5",
     family: "seedance",
     media: "VIDEO",
-    endpoints: { video: MODES.video.endpoint, animate: MODES.animate.endpoint, extend: MODES.extend.endpoint },
+    endpoints: {
+      video: MODES.video.endpoint,
+      animate: MODES.animate.endpoint,
+      reference: MODES.reference.endpoint,
+      edit: MODES.edit.endpoint,
+      extend: MODES.extend.endpoint,
+    },
     enabled: true,
-    defaultFor: ["video", "animate", "extend"],
+    defaultFor: ["video", "animate", "reference", "edit", "extend"],
     creditsPerImage: null,
     creditsPerStep: null,
     providerMilliCreditsHint: null,
     description: "4 to 30 seconds at 720p, with sound.",
     sortOrder: 20,
+  },
+  {
+    key: "qwen-image-3",
+    label: "Qwen Image 3 (from your pictures)",
+    family: "qwen",
+    media: "IMAGE",
+    endpoints: { "image-edit": MODES["image-edit"].endpoint },
+    enabled: true,
+    defaultFor: ["image-edit"],
+    creditsPerImage: null,
+    creditsPerStep: null,
+    providerMilliCreditsHint: null,
+    description: "A new picture from one to three of your pictures, keeping faces and products.",
+    sortOrder: 14,
   },
 ];
 
@@ -244,19 +431,39 @@ export function buildModelInput(family: ModelFamily, mode: GenerationMode, args:
   const spec = FAMILIES[family];
   const prompt = args.prompt.trim();
   if (!prompt) throw new Error("A prompt is required");
-  if (!spec.modes.includes(mode)) throw new Error(`${spec.name} models cannot ${MODES[mode].label.toLowerCase()}`);
+  if (!spec.modes.includes(mode)) throw new Error(`This model cannot make "${MODES[mode].label.toLowerCase()}". Pick another model`);
+  if (spec.maxPrompt && prompt.length > spec.maxPrompt) throw new Error(`This model takes prompts up to ${spec.maxPrompt.toLocaleString("en-KE")} characters`);
+  const images = (args.imageUrls ?? []).filter(Boolean);
+  const videos = (args.videoUrls ?? []).filter(Boolean);
+  const audios = (args.audioUrls ?? []).filter(Boolean);
+  const limits = spec.refs ?? { images: 0, videos: 0, audios: 0 };
+  if (images.length > limits.images || videos.length > limits.videos || audios.length > limits.audios) {
+    throw new Error(`This model takes up to ${limits.images} pictures, ${limits.videos} clips and ${limits.audios} audio files`);
+  }
 
   if (spec.media === "IMAGE") {
-    return { prompt, aspect_ratio: args.aspectRatio, resolution: spec.resolution, enhance_prompt: true, batch_size: 1 };
+    if (mode === "image-edit" && images.length === 0) throw new Error(`${MODES[mode].label} needs at least one picture`);
+    if (family === "qwen") {
+      return { prompt, image_urls: images, aspect_ratio: args.aspectRatio, resolution: "2k", negative_prompt: QUALITY_NEGATIVE };
+    }
+    if (family === "ideogram") {
+      return { prompt, aspect_ratio: args.aspectRatio, rendering_speed: "QUALITY", ...(mode === "image-edit" ? { image_url: images[0], image_weight: 60 } : {}) };
+    }
+    // Soul: the prompt the director wrote is sent as it is (Higgsfield's own enhancer would rewrite it again).
+    return { prompt, aspect_ratio: args.aspectRatio, resolution: spec.resolution, enhance_prompt: false, batch_size: 1 };
   }
 
-  const seconds = args.seconds ?? fitSeconds(spec.seconds, 5);
-  if (!secondsAllowed(spec.seconds, seconds)) throw new Error(lengthError(spec.seconds));
   const source = MODES[mode].source;
   if (source && !args.sourceUrl) throw new Error(`${MODES[mode].label} needs a source ${source === "IMAGE" ? "image" : "video"}`);
-  if (mode === "video" && spec.aspects && !spec.aspects.includes(args.aspectRatio)) {
-    throw new Error(`${spec.name} makes ${spec.aspects.join(", ")} videos`);
+  if (mode === "edit" && !args.sourceUrl) throw new Error("Changing a video needs the video");
+  if (mode === "reference" && images.length + videos.length + audios.length === 0) throw new Error(`${MODES[mode].label} needs at least one picture, clip or audio file`);
+  // Video edit takes its length from the source clip; every other video mode has one.
+  const seconds = mode === "edit" ? null : (args.seconds ?? fitSeconds(spec.seconds, 5));
+  if (seconds !== null && !secondsAllowed(spec.seconds, seconds)) throw new Error(lengthError(spec.seconds));
+  if ((mode === "video" || mode === "reference") && spec.aspects && !spec.aspects.includes(args.aspectRatio)) {
+    throw new Error(`This model makes ${spec.aspects.join(", ")} videos`);
   }
+  const refs = { ...(images.length ? { image_urls: images } : {}), ...(videos.length ? { video_urls: videos } : {}), ...(audios.length ? { audio_urls: audios } : {}) };
 
   if (family === "kling") {
     const common = { prompt, duration: seconds, sound: "on" };
@@ -266,11 +473,20 @@ export function buildModelInput(family: ModelFamily, mode: GenerationMode, args:
     const common = { prompt, duration: seconds, prompt_optimizer: true };
     return mode === "video" ? common : { ...common, image_url: args.sourceUrl };
   }
+  if (family === "wan") {
+    const common = { prompt, duration: seconds, resolution: spec.resolution, generate_audio: true };
+    if (mode === "video") return { ...common, aspect_ratio: args.aspectRatio };
+    if (mode === "animate") return { ...common, image_url: args.sourceUrl, ...(args.endImageUrl ? { end_image_url: args.endImageUrl } : {}) };
+    return { ...common, aspect_ratio: args.aspectRatio, ...refs };
+  }
 
-  const common = { prompt, duration: seconds, resolution: spec.resolution, generate_audio: true, output_format: "mp4" };
-  if (mode === "video") return { ...common, aspect_ratio: args.aspectRatio };
-  if (mode === "animate") return { ...common, image_url: args.sourceUrl };
-  return { ...common, video_url: args.sourceUrl };
+  // Seedance 2.5: each workflow has its own closed schema (unknown fields are rejected).
+  const base = { prompt, resolution: spec.resolution, generate_audio: true };
+  if (mode === "video") return { ...base, duration: seconds, aspect_ratio: args.aspectRatio, output_format: "mp4" };
+  if (mode === "animate") return { ...base, duration: seconds, image_url: args.sourceUrl, ...(args.endImageUrl ? { end_image_url: args.endImageUrl } : {}) };
+  if (mode === "reference") return { ...base, duration: seconds, aspect_ratio: args.aspectRatio, ...refs };
+  if (mode === "edit") return { ...base, video_url: args.sourceUrl, ...refs };
+  return { ...base, duration: seconds, video_url: args.sourceUrl, ...refs };
 }
 
 /** The request body Higgsfield expects for a mode on the built-in models (Soul 2, Seedance 2.5). */
@@ -287,7 +503,16 @@ export function modelCredits(
   model: Pick<CatalogueModel, "family" | "creditsPerImage" | "creditsPerStep">,
   seconds?: number,
 ): number {
-  const spec = FAMILIES[model.family];
+  return creditsFor(p, FAMILIES[model.family], model, seconds);
+}
+
+/** The same price from what a model makes (the browser's CustomerModel carries no family). */
+export function creditsFor(
+  p: Pricing,
+  spec: { media: MediaType; seconds: SecondsRule | null },
+  model: { creditsPerImage: number | null; creditsPerStep: number | null },
+  seconds?: number,
+): number {
   if (spec.media === "IMAGE") return model.creditsPerImage ?? p.imageCredits;
   const s = seconds ?? fitSeconds(spec.seconds, 5);
   if (!secondsAllowed(spec.seconds, s)) throw new PricingError(`${lengthError(spec.seconds)} on this model`);

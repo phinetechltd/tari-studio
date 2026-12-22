@@ -45,7 +45,7 @@ export const GET = handler({ public: true }, async ({ request }) => {
               ai: process.env.AI_PROVIDER ?? "fixtures",
               meta: process.env.META_PROVIDER ?? "simulator",
               payments: process.env.PAYMENT_PROVIDER ?? "simulator",
-              generation: process.env.GENERATION_PROVIDER ?? "simulator",
+              generation: process.env.GENERATION_PROVIDER ?? "byteplus",
             },
           }
         : {}),

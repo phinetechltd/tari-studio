@@ -42,6 +42,12 @@ export type BillingPlanKey = (typeof BILLING_PLAN_KEYS)[number];
 export const PAID_PLAN_KEYS = ["BASIC", "PRO", "MAX"] as const;
 export type PaidPlanKey = (typeof PAID_PLAN_KEYS)[number];
 export const BILLING_CYCLES = ["MONTHLY", "ANNUAL"] as const;
+/** What a customer can pay in. KES everywhere; USD by card through Paystack once it is switched on. */
+export const PAY_CURRENCIES = ["KES", "USD"] as const;
+export type PayCurrency = (typeof PAY_CURRENCIES)[number];
+export function isPayCurrency(v: unknown): v is PayCurrency {
+  return v === "KES" || v === "USD";
+}
 export type BillingCycle = (typeof BILLING_CYCLES)[number];
 
 export function isPaidPlan(key: unknown): key is PaidPlanKey {
@@ -121,6 +127,10 @@ export interface BillingPlan {
   annualPerMonthCents: number;
   /** What a year costs, paid up front */
   annualCents: number;
+  /** The same prices in US cents (whole dollars), from the shilling prices at the stored rate */
+  monthlyUsdCents: number;
+  annualPerMonthUsdCents: number;
+  annualUsdCents: number;
   parallel: number;
   workspacePlan: PlanKey | null;
 }
@@ -129,6 +139,8 @@ export interface CreditPack {
   key: string;
   credits: number;
   cents: number;
+  /** The pack in US cents (whole dollars) */
+  usdCents: number;
 }
 
 /** The resolved price list everything else reads. Plain data: safe to pass to the browser. */
@@ -171,6 +183,16 @@ export function kesCentsFromUsd(usd: number, c: Conversion = DEFAULT_CONVERSION)
   return Math.ceil(kes / c.roundToKes - 1e-9) * c.roundToKes * 100;
 }
 
+/**
+ * A shilling price in US cents for card payments in dollars: KES ÷ the stored
+ * rate, rounded *up* to a whole dollar. Derived, never stored, so the dollar
+ * list always follows the admin's shilling list.
+ */
+export function usdCentsFromKes(kesCents: number, usdToKes: number): number {
+  if (kesCents <= 0 || usdToKes <= 0) return 0;
+  return Math.ceil(kesCents / 100 / usdToKes - 1e-9) * 100;
+}
+
 /** Plan and pack prices recalculated from Higgsfield's dollars; credits and the rest kept from `base`. */
 export function recalculateFromUsd(base: PricingInput, c: Conversion): PricingInput {
   const plans = { ...base.plans };
@@ -202,17 +224,24 @@ export function defaultPricingInput(): PricingInput {
 export function resolvePricing(input: PricingInput): Pricing {
   const packs = [...input.packs]
     .sort((a, b) => a.credits - b.credits)
-    .map((p) => ({ key: `PACK_${p.credits}`, credits: p.credits, cents: p.cents }));
-  const plan = (key: BillingPlanKey, p: PlanPriceInput | null): BillingPlan => ({
-    key,
-    ...PLAN_META[key],
-    badge: p?.badge ?? null,
-    creditsPerMonth: p?.creditsPerMonth ?? 0,
-    monthlyCents: p?.monthlyCents ?? 0,
-    annualPerMonthCents: p?.annualPerMonthCents ?? 0,
-    annualCents: (p?.annualPerMonthCents ?? 0) * 12,
-    parallel: p?.parallel ?? input.freeParallel,
-  });
+    .map((p) => ({ key: `PACK_${p.credits}`, credits: p.credits, cents: p.cents, usdCents: usdCentsFromKes(p.cents, input.conversion.usdToKes) }));
+  const rate = input.conversion.usdToKes;
+  const plan = (key: BillingPlanKey, p: PlanPriceInput | null): BillingPlan => {
+    const annualPerMonthUsdCents = usdCentsFromKes(p?.annualPerMonthCents ?? 0, rate);
+    return {
+      key,
+      ...PLAN_META[key],
+      badge: p?.badge ?? null,
+      creditsPerMonth: p?.creditsPerMonth ?? 0,
+      monthlyCents: p?.monthlyCents ?? 0,
+      annualPerMonthCents: p?.annualPerMonthCents ?? 0,
+      annualCents: (p?.annualPerMonthCents ?? 0) * 12,
+      monthlyUsdCents: usdCentsFromKes(p?.monthlyCents ?? 0, rate),
+      annualPerMonthUsdCents,
+      annualUsdCents: annualPerMonthUsdCents * 12,
+      parallel: p?.parallel ?? input.freeParallel,
+    };
+  };
   const smallest = packs[0];
   return {
     imageCredits: input.imageCredits,
@@ -250,10 +279,16 @@ export function imageCreditsFor(p: Pricing, images: number): number {
   return images * p.imageCredits;
 }
 
-/** What one billing period of a plan costs. */
-export function planPriceCents(p: Pricing, key: PaidPlanKey, cycle: BillingCycle): number {
+/** What one billing period of a plan costs, in the currency's cents. */
+export function planPriceCents(p: Pricing, key: PaidPlanKey, cycle: BillingCycle, currency: PayCurrency = "KES"): number {
   const plan = p.plans[key];
+  if (currency === "USD") return cycle === "ANNUAL" ? plan.annualUsdCents : plan.monthlyUsdCents;
   return cycle === "ANNUAL" ? plan.annualCents : plan.monthlyCents;
+}
+
+/** A pack's price in the currency's cents. */
+export function packPriceCents(pack: CreditPack, currency: PayCurrency = "KES"): number {
+  return currency === "USD" ? pack.usdCents : pack.cents;
 }
 
 /** What paying yearly saves over twelve monthly payments. */

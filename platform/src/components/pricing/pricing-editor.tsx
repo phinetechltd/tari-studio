@@ -281,7 +281,7 @@ export function PricingEditor({ initial }: { initial: Status }) {
         </div>
       </Card>
 
-      <Card title="Credit costs" subtitle="What each generation takes from the wallet. Quotes in the Studio and on the landing page follow these at once.">
+      <Card title="Credit costs" subtitle="What each generation takes from the credit balance. Quotes in the Studio and on the landing page follow these at once.">
         <div className="flex flex-wrap gap-4">
           <Field label="Image" suffix="credits" value={form.imageCredits} onChange={(v) => setForm((f) => ({ ...f, imageCredits: v }))} width="w-36" />
           <Field

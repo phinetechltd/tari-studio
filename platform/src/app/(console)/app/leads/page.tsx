@@ -4,24 +4,28 @@ import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
 import { StageSelect } from "@/components/leads/stage-select";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, TableWrap, timeAgo } from "@/components/ui";
 import { STAGE_LABELS, STAGES } from "@/lib/automation-rules";
 import { db } from "@/lib/db";
+import { pageRequest } from "@/lib/pagination";
 import { formatPhone } from "@/lib/phone";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { cn } from "@/lib/utils";
-import { listContacts } from "@/server/whatsapp";
+import { countContacts, listContacts } from "@/server/whatsapp";
 
 export const metadata: Metadata = { title: "Leads" };
 export const dynamic = "force-dynamic";
 
-export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ stage?: string; q?: string }> }) {
+export default async function LeadsPage({ searchParams }: { searchParams: Promise<{ stage?: string; q?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("lead:read");
-  const { stage, q } = await searchParams;
+  const { stage, q, page } = await searchParams;
+  const req = pageRequest(page, 50);
 
-  const [contacts, counts] = await Promise.all([
-    listContacts(principal, { stage, q }),
+  const [contacts, matching, counts] = await Promise.all([
+    listContacts(principal, { stage, q }, req),
+    countContacts(principal, { stage, q }),
     db.contact.groupBy({ by: ["stage"], where: { organizationId }, _count: { _all: true } }),
   ]);
   const countOf = (s: string) => counts.find((c) => c.stage === s)?._count._all ?? 0;
@@ -123,6 +127,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
           </table>
         </TableWrap>
       )}
+      <Pagination page={req.page} pages={Math.max(1, Math.ceil(matching / req.pageSize))} total={matching} pageSize={req.pageSize} basePath="/app/leads" params={{ stage, q }} noun={["lead", "leads"]} />
     </>
   );
 }

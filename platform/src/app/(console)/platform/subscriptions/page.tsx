@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { RevenueBreakdown, RevenueCards, SubscriptionStatus } from "@/components/platform/billing-bits";
 import { Badge, EmptyState, PageHeader, TableWrap, formatDate } from "@/components/ui";
 import { formatKES } from "@/lib/money";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { listSubscriptions, revenueSummary } from "@/server/platform-admin";
 
@@ -12,10 +14,11 @@ export const metadata: Metadata = { title: "Subscriptions" };
 export const dynamic = "force-dynamic";
 
 /** Every organisation's plan, with the revenue it brings in. */
-export default async function SubscriptionsPage({ searchParams }: { searchParams: Promise<{ status?: string; plan?: string; q?: string }> }) {
+export default async function SubscriptionsPage({ searchParams }: { searchParams: Promise<{ status?: string; plan?: string; q?: string; page?: string }> }) {
   await requirePlatform();
   const f = await searchParams;
-  const [summary, subs] = await Promise.all([revenueSummary(), listSubscriptions(f)]);
+  const [summary, listing] = await Promise.all([revenueSummary(), listSubscriptions(f, pageRequest(f.page))]);
+  const subs = listing.items;
 
   return (
     <>
@@ -115,6 +118,7 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
             </table>
           </TableWrap>
         )}
+        <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/platform/subscriptions" params={{ status: f.status, plan: f.plan, q: f.q }} noun={["subscription", "subscriptions"]} />
       </div>
     </>
   );

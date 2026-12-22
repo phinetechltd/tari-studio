@@ -25,6 +25,8 @@ export interface PlatformSettingStatus {
   options?: Array<{ value: string; label: string }>;
   placeholder?: string;
   help?: string;
+  shownWhen?: { key: string; values: string[] };
+  subgroup?: string;
   /** Where the value in force comes from. */
   source: "dashboard" | "env" | null;
   /** The value for plain settings; a masked hint for secrets. */
@@ -56,6 +58,8 @@ export async function platformSettingsStatus(): Promise<{ vaultReady: boolean; s
       options: spec.options,
       placeholder: spec.placeholder,
       help: spec.help,
+      shownWhen: spec.shownWhen,
+      subgroup: spec.subgroup,
       source: dashboard ? "dashboard" : envRaw ? "env" : null,
       value: active ? (spec.secret ? maskHint(active) : active) : null,
       envValue: spec.secret ? null : envRaw,
@@ -72,6 +76,8 @@ const PROVIDER_KIND: Record<string, ProviderKind> = {
   GENERATION_PROVIDER: "GENERATION",
   EMAIL_PROVIDER: "EMAIL",
   SMS_PROVIDER: "SMS",
+  TIKTOK_PROVIDER: "TIKTOK",
+  PINTEREST_PROVIDER: "PINTEREST",
 };
 
 /**
@@ -120,6 +126,13 @@ export async function savePlatformSettings(principal: Principal, changes: Record
   const candidate = Object.fromEntries(next);
   const problems = validateEnvOverrides(candidate);
   if (problems.length) throw new ApiError(422, "VALIDATION_FAILED", `Those values would not work: ${problems.join("; ")}`);
+
+  // With the M-Pesa prompt and Paystack both off, nobody could pay.
+  const mpesaMode = candidate.PAYMENT_PROVIDER ?? process.env.PAYMENT_PROVIDER ?? "simulator";
+  const paystackMode = candidate.PAYSTACK_PROVIDER ?? process.env.PAYSTACK_PROVIDER ?? "simulator";
+  if (mpesaMode === "off" && paystackMode === "off") {
+    throw new ApiError(422, "VALIDATION_FAILED", "M-Pesa and Paystack cannot both be off: customers would have no way to pay. Keep Paystack on (it offers M-Pesa too).");
+  }
 
   if (process.env.NODE_ENV === "production") {
     for (const [key, kind] of Object.entries(PROVIDER_KIND)) {

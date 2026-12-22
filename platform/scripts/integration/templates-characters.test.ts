@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
+import sharp from "sharp";
+
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
 import { resetEnvCache } from "@/lib/env";
@@ -15,6 +17,7 @@ import {
   listCharacters,
   setCampaignCharacter,
 } from "@/server/characters";
+import { QUALITY_CLAUSE } from "@/server/prompt-context";
 import { composePrompt, type QuoteMeta } from "@/server/studio";
 import { sniffImage } from "@/server/storage";
 import {
@@ -31,8 +34,10 @@ import {
 
 import { addMember, makeOrg, makeUser, principal, rejection } from "./_helpers";
 
-// A 1x1 PNG, a JPEG header, and things that must be refused.
-const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+// A real 400x400 PNG (the size rules refuse tiny images), a JPEG header, and things that must be refused.
+let PNG: Buffer;
+const solid = (width: number, height: number) =>
+  sharp({ create: { width, height, channels: 3, background: "#c8321e" } }).png().toBuffer();
 const file = (bytes: Uint8Array | string, name = "x.png", type = "image/png") => new File([bytes as BlobPart], name, { type });
 
 describe("templates and characters", () => {
@@ -40,6 +45,7 @@ describe("templates and characters", () => {
   const admin = principal({ role: "SUPER_ADMIN", organizationId: null, userId: "admin-user", mfa: true });
 
   before(async () => {
+    PNG = await solid(400, 400);
     dir = await mkdtemp(path.join(os.tmpdir(), "tari-store-"));
     process.env.STORAGE_DIR = path.relative(process.cwd(), dir);
     resetEnvCache();
@@ -61,6 +67,18 @@ describe("templates and characters", () => {
     assert.equal(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]))?.mimeType, "image/jpeg");
     assert.equal(sniffImage(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>")), null);
     assert.equal(sniffImage(Buffer.from("<html>not an image</html>")), null);
+  });
+
+  it("refuses pictures that are too small or too large, with a clear reason", async () => {
+    const { p } = await agency();
+    const c = await createCharacter(p, characterSchema.parse({ name: "Sized", description: "Checks the size rules." }));
+    const tiny = await rejection(async () => addCharacterImages(p, c.id, [file(await solid(120, 400))]));
+    assert.ok(tiny instanceof ApiError);
+    assert.match(tiny.message, /too small/i);
+    const huge = await rejection(async () => addCharacterImages(p, c.id, [file(await solid(4200, 400))]));
+    assert.ok(huge instanceof ApiError);
+    assert.match(huge.message, /too large/i);
+    assert.equal((await addCharacterImages(p, c.id, [file(await solid(300, 300))])).length, 1, "exactly the minimum is fine");
   });
 
   describe("templates", () => {
@@ -117,7 +135,7 @@ describe("templates and characters", () => {
       assert.equal(await templateContext(t.id), null, "drafts add nothing");
       await updateTemplate(admin, t.id, { status: "PUBLISHED" });
       const meta = { mode: "image", prompt: "A smiling shopkeeper", templateId: t.id, characterIds: [], aspectRatio: "1:1", seconds: null, parentAssetId: null } as unknown as QuoteMeta;
-      assert.equal(await composePrompt(org.id, meta), "Golden hour, candid, warm tones. A smiling shopkeeper");
+      assert.equal(await composePrompt(org.id, meta), `Golden hour, candid, warm tones. A smiling shopkeeper. ${QUALITY_CLAUSE}`);
       const long = { ...meta, prompt: "x".repeat(1990) } as QuoteMeta;
       const composed = await composePrompt(org.id, long);
       assert.ok(composed.length <= 2000);
@@ -161,11 +179,11 @@ describe("templates and characters", () => {
       assert.equal(await db.campaignCharacter.count({ where: { campaignId: campaign.id } }), 1);
 
       const meta = { mode: "image", prompt: "She sells tomatoes", characterIds: [c.id], aspectRatio: "1:1", seconds: null, parentAssetId: null } as unknown as QuoteMeta;
-      assert.equal(await composePrompt(a.org.id, meta), "Character Mama Wanjiru: A warm woman with a yellow headwrap. She sells tomatoes");
+      assert.equal(await composePrompt(a.org.id, meta), `Character Mama Wanjiru: A warm woman with a yellow headwrap. She sells tomatoes. ${QUALITY_CLAUSE}`);
 
       // Another agency's character id adds nothing.
       const other = await agency();
-      assert.equal(await composePrompt(other.org.id, meta), "She sells tomatoes");
+      assert.equal(await composePrompt(other.org.id, meta), `She sells tomatoes. ${QUALITY_CLAUSE}`);
       const err = await rejection(() => setCampaignCharacter(other.p, campaign.id, c.id, true));
       assert.ok(err instanceof ApiError);
 

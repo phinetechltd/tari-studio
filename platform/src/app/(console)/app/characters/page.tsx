@@ -2,21 +2,23 @@ import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { Pagination } from "@/components/pagination";
 import { EmptyState, PageHeader } from "@/components/ui";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
-import { listCharacters } from "@/server/characters";
+import { listCharactersPage } from "@/server/characters";
 
 export const metadata: Metadata = { title: "Characters" };
 export const dynamic = "force-dynamic";
 
 /** The recurring faces of an agency's campaigns: mascots, models, personas. */
-export default async function CharactersPage({ searchParams }: { searchParams: Promise<{ archived?: string }> }) {
+export default async function CharactersPage({ searchParams }: { searchParams: Promise<{ archived?: string; page?: string }> }) {
   const { principal, organizationId } = await requirePermission("character:read");
-  const { archived } = await searchParams;
+  const { archived, page } = await searchParams;
   const showArchived = archived === "1";
-  const all = await listCharacters(organizationId, { includeArchived: true });
-  const characters = all.filter((c) => c.archived === showArchived);
+  const listing = await listCharactersPage(organizationId, showArchived, pageRequest(page, 30));
+  const characters = listing.items;
   const canWrite = can(principal, "character:write");
 
   return (
@@ -72,6 +74,7 @@ export default async function CharactersPage({ searchParams }: { searchParams: P
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/characters" params={{ archived }} noun={["character", "characters"]} />
     </>
   );
 }

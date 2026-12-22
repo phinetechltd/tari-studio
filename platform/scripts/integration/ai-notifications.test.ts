@@ -38,8 +38,22 @@ async function tenant(plan = "TRIAL") {
   const org = await makeOrg({ plan });
   const { user } = await makeUser();
   await addMember(user.id, org.id, "OWNER");
-  const owner: Principal & { organizationId: string } = { userId: user.id, organizationId: org.id, role: "OWNER", extraPermissions: [], enabledModules: new Set(["AI_CONTENT", "SOCIAL_PUBLISHING"]), mfa: true };
+  const owner: Principal & { organizationId: string } = { userId: user.id, organizationId: org.id, role: "OWNER", extraPermissions: [], enabledModules: new Set(["AI_CONTENT", "SOCIAL_PUBLISHING", "PRODUCTS"]), mfa: true };
   return { orgId: org.id, userId: user.id, owner };
+}
+
+/** The catalogue as the migrations leave it (other suites rely on these defaults). */
+async function restoreCatalogue() {
+  const set = (key: string, data: { enabled: boolean; defaultFor: string[]; creditsPerStep?: null; creditsPerImage?: null }) => db.aiModel.updateMany({ where: { key }, data });
+  await set("kling-3.0", { enabled: false, defaultFor: [], creditsPerStep: null });
+  await set("hailuo-2.3", { enabled: false, defaultFor: [], creditsPerStep: null });
+  await set("seedance-2.5", { enabled: true, defaultFor: ["video", "animate", "extend", "reference", "edit"], creditsPerStep: null });
+  await set("soul-2", { enabled: true, defaultFor: ["image"], creditsPerImage: null });
+  await set("ak1", { enabled: true, defaultFor: [], creditsPerStep: null });
+  await set("ak2", { enabled: true, defaultFor: [], creditsPerStep: null });
+  await set("ideogram-4", { enabled: true, defaultFor: [], creditsPerImage: null });
+  await set("qwen-image-3", { enabled: true, defaultFor: ["image-edit"], creditsPerImage: null });
+  forgetModelCache();
 }
 
 const image = (orgId: string, userId: string, modelKey?: string) =>
@@ -59,16 +73,15 @@ describe("AI models, provider credits and notifications", () => {
     adminId = user.id;
     admin = { userId: user.id, organizationId: null, role: "SUPER_ADMIN", extraPermissions: [], enabledModules: new Set(), mfa: true };
     // This suite owns these platform-wide rows while it runs; earlier runs may have left them.
+    await restoreCatalogue();
     await db.platformSetting.deleteMany({ where: { key: { in: ["aiBudget", "notificationPolicy"] } } });
     await db.alertMark.deleteMany({ where: { OR: [{ key: { startsWith: "ai-low:" } }, { key: { startsWith: "ai-budget:" } }, { key: { startsWith: "ai-out:" } }] } });
     forgetNotificationPolicy();
   });
 
   after(async () => {
-    // Put the catalogue and settings back the way the migration left them, for the other suites.
-    await db.aiModel.update({ where: { key: "kling-3.0" }, data: { enabled: false, defaultFor: [], creditsPerStep: null } });
-    await db.aiModel.update({ where: { key: "seedance-2.5" }, data: { enabled: true, defaultFor: ["video", "animate", "extend"], creditsPerStep: null } });
-    await db.aiModel.update({ where: { key: "soul-2" }, data: { enabled: true, defaultFor: ["image"], creditsPerImage: null } });
+    // Put the catalogue and settings back the way the migrations left them, for the other suites.
+    await restoreCatalogue();
     await db.platformSetting.deleteMany({ where: { key: { in: ["aiBudget", "notificationPolicy"] } } });
     forgetModelCache();
     forgetNotificationPolicy();
@@ -81,6 +94,10 @@ describe("AI models, provider credits and notifications", () => {
     assert.deepEqual(parseEstimate({ credits: "1.500", usd: "0.094" }), { milliCredits: 1500, usdMicros: 94_000 });
     assert.deepEqual(parseEstimate({ credits: 2 }), { milliCredits: 2000, usdMicros: null });
     assert.equal(parseEstimate({ error: "nope" }), null);
+    // Higgsfield now answers in dollars only: converted at the given credits-per-dollar rate.
+    assert.deepEqual(parseEstimate({ usd: "0.094" }, 16), { milliCredits: 1504, usdMicros: 94_000 });
+    assert.deepEqual(parseEstimate({ usd: "0.5" }, 10), { milliCredits: 5000, usdMicros: 500_000 });
+    assert.equal(parseEstimate({ usd: "" }), null);
   });
 
   it("offers enabled models only, the mode's default first, and refuses a disabled one", async () => {
@@ -119,9 +136,9 @@ describe("AI models, provider credits and notifications", () => {
     await saveModel(admin, "kling-3.0", { defaultFor: ["video"] });
     assert.equal((await resolveModel("video")).key, "kling-3.0");
     const seedance = await db.aiModel.findUniqueOrThrow({ where: { key: "seedance-2.5" } });
-    assert.deepEqual(seedance.defaultFor.sort(), ["animate", "extend"]);
+    assert.deepEqual(seedance.defaultFor.sort(), ["animate", "edit", "extend", "reference"]);
 
-    // Seedance is the only model that extends clips, so it cannot be switched off.
+    // Seedance is the only model that changes and extends clips (AK1 and AK2 run on Wan), so it cannot be switched off.
     const last = await rejection(() => saveModel(admin, "seedance-2.5", { enabled: false }));
     assert.equal((last as ApiError).code, "LAST_MODEL");
 

@@ -8,6 +8,7 @@ import { Badge, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
+import { modelLabelFor } from "@/server/ai-models";
 import { assetView } from "@/server/generation";
 
 export const dynamic = "force-dynamic";
@@ -34,7 +35,10 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
   });
   if (!row) notFound();
   const a = assetView(row);
-  const me = await db.user.findUnique({ where: { id: principal.userId }, select: { isPlatformAdmin: true } });
+  const [me, modelLabel] = await Promise.all([
+    db.user.findUnique({ where: { id: principal.userId }, select: { isPlatformAdmin: true } }),
+    modelLabelFor(row.modelKey, row.model),
+  ]);
 
   return (
     <>
@@ -135,8 +139,15 @@ export default async function AssetPage({ params }: { params: Promise<{ id: stri
           )}
           <div>
             <dt className="text-muted">Model</dt>
-            <dd className="break-all text-xs text-muted">{row.model}</dd>
+            <dd>{modelLabel}</dd>
           </div>
+          {/* The provider engine behind a model (AK1 and AK2 included) is for platform admins only. */}
+          {me?.isPlatformAdmin ? (
+            <div>
+              <dt className="text-muted">Engine (platform admins only)</dt>
+              <dd className="break-all text-xs text-muted">{row.model}</dd>
+            </div>
+          ) : null}
         </dl>
         {me?.isPlatformAdmin && a.status === "READY" && !row.archivedAt ? (
           <ShowcaseToggle assetId={row.id} initial={row.showcase} initialTitle={row.showcaseTitle} />

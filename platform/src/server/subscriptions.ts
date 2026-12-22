@@ -6,16 +6,18 @@ import { ApiError } from "@/lib/api";
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { canonicalPhone, normaliseEmail } from "@/lib/identity";
-import { formatKES } from "@/lib/money";
-import { mpesaAvailable, paystackAvailable } from "@/lib/payments";
+import { formatMoney } from "@/lib/money";
+import { mpesaAvailable, paystackAvailable, usdCheckoutAvailable } from "@/lib/payments";
 import {
   isPaidPlan,
   packByKey,
+  packPriceCents,
   planPriceCents,
   PLAN_META,
   type BillingCycle,
   type BillingPlanKey,
   type PaidPlanKey,
+  type PayCurrency,
   type Pricing,
 } from "@/lib/pricing";
 import { hit } from "@/lib/ratelimit";
@@ -103,8 +105,8 @@ export async function getSubscription(organizationId: string): Promise<Subscript
   return subscriptionView(await db.subscription.findUnique({ where: { organizationId } }));
 }
 
-export function paymentMethods(): { paystack: boolean; mpesa: boolean } {
-  return { paystack: paystackAvailable(), mpesa: mpesaAvailable() };
+export function paymentMethods(): { paystack: boolean; mpesa: boolean; usd: boolean } {
+  return { paystack: paystackAvailable(), mpesa: mpesaAvailable(), usd: usdCheckoutAvailable() };
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +116,17 @@ export interface PayInput {
   method: PaymentMethod;
   phone?: string;
   email?: string;
+  /** KES (default) or USD. USD is card through Paystack only, once it is switched on. */
+  currency?: PayCurrency;
+}
+
+function payCurrency(input: PayInput): PayCurrency {
+  const currency = input.currency ?? "KES";
+  if (currency === "USD") {
+    if (input.method !== "PAYSTACK") throw new ApiError(422, "VALIDATION_FAILED", "US dollar payments are by card through Paystack. Choose Paystack, or pay in shillings.");
+    if (!usdCheckoutAvailable()) throw new ApiError(409, "METHOD_UNAVAILABLE", "Card payments in US dollars are not switched on yet. Pay in Kenyan shillings; international cards work too.");
+  }
+  return currency;
 }
 
 export type PayResult =
@@ -139,7 +152,7 @@ async function guard(organizationId: string, method: PaymentMethod) {
     throw new ApiError(409, "METHOD_UNAVAILABLE", "Card and Paystack payments are not set up yet. Pay with M-Pesa.");
   }
   if (method === "MPESA" && !mpesaAvailable()) {
-    throw new ApiError(409, "METHOD_UNAVAILABLE", "M-Pesa payments are not set up yet. Pay with Paystack.");
+    throw new ApiError(409, "METHOD_UNAVAILABLE", "The M-Pesa phone prompt is off. Choose Paystack: you can pay by M-Pesa, card or Apple Pay there.");
   }
   const rate = await hit(`billing:${method}:${organizationId}`, { limit: method === "MPESA" ? 6 : 20, windowSec: 15 * 60 });
   if (!rate.allowed) {
@@ -151,6 +164,7 @@ interface Purchase {
   organizationId: string;
   userId: string;
   amountCents: number;
+  currency: PayCurrency;
   credits: number;
   purpose: "CREDITS" | "SUBSCRIPTION";
   planKey?: PaidPlanKey;
@@ -169,6 +183,7 @@ async function pay(p: Purchase, input: PayInput): Promise<PayResult> {
     planKey: p.planKey ?? null,
     billingCycle: p.cycle ?? null,
     amountCents: p.amountCents,
+    currency: p.currency,
     createdById: p.userId,
     request: p.request,
   };
@@ -198,12 +213,15 @@ export async function payForPlan(
   if (!isPaidPlan(planKey)) throw new ApiError(422, "VALIDATION_FAILED", "Choose Basic, Pro or Max.");
   const [pricing, existing] = await Promise.all([getPricing(), db.subscription.findUnique({ where: { organizationId: ctx.organizationId } })]);
   const plan = PLAN_META[planKey];
-  // Renewing the same plan keeps the price it was bought at; a new plan or billing period takes today's list.
-  const keeps = existing && existing.status !== "EXPIRED" && existing.plan === planKey && existing.cycle === cycle && existing.priceCents > 0;
+  const currency = payCurrency(input);
+  // Renewing the same plan keeps the price it was bought at; a new plan, period or currency takes today's list.
+  const keeps =
+    existing && existing.status !== "EXPIRED" && existing.plan === planKey && existing.cycle === cycle && existing.currency === currency && existing.priceCents > 0;
   return pay(
     {
       ...ctx,
-      amountCents: keeps ? existing.priceCents : planPriceCents(pricing, planKey, cycle),
+      amountCents: keeps ? existing.priceCents : planPriceCents(pricing, planKey, cycle, currency),
+      currency,
       credits: keeps ? existing.creditsPerMonth : pricing.plans[planKey].creditsPerMonth,
       purpose: "SUBSCRIPTION",
       planKey,
@@ -219,7 +237,8 @@ export async function payForCredits(ctx: { organizationId: string; userId: strin
   const pricing = await getPricing();
   const pack = packByKey(pricing, packKey);
   if (!pack) throw new ApiError(422, "VALIDATION_FAILED", `Choose one of the packs: ${pricing.packs.map((p) => p.credits).join(", ")} credits.`);
-  return pay({ ...ctx, amountCents: pack.cents, credits: pack.credits, purpose: "CREDITS", description: `${pack.credits} credits` }, input);
+  const currency = payCurrency(input);
+  return pay({ ...ctx, amountCents: packPriceCents(pack, currency), currency, credits: pack.credits, purpose: "CREDITS", description: `${pack.credits} credits` }, input);
 }
 
 /** Turns renewal off (the plan runs to the end of the period) or back on (needs a saved card). */
@@ -249,7 +268,7 @@ export async function setAutoRenew(ctx: { organizationId: string; userId: string
 // The worker's sweep
 
 /** Billing notices go to the owners and lead to Billing. Never fails the sweep. */
-async function notifyOwners(organizationId: string, event: "plan.ended" | "plan.ending" | "billing.renewal_failed", title: string, body: string) {
+async function notifyOwners(organizationId: string, event: "plan.ended" | "plan.ending" | "plan.renewing" | "billing.renewal_failed", title: string, body: string) {
   await notify({ event, organizationId, title, body, href: "/billing" }).catch((error) => console.error("[billing] notification failed", error));
 }
 
@@ -262,7 +281,7 @@ function termsOf(sub: Subscription, pricing: Pricing): { priceCents: number; cre
   const key = sub.plan as PaidPlanKey;
   const cycle: BillingCycle = sub.cycle === "ANNUAL" ? "ANNUAL" : "MONTHLY";
   return {
-    priceCents: sub.priceCents > 0 ? sub.priceCents : planPriceCents(pricing, key, cycle),
+    priceCents: sub.priceCents > 0 ? sub.priceCents : planPriceCents(pricing, key, cycle, sub.currency === "USD" ? "USD" : "KES"),
     creditsPerMonth: sub.creditsPerMonth > 0 ? sub.creditsPerMonth : pricing.plans[key].creditsPerMonth,
   };
 }
@@ -311,7 +330,7 @@ export async function expire(sub: Subscription, reason: string) {
   });
   await audit({ organizationId: sub.organizationId, action: "SUBSCRIPTION_EXPIRED", entity: "Subscription", entityId: sub.id, changes: { plan: sub.plan, reason } });
   const name = isPaidPlan(sub.plan) ? PLAN_META[sub.plan].name : sub.plan;
-  await notifyOwners(sub.organizationId, "plan.ended", `Your ${name} plan has ended`, `${reason} Your credits stay in your wallet. Choose a plan to get monthly credits again.`);
+  await notifyOwners(sub.organizationId, "plan.ended", `Your ${name} plan has ended`, `${reason} Your credits stay in your balance. Choose a plan to get monthly credits again.`);
 }
 
 async function renew(sub: Subscription): Promise<"renewed" | "failed" | "pending"> {
@@ -327,6 +346,7 @@ async function renew(sub: Subscription): Promise<"renewed" | "failed" | "pending
     billingCycle: cycle,
     credits: terms.creditsPerMonth,
     amountCents: terms.priceCents,
+    currency: sub.currency,
     email: sub.billingEmail,
     authorizationCode: code,
   });
@@ -418,8 +438,45 @@ export async function remindEndingPlans(now = new Date()): Promise<number> {
       "plan.ending",
       `Your ${plan?.name ?? sub.plan} plan ends on ${day}`,
       terms
-        ? `Renew for ${formatKES(terms.priceCents)} to keep getting ${terms.creditsPerMonth.toLocaleString("en-KE")} credits a month.`
+        ? `Renew for ${formatMoney(terms.priceCents, sub.currency)} to keep getting ${terms.creditsPerMonth.toLocaleString("en-KE")} credits a month.`
         : "Renew from Billing to keep your monthly credits.",
+    );
+    sent += 1;
+  }
+  return sent;
+}
+
+/** The renewal notice for yearly plans (Terms of Service, "Plans and automatic renewal"). */
+const ANNUAL_NOTICE_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * Emails owners of yearly plans that renew themselves, seven days before the
+ * card is charged, with the date, the amount and how to switch renewal off.
+ * Once per period: the mark names the period end.
+ */
+export async function remindAnnualRenewals(now = new Date()): Promise<number> {
+  const renewing = await db.subscription.findMany({
+    where: {
+      status: "ACTIVE",
+      autoRenew: true,
+      cycle: "ANNUAL",
+      currentPeriodEnd: { gt: now, lte: new Date(now.getTime() + ANNUAL_NOTICE_MS) },
+    },
+    take: 100,
+  });
+  let sent = 0;
+  const pricing = renewing.length ? await getPricing() : null;
+  for (const sub of renewing) {
+    if (!(await claimAlert(`plan-renewing:${sub.id}:${sub.currentPeriodEnd.toISOString()}`))) continue;
+    const plan = isPaidPlan(sub.plan) ? PLAN_META[sub.plan] : null;
+    const terms = pricing && plan ? termsOf(sub, pricing) : null;
+    const day = sub.currentPeriodEnd.toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Nairobi" });
+    const amount = terms ? formatMoney(terms.priceCents, sub.currency) : "the plan price";
+    await notifyOwners(
+      sub.organizationId,
+      "plan.renewing",
+      `Your ${plan?.name ?? sub.plan} yearly plan renews on ${day}`,
+      `On ${day} we will charge ${amount} to ${sub.cardLabel ?? "your saved card"} for another year. To stop it, switch automatic renewal off on the Billing page before then. If you forget, you can ask for a full refund within 7 days of the renewal as long as you have not used the new year's credits (see the refund policy).`,
     );
     sent += 1;
   }
@@ -429,7 +486,7 @@ export async function remindEndingPlans(now = new Date()): Promise<number> {
 export async function runBillingSweep(now = new Date()) {
   const granted = await grantDueCredits(now);
   const renewals = await renewDuePlans(now);
-  const reminded = await remindEndingPlans(now);
+  const reminded = (await remindEndingPlans(now)) + (await remindAnnualRenewals(now));
   const reconciled = await reconcileCheckouts();
   return { granted, ...renewals, reminded, reconciled };
 }

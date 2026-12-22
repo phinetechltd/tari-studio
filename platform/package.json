@@ -19,6 +19,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --tsconfig scripts/tsconfig.json prisma/seed.ts",
+    "admin:create": "tsx --tsconfig scripts/tsconfig.json scripts/create-admin.ts",
     "db:reset": "prisma migrate reset --force",
     "db:studio": "prisma studio",
     "test:unit": "tsx --tsconfig scripts/tsconfig.json --test \"src/**/*.test.ts\"",
@@ -29,14 +30,20 @@
     "test:links": "node scripts/check-links.mjs",
     "crawl": "node scripts/crawl.mjs",
     "check:providers": "tsx --tsconfig scripts/tsconfig.json scripts/check-providers.ts",
-    "verify": "npm run typecheck && npm run test:unit && npm run test:encoding && npm run test:brand && npm run test:permissions && npm run test:links && npm run test:integration"
+    "verify": "npm run typecheck && npm run test:unit && npm run test:encoding && npm run test:brand && npm run test:permissions && npm run test:links && npm run test:integration",
+    "blog:seed": "tsx --tsconfig scripts/tsconfig.json scripts/seed-blog-posts.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.128.0",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
     "@higgsfield/client": "^0.2.6",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.2.1",
     "bcryptjs": "^2.4.3",
     "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
     "framer-motion": "^13.4.3",
     "gsap": "3.12",
     "jose": "^5.9.6",
@@ -48,9 +55,13 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "server-only": "^0.0.1",
+    "sharp": "^0.35.4",
     "tailwind-merge": "^2.6.1",
     "three": "^0.170.0",
-    "zod": "^3.24.1"
+    "unpdf": "^3.1.0",
+    "web-push": "^3.6.7",
+    "zod": "^3.24.1",
+    "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
@@ -62,6 +73,7 @@
     "@types/react": "^19.0.7",
     "@types/react-dom": "^19.0.3",
     "@types/three": "^0.170.0",
+    "@types/web-push": "^3.6.4",
     "autoprefixer": "^10.4.20",
     "embedded-postgres": "17.10.0-beta.17",
     "pg": "^8.23.0",

@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { slugify } from "@/lib/identity";
 import { nextNumber as nextDocumentNumber } from "@/lib/numbering";
+import { paged, type PageRequest } from "@/lib/pagination";
 import { toWhatsAppId } from "@/lib/phone";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf, scope } from "@/lib/tenant";
@@ -77,21 +78,31 @@ export async function createCampaign(
   return campaign;
 }
 
-export async function listCampaigns(principal: Principal, filters: { brandId?: string; status?: string } = {}) {
-  const campaigns = await db.campaign.findMany({
-    where: {
-      ...scope(principal),
-      ...(filters.brandId ? { brandId: filters.brandId } : {}),
-      ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
-    },
-    orderBy: { createdAt: "desc" },
-    include: {
-      brand: { select: { name: true } },
-      links: { select: { clickCount: true } },
-      _count: { select: { links: true, posts: true, contacts: true } },
-    },
-  });
+type CampaignFilters = { brandId?: string; status?: string };
+
+function campaignWhere(principal: Principal, filters: CampaignFilters) {
+  return {
+    ...scope(principal),
+    ...(filters.brandId ? { brandId: filters.brandId } : {}),
+    ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
+  };
+}
+
+const CAMPAIGN_LIST_INCLUDE = {
+  brand: { select: { name: true } },
+  links: { select: { clickCount: true } },
+  _count: { select: { links: true, posts: true, contacts: true } },
+} as const;
+
+export async function listCampaigns(principal: Principal, filters: CampaignFilters = {}, page?: { skip: number; take: number }) {
+  const campaigns = await db.campaign.findMany({ where: campaignWhere(principal, filters), orderBy: { createdAt: "desc" }, include: CAMPAIGN_LIST_INCLUDE, ...(page ? { skip: page.skip, take: page.take } : {}) });
   return campaigns.map(({ links, ...c }) => ({ ...c, clicks: links.reduce((sum, l) => sum + l.clickCount, 0) }));
+}
+
+/** One page of campaigns for the Campaigns screen. */
+export async function listCampaignsPage(principal: Principal, filters: CampaignFilters, req: PageRequest) {
+  const [items, total] = await Promise.all([listCampaigns(principal, filters, req), db.campaign.count({ where: campaignWhere(principal, filters) })]);
+  return paged(items, total, req);
 }
 
 async function ownedCampaign(principal: Principal, id: string) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { friendlyStatus } from "@/lib/friendly-errors";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 
@@ -45,7 +46,7 @@ export async function callApi<T = unknown>(
     });
     const json = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
     if (json && typeof json.ok === "boolean") return { ...json, status: res.status };
-    return { ok: false, status: res.status, error: { code: "BAD_RESPONSE", message: "The server sent an unexpected response." } };
+    return { ok: false, status: res.status, error: { code: "BAD_RESPONSE", message: friendlyStatus(res.status) } };
   } catch {
     return { ok: false, status: 0, error: { code: "NETWORK", message: "Could not reach the server. Check your connection and try again." } };
   }
@@ -90,7 +91,7 @@ export function JsonForm<T = unknown>(props: {
     setPending(false);
 
     if (!res.ok) {
-      setError(res.error?.message ?? "Something went wrong.");
+      setError(res.error?.message ?? friendlyStatus(res.status));
       return;
     }
     if (props.successMessage) setDone(props.successMessage);

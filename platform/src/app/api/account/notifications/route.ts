@@ -11,7 +11,7 @@ export const PUT = handler({ authOnly: true, allowPlatform: true }, async ({ pri
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the preferences as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   await savePreferences(principal.userId, (body as { items?: unknown } | null)?.items);
   return preferencesFor(principal.userId, principal.organizationId);

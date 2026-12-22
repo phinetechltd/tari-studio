@@ -48,8 +48,13 @@ export type Permission =
   | "audit:read"
   | "brand:read"
   | "brand:write"
-  | "catalogue:read"
-  | "catalogue:write"
+  // Blog (core: every organisation may keep one; the public site shows the operator's)
+  | "blog:read"
+  | "blog:write"
+  // Products (module PRODUCTS)
+  | "product:read"
+  | "product:write"
+  | "product:stock"
   // Content Studio
   | "content:read"
   | "content:write"
@@ -77,6 +82,7 @@ export type Permission =
   | "token:buy"
   // Templates published by platform admins, and characters each agency keeps
   | "template:read"
+  | "template:write"
   | "character:read"
   | "character:write"
   // WhatsApp inbox and automations
@@ -85,7 +91,12 @@ export type Permission =
   | "automation:write"
   // Leads
   | "lead:read"
-  | "lead:write";
+  | "lead:write"
+  // Autopilot
+  | "autopilot:read"
+  | "autopilot:write"
+  // The in-app assistant (what it can do on a person's behalf is still limited by their own permissions)
+  | "assistant:use";
 
 /**
  * Which module owns each permission. Permissions absent from this map belong to
@@ -113,6 +124,7 @@ export const PERMISSION_MODULE: Partial<Record<Permission, ModuleKey>> = {
   "order:write": "AI_CONTENT",
   "token:buy": "AI_CONTENT",
   "template:read": "AI_CONTENT",
+  "template:write": "AI_CONTENT",
   "character:read": "AI_CONTENT",
   "character:write": "AI_CONTENT",
 
@@ -122,6 +134,13 @@ export const PERMISSION_MODULE: Partial<Record<Permission, ModuleKey>> = {
 
   "lead:read": "LEADS_CRM",
   "lead:write": "LEADS_CRM",
+
+  "product:read": "PRODUCTS",
+  "product:write": "PRODUCTS",
+  "product:stock": "PRODUCTS",
+
+  "autopilot:read": "AUTOPILOT",
+  "autopilot:write": "AUTOPILOT",
 };
 
 /**
@@ -134,7 +153,8 @@ export const MFA_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   "member:write",
 ]);
 
-const READ_BASICS: Permission[] = ["org:read", "brand:read", "catalogue:read"];
+// The blog is written by platform admins only (src/server/blog.ts), so no organisation role has blog:*.
+const READ_BASICS: Permission[] = ["org:read", "brand:read", "product:read"];
 
 const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   SUPER_ADMIN: ["platform:manage"], // expanded to everything below
@@ -146,7 +166,11 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "member:write",
     "audit:read",
     "brand:write",
-    "catalogue:write",
+    "product:write",
+    "product:stock",
+    "autopilot:read",
+    "autopilot:write",
+    "assistant:use",
     "content:read",
     "task:write",
     "content:approve",
@@ -163,6 +187,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "order:read",
     "order:write",
     "template:read",
+    "template:write",
     "character:read",
     "character:write",
     "token:buy",
@@ -177,7 +202,11 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     ...READ_BASICS,
     "member:read",
     "brand:write",
-    "catalogue:write",
+    "product:write",
+    "product:stock",
+    "autopilot:read",
+    "autopilot:write",
+    "assistant:use",
     "content:read",
     "task:write",
     "channel:read",
@@ -192,6 +221,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "order:read",
     "order:write",
     "template:read",
+    "template:write",
     "character:read",
     "character:write",
     "token:buy",
@@ -215,14 +245,19 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "report:read",
     "inbox:read",
     "lead:read",
+    "autopilot:read",
   ],
 
   // The narrowest principal, and possibly a freelancer working for several
   // agencies. Sees only tasks assigned to them (`isSelfScoped`).
-  DESIGNER: ["brand:read", "catalogue:read", "task:work"],
+  DESIGNER: ["brand:read", "product:read", "task:work"],
 
   MARKETER: [
     ...READ_BASICS,
+    "product:write",
+    "autopilot:read",
+    "autopilot:write",
+    "assistant:use",
     "content:read",
     "task:write",
     "post:read",
@@ -233,6 +268,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "ai:generate",
     "order:read",
     "template:read",
+    "template:write",
     "character:read",
     "character:write",
     "inbox:read",
@@ -254,6 +290,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "character:read",
     "inbox:read",
     "lead:read",
+    "autopilot:read",
   ],
 };
 
@@ -275,9 +312,21 @@ export interface Principal {
   enabledModules: ReadonlySet<string>;
   /** Whether this user has completed TOTP enrolment. */
   mfa: boolean;
+  /**
+   * How this principal was authenticated. A session is a signed-in person in
+   * the console; an API key is a program (or an AI tool) acting as that person
+   * (src/lib/api-keys.ts). Absent means session.
+   */
+  via?: "session" | "api_key";
+  /**
+   * When set, only these permissions are usable, whatever the role carries: a
+   * read-only API key narrows its owner's role to reads. Never widens anything.
+   */
+  allowedPermissions?: ReadonlySet<Permission>;
 }
 
 export function can(principal: Principal, permission: Permission): boolean {
+  if (principal.allowedPermissions && !principal.allowedPermissions.has(permission)) return false;
   if (principal.role === "SUPER_ADMIN") return true;
 
   const granted =
@@ -289,13 +338,14 @@ export function can(principal: Principal, permission: Permission): boolean {
   return owner ? principal.enabledModules.has(owner) : true;
 }
 
-export type DenialReason = "role" | "module" | "mfa" | null;
+export type DenialReason = "role" | "module" | "mfa" | "scope" | null;
 
 /**
  * Why a permission is denied, so the API can answer 402 (buy the module),
  * 403 (your role) or 403 MFA_REQUIRED (enrol first) rather than one vague 403.
  */
 export function denialReason(principal: Principal, permission: Permission): DenialReason {
+  if (principal.allowedPermissions && !principal.allowedPermissions.has(permission)) return "scope";
   if (principal.role === "SUPER_ADMIN") return null;
 
   const granted =

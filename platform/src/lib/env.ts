@@ -52,6 +52,12 @@ const schema = z.object({
   AI_MODEL: z.string().optional(),
   /** Model for quick, simple tasks: one-line copy, classification (default claude-haiku-4-5). */
   AI_CHEAP_MODEL: z.string().optional(),
+  /** NVIDIA chat model for the assistant's standard tier and general text (default the code's Nano Omni). */
+  NVIDIA_MODEL: z.string().optional(),
+  /** NVIDIA model for quick tasks and image understanding (default the code's Nano Omni). */
+  NVIDIA_QUICK_MODEL: z.string().optional(),
+  /** NVIDIA NIM endpoint override; a self-hosted NIM can point here. Default the hosted trial API. */
+  NVIDIA_BASE_URL: z.string().url().optional(),
   /** Seconds to wait before treating a provider as timed out and trying the next. */
   AI_TIMEOUT_SEC: z.coerce.number().int().positive().default(45),
   /** Meta app (Facebook Login, Pages, Instagram, WhatsApp Cloud API). Required when META_PROVIDER=graph. */
@@ -66,7 +72,7 @@ const schema = z.object({
   /** The string Meta echoes when you register the webhook URL; any long random value you choose. */
   META_WEBHOOK_VERIFY_TOKEN: z.string().optional(),
   /** M-Pesa STK push. "simulator" pretends, for development; production refuses it. */
-  PAYMENT_PROVIDER: z.enum(["simulator", "daraja"]).default("simulator"),
+  PAYMENT_PROVIDER: z.enum(["simulator", "daraja", "off"]).default("simulator"),
   MPESA_ENV: z.enum(["sandbox", "production"]).default("sandbox"),
   MPESA_CONSUMER_KEY: z.string().optional(),
   MPESA_CONSUMER_SECRET: z.string().optional(),
@@ -86,14 +92,65 @@ const schema = z.object({
   PAYSTACK_PROVIDER: z.enum(["simulator", "paystack", "off"]).default("simulator"),
   /** sk_live_… or sk_test_…; also the key that signs Paystack's webhooks */
   PAYSTACK_SECRET_KEY: z.string().optional(),
+  /** pk_live_… / pk_test_… — Paystack's public key, for card fields embedded in our pages */
+  PAYSTACK_PUBLIC_KEY: z.string().optional(),
+  /**
+   * Card payments in US dollars through Paystack. Leave "false" until Paystack has
+   * enabled USD on the account (international payments request, 18 Dec 2026):
+   * until then only shillings are charged and dollar prices are shown as a guide.
+   */
+  PAYSTACK_USD_ENABLED: z
+    .string()
+    .transform((v) => v === "1" || v.toLowerCase() === "true")
+    .default("false"),
   /** Image and video generation. "simulator" returns sample media; production refuses it. */
-  GENERATION_PROVIDER: z.enum(["simulator", "higgsfield"]).default("simulator"),
+  /**
+   * TikTok: Login Kit + Content Posting API (developers.tiktok.com) for posting,
+   * and optionally the TikTok API for Business (business-api.tiktok.com) for
+   * reading and answering comments. "simulator" pretends (production refuses it).
+   */
+  TIKTOK_PROVIDER: z.enum(["simulator", "live", "off"]).default("simulator"),
+  TIKTOK_CLIENT_KEY: z.string().optional(),
+  TIKTOK_CLIENT_SECRET: z.string().optional(),
+  TIKTOK_BUSINESS_APP_ID: z.string().optional(),
+  TIKTOK_BUSINESS_SECRET: z.string().optional(),
+  /** Pinterest API v5: an organisation's own pins and boards as template sources. */
+  PINTEREST_PROVIDER: z.enum(["simulator", "live", "off"]).default("simulator"),
+  PINTEREST_APP_ID: z.string().optional(),
+  PINTEREST_APP_SECRET: z.string().optional(),
+  /** "on" once Pinterest grants the app partner search (searching all of Pinterest, not just your own pins) */
+  PINTEREST_PARTNER_SEARCH: z.enum(["on", "off"]).default("off"),
+  /** Google Search Console "HTML tag" verification code (the content="…" value only) */
+  GOOGLE_SITE_VERIFICATION: z.string().max(200).optional(),
+  /** Bing Webmaster Tools verification code (msvalidate.01) */
+  BING_SITE_VERIFICATION: z.string().max(200).optional(),
+  /** The product's official social profiles, comma-separated URLs (search engines link them to the site) */
+  SEO_SOCIAL_PROFILES: z.string().max(2000).optional(),
+  /** Which service renders images and video: Higgsfield or BytePlus ModelArk (chosen by the platform admin) */
+  GENERATION_PROVIDER: z.enum(["simulator", "higgsfield", "byteplus"]).default("byteplus"),
   /** Higgsfield API credentials, "KEY_ID:KEY_SECRET" */
   HF_CREDENTIALS: z.string().optional(),
+  /** BytePlus ModelArk API key (ModelArk console → API keys), sent as a Bearer token */
+  BYTEPLUS_API_KEY: z.string().optional(),
+  /** ModelArk endpoint for the account's region */
+  BYTEPLUS_BASE_URL: z.string().url().default("https://ark.ap-southeast.bytepluses.com/api/v3"),
+  /** Model ids from ModelArk → Model list (or an endpoint id "ep-…") */
+  BYTEPLUS_IMAGE_MODEL: z.string().min(1).default("dola-seedream-5-5-261028"),
+  BYTEPLUS_VIDEO_MODEL: z.string().min(1).default("dreamina-seedance-2-5-260628"),
+  /**
+   * Optional: an IAM access key (ideally read-only billing) for BytePlus's billing OpenAPI, so the
+   * BytePlus balance and token packs stay in sync (src/server/byteplus-billing.ts). Not the ModelArk key.
+   */
+  BYTEPLUS_ACCESS_KEY_ID: z.string().optional(),
+  BYTEPLUS_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Ask Seedance for a soundtrack; only Seedance 1.5 and later accept it */
+  BYTEPLUS_VIDEO_AUDIO: z.enum(["on", "off"]).default("on"),
   /** Where downloaded generations are kept, relative to the app directory */
   STORAGE_DIR: z.string().default("storage"),
   /** The organisation that owns public orders from the landing page (the operator's own agency) */
   ORDERS_ORGANIZATION_SLUG: z.string().default("demo-agency"),
+  /** The organisation whose published posts appear on the public blog; defaults to the orders organisation */
+  BLOG_ORGANIZATION_SLUG: z.string().optional(),
   REQUIRE_TOTP: z
     .string()
     .transform((v) => v !== "0" && v !== "false" && v !== "")

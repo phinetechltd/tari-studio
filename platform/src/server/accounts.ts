@@ -148,7 +148,7 @@ export const registerSchema = z.object({
   name: z.string().trim().min(2, "Tell us your name").max(120),
   email: z.string().trim().max(254),
   password: z.string().min(1).max(200),
-  acceptTerms: z.literal(true, { errorMap: () => ({ message: "Please accept the privacy and cookie policies to continue" }) }),
+  acceptTerms: z.literal(true, { errorMap: () => ({ message: "Please confirm you are 18 or over and accept the terms to continue" }) }),
   /** Honeypot */
   website: z.string().max(0).optional(),
 });

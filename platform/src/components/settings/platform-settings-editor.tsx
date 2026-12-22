@@ -15,6 +15,8 @@ export interface SettingView {
   options?: Array<{ value: string; label: string }>;
   placeholder?: string;
   help?: string;
+  shownWhen?: { key: string; values: string[] };
+  subgroup?: string;
   source: "dashboard" | "env" | null;
   value: string | null;
   envValue: string | null;
@@ -39,6 +41,17 @@ function GroupForm({ group, settings }: { group: { id: string; name: string; sum
   const [remove, setRemove] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // The value a choice has on screen: what was just picked, else what is saved, else the .env's.
+  const current = (key: string): string => {
+    if (key in values && values[key]) return values[key]!;
+    const s = settings.find((x) => x.key === key);
+    // Nothing saved and nothing in the .env: the first option is the built-in default (BytePlus for generation).
+    return (s?.source === "dashboard" ? s.value : null) ?? s?.envValue ?? s?.options?.[0]?.value ?? "";
+  };
+  // Fields for another choice (the other platform's keys) stay saved but out of sight.
+  const visible = settings.filter((s) => !s.shownWhen || s.shownWhen.values.includes(current(s.shownWhen.key)));
+  const hidden = settings.filter((s) => !visible.includes(s));
 
   const save = async () => {
     const changes: Record<string, string | null> = {};
@@ -69,10 +82,15 @@ function GroupForm({ group, settings }: { group: { id: string; name: string; sum
         <span className="mt-0.5 block text-sm text-muted">{group.summary}</span>
       </summary>
       <div className="mt-4 grid gap-4 md:grid-cols-2">
-        {settings.map((s) => {
+        {visible.map((s, i) => {
           const id = `ps-${s.key}`;
+          const heading = s.subgroup && s.subgroup !== visible[i - 1]?.subgroup ? s.subgroup : null;
           return (
-            <div key={s.key}>
+            <div key={s.key} className="contents">
+              {heading ? (
+                <p className="border-t border-wash/[0.08] pt-4 text-sm font-semibold text-ink md:col-span-2">{heading}</p>
+              ) : null}
+            <div>
               <label htmlFor={id} className="label flex items-center gap-1.5">
                 {s.secret ? <KeyRound className="h-3.5 w-3.5 text-muted" aria-hidden /> : null}
                 {s.label}
@@ -123,9 +141,15 @@ function GroupForm({ group, settings }: { group: { id: string; name: string; sum
                 </label>
               ) : null}
             </div>
+            </div>
           );
         })}
       </div>
+      {hidden.length ? (
+        <p className="mt-3 text-xs text-muted">
+          Settings for {Array.from(new Set(hidden.map((s) => s.subgroup ?? s.label))).join(" and ")} are kept as saved; choose it above to see or change them.
+        </p>
+      ) : null}
       {note ? (
         <p role={note.ok ? "status" : "alert"} className={cn("mt-4 rounded-lg border px-3 py-2 text-sm", note.ok ? "border-success/40 bg-success/10 text-success" : "border-danger/40 bg-danger/10 text-danger")}>
           {note.text}

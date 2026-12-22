@@ -8,11 +8,13 @@ import type { Principal } from "@/lib/rbac";
 import { aiStatus } from "@/server/ai";
 import { resolveGateway, saveGateway } from "@/server/gateways";
 import { platformSettingsStatus, savePlatformSettings } from "@/server/platform-settings";
+import { getPricing } from "@/server/pricing-store";
+import { paymentMethods, payForCredits } from "@/server/subscriptions";
 
 import { makeOrg, makeUser, rejection } from "./_helpers";
 
 /** The settings this file writes; removed afterwards so other files see the pinned test env. */
-const TOUCHED = ["ANTHROPIC_API_KEY", "AI_MODEL", "META_APP_ID"];
+const TOUCHED = ["ANTHROPIC_API_KEY", "AI_MODEL", "META_APP_ID", "PAYMENT_PROVIDER", "PAYSTACK_PROVIDER"];
 
 describe("platform admin deployment settings", () => {
   let admin: Principal;
@@ -46,13 +48,14 @@ describe("platform admin deployment settings", () => {
     assert.ok(!JSON.stringify(status).includes(key), "the status never carries the key");
   });
 
-  it("lets an agency's own key win for that agency only", async () => {
+  it("refuses an agency's own AI key: platform-managed AI only", async () => {
     const org = await makeOrg();
-    await saveGateway(org.id, "ai", { provider: "anthropic", apiKey: "sk-ant-api03-agency-own-key-5555" });
-    const own = await resolveGateway(org.id, "ai");
-    assert.equal(own.apiKey, "sk-ant-api03-agency-own-key-5555");
-    const other = await makeOrg();
-    assert.equal((await resolveGateway(other.id, "ai")).apiKey, undefined, "another agency falls back to the deployment key");
+    const denied = await rejection(() => saveGateway(org.id, "ai", { provider: "anthropic", apiKey: "sk-ant-api03-agency-own-key-5555" }));
+    assert.match(String((denied as Error).message), /managed by .*PRODUCT_NAME|managed by the platform|managed by/);
+    // A row an older version stored is left in place but never honoured again:
+    // resolveGateway no longer knows the "ai" gateway, so nothing reads it.
+    const own = await db.setting.findFirst({ where: { organizationId: org.id, key: "gateway:ai" } });
+    assert.equal(own, null, "no new agency AI row may be written");
   });
 
   it("keeps a secret when the field is left blank, and falls back to the .env when it is removed", async () => {
@@ -65,6 +68,30 @@ describe("platform admin deployment settings", () => {
     assert.equal(env().ANTHROPIC_API_KEY || "", process.env.ANTHROPIC_API_KEY ?? "", "back to the .env value");
     assert.equal(await db.platformSetting.count({ where: { key: { in: ["ANTHROPIC_API_KEY", "AI_MODEL"] } } }), 0);
     assert.equal(aiStatus().chain[0]?.provider, "fixtures", "the test run's pinned provider is untouched");
+  });
+
+  it("lets an admin switch the M-Pesa prompt off: Paystack (which offers M-Pesa) stays, and both cannot be off", async () => {
+    try {
+      await savePlatformSettings(admin, { PAYMENT_PROVIDER: "off" });
+      await refreshPlatformConfig(true);
+      assert.deepEqual(paymentMethods(), { paystack: true, mpesa: false });
+
+      const org = await makeOrg();
+      const { user } = await makeUser();
+      const pack = (await getPricing()).packs[0]!;
+      const prompt = await rejection(() => payForCredits({ organizationId: org.id, userId: user.id }, pack.key, { method: "MPESA", phone: "0712345678" }));
+      assert.equal((prompt as { code?: string }).code, "METHOD_UNAVAILABLE");
+      assert.match((prompt as Error).message, /Paystack/);
+      const checkout = await payForCredits({ organizationId: org.id, userId: user.id }, pack.key, { method: "PAYSTACK", email: "owner@example.co.ke" });
+      assert.equal(checkout.kind, "checkout", "Paystack still takes the payment");
+
+      const both = await rejection(() => savePlatformSettings(admin, { PAYSTACK_PROVIDER: "off" }));
+      assert.match((both as Error).message, /cannot both be off/);
+    } finally {
+      await savePlatformSettings(admin, { PAYMENT_PROVIDER: null });
+      await refreshPlatformConfig(true);
+    }
+    assert.equal(paymentMethods().mpesa, true, "back on once the setting is removed");
   });
 
   it("refuses values the providers would not accept, and anything from a non-admin", async () => {

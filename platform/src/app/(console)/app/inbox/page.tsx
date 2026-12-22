@@ -10,7 +10,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
 import { isSimulated } from "@/server/meta";
-import { getConversation, listConversations, markConversationRead } from "@/server/whatsapp";
+import { countConversations, getConversation, listConversations, markConversationRead } from "@/server/whatsapp";
 
 export const metadata: Metadata = { title: "Inbox" };
 export const dynamic = "force-dynamic";
@@ -19,8 +19,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const { principal, organizationId } = await requirePermission("inbox:read");
   const { c } = await searchParams;
 
-  const [conversations, channels] = await Promise.all([
-    listConversations(principal, { status: "OPEN" }),
+  const [conversations, conversationTotal, channels] = await Promise.all([
+    listConversations(principal, { status: "OPEN" }, 50),
+    countConversations(principal, { status: "OPEN" }),
     db.socialChannel.findMany({
       where: { organizationId, platform: "WHATSAPP", status: { not: "DISCONNECTED" } },
       select: { id: true, name: true },
@@ -48,6 +49,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       <Suspense>
         <InboxApp
           initialConversations={conversations as unknown as ConversationRow[]}
+          initialTotal={conversationTotal}
           initialDetail={initialDetail}
           whatsappChannels={channels}
           simulator={isSimulated()}

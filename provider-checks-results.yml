@@ -1,0 +1,139 @@
+Found 29 matches for /AI \(|Fixtures only|Database|Meta|M-Pesa|Paystack|Email|SMS/:
+
+- generic [active] [ref=f10e1]:
+  - generic [ref=f10e2]:
+    - main [ref=f10e117]:
+      - generic [ref=f10e118]:
+        - region [ref=f10e137]:
+          - generic [ref=f10e141]:
+            - group [ref=f10e177]:
+              ...
+              - option "Live (Higgsfield)"
+              - option "Simulator (development only)"
+            - group [ref=f10e180]:
+              - 'generic "Meta: Facebook, Instagram, WhatsApp The Meta app behind Facebook Login, publishing and the WhatsApp webhook." [ref=f10e181] [cursor=pointer]':
+                - text: "Meta: Facebook, Instagram, WhatsApp"
+                - generic [ref=f10e182]: The Meta app behind Facebook Login, publishing and the WhatsApp webhook.
+              - option "Use the .env value" [selected]
+              - option "Live (Graph API)"
+              - option "Simulator (development only)"
+            - group [ref=f10e183]:
+              - generic "M-Pesa (Daraja) STK push for orders, plans and credit top-ups." [ref=f10e184] [cursor=pointer]:
+                - text: M-Pesa (Daraja)
+                - generic [ref=f10e185]: STK push for orders, plans and credit top-ups.
+              - option "Use the .env value" [selected]
+              - option "Live (Daraja)"
+
+----
+
+- generic [active] [ref=f10e1]:
+  - generic [ref=f10e2]:
+    - main [ref=f10e117]:
+      - generic [ref=f10e118]:
+        - region [ref=f10e137]:
+          - generic [ref=f10e141]:
+            - group [ref=f10e183]:
+              - option "Paybill"
+              - option "Till (Buy Goods)"
+            - group [ref=f10e186]:
+              - generic "Paystack Cards, M-Pesa and Apple Pay on Paystack's checkout, and card renewals for plans." [ref=f10e187] [cursor=pointer]:
+                - text: Paystack
+                - generic [ref=f10e188]: Cards, M-Pesa and Apple Pay on Paystack's checkout, and card renewals for plans.
+              - option "Use the .env value" [selected]
+              - option "Live (Paystack)"
+              - option "Simulator (development only)"
+              - option "Off (M-Pesa only)"
+            - group [ref=f10e189]:
+              - generic "Email (SMTP) Invitations, receipts and notification emails, sent through your SMTP account." [ref=f10e190] [cursor=pointer]:
+                - text: Email (SMTP)
+                - generic [ref=f10e191]: Invitations, receipts and notification emails, sent through your SMTP account.
+              - option "Use the .env value" [selected]
+              - option "Live (SMTP)"
+
+----
+
+- generic [active] [ref=f10e1]:
+  - generic [ref=f10e2]:
+    - main [ref=f10e117]:
+      - generic [ref=f10e118]:
+        - region [ref=f10e137]:
+          - generic [ref=f10e141]:
+            - group [ref=f10e192]:
+              ...
+              - option "Yes (when the keys are set)"
+              - option "No, hide it"
+            - group [ref=f10e195]:
+              - 'generic "SMS (Bonga) Urgent notifications by text: failed renewals, plans ending, empty wallets, AI credits." [ref=f10e196] [cursor=pointer]':
+                - text: SMS (Bonga)
+                - generic [ref=f10e197]: "Urgent notifications by text: failed renewals, plans ending, empty wallets, AI credits."
+              - option "Use the .env value" [selected]
+              - option "Live (Bonga SMS)"
+              - option "Console (development only)"
+              - option "Off (no SMS)"
+            - group [ref=f10e198]:
+              - generic "TikTok Post videos and photos to TikTok, and (with TikTok's Business API) answer comments automatically." [ref=f10e199] [cursor=pointer]:
+                - text: TikTok
+
+----
+
+- generic [active] [ref=f10e1]:
+  - generic [ref=f10e2]:
+    - main [ref=f10e117]:
+      - generic [ref=f10e118]:
+        - region [ref=f10e137]:
+          - generic [ref=f10e141]:
+            - generic [ref=f10e207]:
+              - list [ref=f10e247]:
+                - listitem [ref=f10e248]:
+                  - img "Passed" [ref=f10e249]
+                  - generic [ref=f10e252]: Database
+                  - generic [ref=f10e253]: reachable
+                - listitem [ref=f10e254]:
+                  - img "Skipped" [ref=f10e255]
+                  - generic [ref=f10e257]: AI
+                  - generic [ref=f10e258]: Fixtures only. Choose a provider and add a key under Deployment keys.
+                - listitem [ref=f10e259]:
+                  - img "Skipped" [ref=f10e260]
+                  - generic [ref=f10e262]: Meta
+                  - generic [ref=f10e263]: Simulator. Switch to Live with a Meta app ID and secret.
+                - listitem [ref=f10e264]:
+                  - img "Skipped" [ref=f10e265]
+                  - generic [ref=f10e267]: M-Pesa
+                  - generic [ref=f10e268]: Simulator. Switch to Live with your Daraja app.
+                - listitem [ref=f10e269]:
+                  - img "Skipped" [ref=f10e270]
+                  - generic [ref=f10e272]: Paystack
+                  - generic [ref=f10e273]: Simulator. Switch to Live with your Paystack secret key.
+                - listitem [ref=f10e274]:
+                  - img "Skipped" [ref=f10e275]
+                  - generic [ref=f10e277]: Email
+                  - generic [ref=f10e278]: Console stand-in. Enter an SMTP account under Email (SMTP).
+                - listitem [ref=f10e279]:
+                  - img "Skipped" [ref=f10e280]
+                  - generic [ref=f10e282]: SMS
+                  - generic [ref=f10e283]: Console stand-in. Enter Bonga credentials under SMS (Bonga).
+                - listitem [ref=f10e284]:
+                  - img "Skipped" [ref=f10e285]
+                  - generic [ref=f10e287]: Image & video
+
+----
+
+- generic [active] [ref=f10e1]:
+  - generic [ref=f10e2]:
+    - main [ref=f10e117]:
+      - generic [ref=f10e118]:
+        - generic [ref=f10e219]:
+          - region [ref=f10e228]:
+            - list [ref=f10e231]:
+              - listitem [ref=f10e232]:
+                ...
+                - generic [ref=f10e235]:
+                  ...
+                  - generic [ref=f10e241]: META_WEBHOOK_VERIFY_TOKEN is not set.
+                - generic [ref=f10e242]: Simulator
+              - listitem [ref=f10e243]:
+                - generic [ref=f10e244]: Email
+                - generic [ref=f10e245]: Emails are printed to the server log. Set EMAIL_PROVIDER=smtp.
+                - generic [ref=f10e246]: Simulator
+  - button "Open Next.js Dev Tools" [ref=f10e294] [cursor=pointer]
+  - alert [ref=f10e298]

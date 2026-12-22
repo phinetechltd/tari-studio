@@ -17,7 +17,7 @@ export const PUT = handler({ permission: "platform:manage", allowPlatform: true 
   try {
     body = await request.json();
   } catch {
-    throw new ApiError(400, "BAD_REQUEST", "Send the price list as JSON.");
+    throw new ApiError(400, "BAD_REQUEST", "We could not read that request. Refresh the page and try again.");
   }
   return savePricing(principal, (body as { pricing?: unknown } | null)?.pricing, request);
 });

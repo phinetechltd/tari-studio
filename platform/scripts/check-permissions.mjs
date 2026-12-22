@@ -33,6 +33,11 @@ const PUBLIC_ALLOWLIST = new Set([
   // Google sign-in: state, nonce and PKCE are checked on return (src/server/oauth-google.ts).
   "api/auth/google/start",
   "api/auth/google/callback",
+  // TikTok sign-in (Login Kit): signed state + PKCE; a new identity only ever earns a
+  // pending ticket — the account is created after a verified email (src/server/oauth-tiktok.ts).
+  "api/auth/tiktok/start",
+  "api/auth/tiktok/callback",
+  "api/auth/tiktok/complete",
   "api/auth/invite",
   "api/health",
   // Public ordering from the landing page. Guarded by rate limits per phone,
@@ -49,6 +54,8 @@ const PUBLIC_ALLOWLIST = new Set([
   // Paystack's webhook: every POST must carry a valid x-paystack-signature, and
   // then only triggers a verify by reference (src/server/payments.ts).
   "api/webhooks/paystack",
+  "api/webhooks/tiktok",
+  "og",
   // The Paystack simulator's checkout: refused unless PAYSTACK_PROVIDER=simulator
   // outside production; it records a pretend outcome and triggers a verify.
   "api/payments/paystack/simulator",
@@ -56,8 +63,23 @@ const PUBLIC_ALLOWLIST = new Set([
   "l/[code]",
   // Signed, expiring media links for Meta to fetch when publishing (src/server/media-links.ts).
   "media/[token]",
+  // Reference clips and audio BytePlus fetches while rendering: HMAC-signed, six-hour links that
+  // name only files under provider-files/ (src/server/provider-links.ts).
+  "api/provider-files/[name]",
   // Generations a platform admin pinned to the landing page; nothing else is served.
   "showcase/[id]",
+  // Files shared to the installed app before its service worker runs: redirects to the Studio, reads nothing.
+  "share-target",
+  // Pictures in marketing emails, fetched by inboxes: uploaded email pictures only, by unguessable id.
+  "email-images/[id]",
+  // Unsubscribing from marketing email: the token in the link is the proof; GET does nothing.
+  "api/marketing/unsubscribe",
+  // The MCP server for AI tools: public at the route level so handler() does not demand a
+  // session; every request must carry an API key (checked in the route), and each tool call
+  // is then held to the key owner's own permissions (src/server/mcp.ts).
+  "api/mcp",
+  // The machine-readable description of the public API. Names routes and fields, nothing else.
+  "api/v1/openapi.json",
 ]);
 
 function walk(dir, name, out = []) {
@@ -115,8 +137,34 @@ for (const file of walk(consoleDir, "page.tsx")) {
   }
 }
 
+// The menu and the pages must agree: a link a role can see must open for that role, and a
+// page must refuse everyone the menu hides it from. Each console menu entry's permission (or
+// platform scope) has to match its page's own guard: requirePermission("x"), a
+// can(principal, "x") redirect, or requirePlatform() for platform entries.
+const shell = fs.readFileSync(path.join(root, "src", "components", "console-shell.tsx"), "utf8");
+let navCount = 0;
+for (const entry of shell.match(/\{ href: "[^"]+"[^}]*\}/g) ?? []) {
+  const href = entry.match(/href: "([^"]+)"/)[1];
+  const permission = entry.match(/permission: "([^"]+)"/)?.[1] ?? null;
+  const scope = entry.match(/scope: "(\w+)"/)?.[1];
+  const page = [path.join(consoleDir, href, "page.tsx"), path.join(appDir, href, "page.tsx")].find((f) => fs.existsSync(f));
+  if (!page) {
+    problems.push(`console-shell.tsx: menu entry ${href} has no page`);
+    continue;
+  }
+  navCount++;
+  const text = fs.readFileSync(page, "utf8");
+  if (scope === "platform" && !/\brequirePlatform\s*\(/.test(text)) {
+    problems.push(`${rel(page)}: platform menu entry ${href} must call requirePlatform()`);
+  }
+  if (permission) {
+    const guarded = text.includes(`requirePermission("${permission}")`) || new RegExp(`can\\(\\s*principal,\\s*"${permission}"\\s*\\)\\)\\s*redirect`).test(text);
+    if (!guarded) problems.push(`${rel(page)}: the menu shows ${href} to roles with "${permission}", but the page does not require it`);
+  }
+}
+
 if (problems.length > 0) {
   console.error(`✖ permission check failed:\n  ${problems.join("\n  ")}`);
   process.exit(1);
 }
-console.log(`✔ permission check: ${routeCount} route handlers declare who may call them; ${pageCount} console pages guard themselves`);
+console.log(`✔ permission check: ${routeCount} route handlers declare who may call them; ${pageCount} console pages guard themselves; ${navCount} menu entries match their pages`);

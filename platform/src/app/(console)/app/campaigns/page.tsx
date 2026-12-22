@@ -3,19 +3,22 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, formatDate } from "@/components/ui";
 import { CAMPAIGN_SOURCE_LABEL as SOURCE_LABEL, CAMPAIGN_STATUS_TONE as STATUS_TONE } from "@/lib/campaign-labels";
 import { formatKES } from "@/lib/money";
+import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
-import { listCampaigns } from "@/server/campaigns";
+import { listCampaignsPage } from "@/server/campaigns";
 
 export const metadata: Metadata = { title: "Campaigns" };
 export const dynamic = "force-dynamic";
 
-export default async function CampaignsPage() {
+export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
   const { principal } = await requirePermission("campaign:read");
-  const campaigns = await listCampaigns(principal);
+  const listing = await listCampaignsPage(principal, {}, pageRequest((await searchParams).page, 24));
+  const campaigns = listing.items;
   const canWrite = can(principal, "campaign:write");
 
   return (
@@ -90,6 +93,7 @@ export default async function CampaignsPage() {
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/campaigns" noun={["campaign", "campaigns"]} />
     </>
   );
 }

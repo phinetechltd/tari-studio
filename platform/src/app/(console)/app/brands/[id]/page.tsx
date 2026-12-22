@@ -1,9 +1,13 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
+import { AiPicturesPanel } from "@/components/ai-pictures-panel";
+import { BrandMemoryPanel } from "@/components/brands/brand-memory-panel";
 import { PageHeader, Badge, EmptyState, TableWrap } from "@/components/ui";
+import { can } from "@/lib/rbac";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/session";
 import { brandAnalytics } from "@/server/brands";
+import { listAttachments, MAX_BRAND_ATTACHMENTS } from "@/server/brand-profile";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -38,13 +42,17 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
   });
 
   const analytics = await brandAnalytics(id);
+  const files = await listAttachments(organizationId, id);
+  const pictures = files.filter((f) => f.kind === "IMAGE");
+  const canCreateImage = can(principal, "brand:write") && can(principal, "ai:generate") && brand.status === "ACTIVE";
+  const memory = await db.brandMemoryNote.findMany({ where: { organizationId, brandId: id }, orderBy: [{ source: "desc" }, { createdAt: "asc" }] });
 
   return (
     <>
       <PageHeader
         title={brand.name}
-        subtitle={`${brand.brandNumber} · ${brand.slug} · ${brand.status === "ACTIVE" ? "Active" : "Archived"}`}
-        avatarUrl={brand.avatarUrl ?? undefined}
+        subtitle={`${brand.slogan ? `“${brand.slogan}” · ` : ""}${brand.brandNumber} · ${brand.slug} · ${brand.status === "ACTIVE" ? "Active" : "Archived"}`}
+        avatarUrl={brand.logoKey ? `/api/brands/${brand.id}/logo?v=${brand.updatedAt.getTime()}` : (brand.avatarUrl ?? undefined)}
         actions={
           <>
             <Link
@@ -66,10 +74,16 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
               + New Campaign
             </Link>
             <Link
-              href={`/app/catalogue/new?brandId=${brand.id}`}
+              href={`/app/products/new?brandId=${brand.id}`}
               className="inline-flex min-h-[44px] items-center rounded-button border border-line bg-bg px-4 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-ink ml-2"
             >
-              + Catalogue Item
+              + Product
+            </Link>
+            <Link
+              href={`/content?brand=${brand.id}`}
+              className="inline-flex min-h-[44px] items-center rounded-button border border-line bg-bg px-4 py-2 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-ink ml-2"
+            >
+              Make something
             </Link>
             <Link
               href={`/app/social/new?brandId=${brand.id}`}
@@ -81,10 +95,42 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
         }
       />
 
+      {brand.coverImageKey ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={`/api/brands/${brand.id}/cover?v=${brand.updatedAt.getTime()}`} alt="" className="mb-6 aspect-[3/1] w-full rounded-card border border-line object-cover" />
+      ) : null}
+
+      <section aria-labelledby="brand-pictures" className="card mb-8 p-4">
+        <h2 id="brand-pictures" className="text-sm font-medium">Pictures</h2>
+        {pictures.length === 0 ? (
+          <p className="mt-1 text-sm text-muted">{canCreateImage ? "No pictures yet. Create one, or add your own from Edit Brand." : "No pictures yet."}</p>
+        ) : (
+          <ul className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-6">
+            {pictures.map((p) => (
+              <li key={p.id} className="overflow-hidden rounded-xl border border-line">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.url} alt={p.label} className="aspect-square w-full object-cover" loading="lazy" />
+              </li>
+            ))}
+          </ul>
+        )}
+        {canCreateImage ? (
+          <div className="mt-3">
+            <AiPicturesPanel
+              endpoint={`/api/brands/${brand.id}/ai-pictures`}
+              kind="brand"
+              hasPictures={pictures.length > 0 || Boolean(brand.logoKey || brand.coverImageKey)}
+              room={MAX_BRAND_ATTACHMENTS - files.length}
+              placeholder={`A ${brand.name} poster for a weekend offer, bright and friendly, space for a headline`}
+            />
+          </div>
+        ) : null}
+      </section>
+
       {/* Quick stats */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 mb-8">
         {[
-          { label: "Catalogue Items", count: brand._count.catalogueItems, href: `/app/brands/${brand.id}` },
+          { label: "Products", count: brand._count.catalogueItems, href: `/app/products?brand=${brand.id}` },
           { label: "Content Tasks", count: brand._count.tasks, href: "/app/content" },
           { label: "Social Channels", count: brand._count.channels, href: "/app/social" },
           { label: "Campaigns", count: brand._count.campaigns, href: "/app/campaigns" },
@@ -95,6 +141,12 @@ export default async function BrandDetailPage({ params }: { params: Promise<{ id
           </div>
         ))}
       </div>
+
+      <BrandMemoryPanel
+        brandId={brand.id}
+        canEdit={can(principal, "brand:write")}
+        initial={memory.map((n) => ({ id: n.id, text: n.text, source: n.source === "LEARNED" ? "LEARNED" : "MANUAL", updatedAt: n.updatedAt.toISOString() }))}
+      />
 
       {/* Brand settings summary */}
       {(brand.timezone || brand.defaultCurrency) && (

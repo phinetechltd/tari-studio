@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, Notice, PageHeader, SectionTitle, TableWrap, type Tone } from "@/components/ui";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { eventSpec, EVENTS, resolvedPolicy } from "@/lib/notification-events";
+import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { maskMsisdn } from "@/lib/sms";
 import { getNotificationPolicy } from "@/server/notify";
@@ -24,7 +26,7 @@ const STATUS_LABEL: Record<string, string> = { SENT: "Sent", FAILED: "Failed", S
  * send for email and SMS, and the delivery log (with why anything was not
  * sent). Provider credentials are in Settings → Email / SMS.
  */
-export default async function PlatformNotificationsPage({ searchParams }: { searchParams: Promise<{ channel?: string; status?: string; q?: string }> }) {
+export default async function PlatformNotificationsPage({ searchParams }: { searchParams: Promise<{ channel?: string; status?: string; q?: string; page?: string }> }) {
   const { principal } = await requirePlatform();
   const f = await searchParams;
   const e = env();
@@ -32,15 +34,14 @@ export default async function PlatformNotificationsPage({ searchParams }: { sear
   const status = f.status && STATUS_LABEL[f.status] ? f.status : undefined;
   const q = f.q?.trim();
   const since = new Date(Date.now() - 86_400_000);
+  const req = pageRequest(f.page, 50);
+  const deliveryWhere = { ...(channel ? { channel } : {}), ...(status ? { status } : {}), ...(q ? { OR: [{ recipient: { contains: q, mode: "insensitive" as const } }, { subject: { contains: q, mode: "insensitive" as const } }] } : {}) };
 
-  const [policy, me, deliveries, counts] = await Promise.all([
+  const [policy, me, deliveries, deliveryTotal, counts] = await Promise.all([
     getNotificationPolicy(true),
     db.user.findUniqueOrThrow({ where: { id: principal.userId }, select: { email: true, phone: true } }),
-    db.notificationDelivery.findMany({
-      where: { ...(channel ? { channel } : {}), ...(status ? { status } : {}), ...(q ? { OR: [{ recipient: { contains: q, mode: "insensitive" } }, { subject: { contains: q, mode: "insensitive" } }] } : {}) },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    }),
+    db.notificationDelivery.findMany({ where: deliveryWhere, orderBy: { createdAt: "desc" }, skip: req.skip, take: req.take }),
+    db.notificationDelivery.count({ where: deliveryWhere }),
     db.notificationDelivery.groupBy({ by: ["channel", "status"], where: { createdAt: { gte: since } }, _count: { _all: true } }),
   ]);
   const orgIds = Array.from(new Set(deliveries.map((d) => d.organizationId).filter((x): x is string => Boolean(x))));
@@ -180,6 +181,7 @@ export default async function PlatformNotificationsPage({ searchParams }: { sear
             </table>
           </TableWrap>
         )}
+        <Pagination page={req.page} pages={Math.max(1, Math.ceil(deliveryTotal / req.pageSize))} total={deliveryTotal} pageSize={req.pageSize} basePath="/platform/notifications" params={{ channel, status, q }} noun={["message", "messages"]} />
       </section>
     </>
   );

@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { HeroCarousel, type HeroSlide } from "@/components/dashboard/hero-carousel";
 import { PromptBar } from "@/components/dashboard/prompt-bar";
 import { Hint } from "@/components/hints/hint";
+import { InstallAppCard } from "@/components/pwa/install-app";
 import { Notice, SectionTitle, StatCard, timeAgo } from "@/components/ui";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
@@ -16,6 +17,7 @@ import { requireTenant } from "@/lib/session";
 import { CLIENT_CASE } from "@/lib/showcase";
 import { wallet } from "@/server/credits";
 import { getPricing } from "@/server/pricing-store";
+import { countAwaiting } from "@/server/autopilot";
 import { setupProgress, shouldOpenWizard } from "@/server/setup";
 
 export const metadata: Metadata = { title: "Home" };
@@ -35,7 +37,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const canPosts = can(principal, "post:read");
   const weekAgo = new Date(Date.now() - 7 * 86_400_000);
 
-  const [tokens, clicks7d, leads7d, unreadConversations, scheduledPosts, recentAssets, attentionConversations, failedPosts, failedRuns] =
+  const canAutopilot = can(principal, "autopilot:read");
+  const [tokens, clicks7d, leads7d, unreadConversations, scheduledPosts, recentAssets, attentionConversations, failedPosts, failedRuns, awaitingPosts] =
     await Promise.all([
       canCreate ? wallet(organizationId) : null,
       canCampaigns ? db.clickEvent.count({ where: { clickedAt: { gte: weekAgo }, link: { organizationId } } }) : null,
@@ -74,6 +77,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             include: { automation: { select: { name: true } } },
           })
         : [],
+      canAutopilot ? countAwaiting(organizationId) : 0,
     ]);
 
   const pricing = await getPricing();
@@ -112,6 +116,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       <Hint id="home.welcome" title="Welcome. Here is how it fits together">
         Make an ad in the <strong>Studio</strong> (you see the credit cost before anything is made), keep it in the <strong>Library</strong>, post it from <strong>Social</strong>, and answer the replies in the <strong>Inbox</strong>. The bell at the top shows payments, reminders and alerts.
       </Hint>
+      <InstallAppCard />
       {setup && !setup.complete && !setup.dismissed && !setup.guideOff ? (
         <Link href="/setup" className="card flex flex-wrap items-center gap-4 p-5 hover:border-primary/40">
           <div className="min-w-0 flex-1">
@@ -125,6 +130,17 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </div>
           <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary">
             Continue <ArrowRight className="h-4 w-4" />
+          </span>
+        </Link>
+      ) : null}
+      {awaitingPosts > 0 && can(principal, "post:schedule") ? (
+        <Link href="/app/autopilot" className="card flex flex-wrap items-center gap-4 border-warning/40 p-5 hover:border-warning">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{awaitingPosts} Autopilot post{awaitingPosts === 1 ? "" : "s"} waiting for your approval</p>
+            <p className="mt-0.5 text-sm text-muted">Look them over, change the caption if you like, then approve to post.</p>
+          </div>
+          <span className="inline-flex items-center gap-1 text-sm font-semibold text-primary">
+            Review <ArrowRight className="h-4 w-4" />
           </span>
         </Link>
       ) : null}
@@ -148,10 +164,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       )}
 
       {visibleTools.length > 0 ? (
-        <section aria-label="Start something" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <section aria-label="Start something" className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
           <Link
             href={canCreate ? "/content" : visibleTools[0]!.href}
-            className="group relative col-span-2 flex min-h-[132px] flex-col justify-between overflow-hidden rounded-card bg-afro-gradient p-5 text-[#1e0c04] sm:col-span-3 lg:col-span-2"
+            className="group relative col-span-2 flex min-h-[132px] flex-col justify-between overflow-hidden rounded-card bg-afro-gradient p-5 text-[#1e0c04] md:col-span-4 xl:col-span-2"
           >
             <div>
               <p className="text-lg font-bold">Hi {claims.name.split(" ")[0]} — what are we making today?</p>
@@ -165,7 +181,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <Link
               key={t.title}
               href={t.href}
-              className="card relative flex min-h-[132px] flex-col items-center justify-center gap-2 p-4 text-center transition-colors hover:bg-wash/[0.07]"
+              className="card relative flex min-h-[120px] flex-col items-center justify-center gap-2 p-3 text-center transition-colors hover:bg-wash/[0.07] sm:min-h-[132px] sm:p-4"
             >
               {t.tag ? <span className={`absolute right-2 top-2 ${t.tag === "Hot" ? "tag-hot" : "tag-new"}`}>{t.tag}</span> : null}
               <span className="text-ink/90">{t.icon}</span>
@@ -181,7 +197,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <StatCard
             label="Credits"
             value={tokens.unmetered ? "Unmetered" : tokens.credits.toLocaleString("en-KE")}
-            hint={tokens.unmetered ? "Your plan is not charged" : "in your wallet"}
+            hint={tokens.unmetered ? "Your plan is not charged" : "in your credit balance"}
             href="/content"
           />
         ) : null}
@@ -212,7 +228,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                 Nothing yet. Describe an ad in the bar below and it will appear here once it is made.
               </p>
             ) : (
-              <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*]:mb-3">
+              // Phones show the latest four; wider screens all eight.
+              <div className="columns-2 gap-3 sm:columns-3 lg:columns-4 [&>*:nth-child(n+5)]:hidden sm:[&>*:nth-child(n+5)]:block [&>*]:mb-3">
                 {recentAssets.map((a) => (
                   <Link
                     key={a.id}

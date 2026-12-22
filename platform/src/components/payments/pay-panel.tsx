@@ -1,9 +1,10 @@
 "use client";
 
-import { CreditCard, LoaderIcon, Smartphone } from "lucide-react";
+import { LoaderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { MpesaMark, PaystackMethods } from "@/components/payments/payment-marks";
 import { StkStatus, type StkPhase } from "@/components/payments/stk-status";
 import { formatKES } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -54,7 +55,9 @@ function recall(key: string): string {
  * Pays for something with M-Pesa (an STK prompt on the phone, polled here until
  * Safaricom confirms) or with Paystack (card, M-Pesa or Apple Pay on Paystack's
  * own page, which sends the customer back to Billing). The server works out the
- * price; `amountCents` is only shown.
+ * price; `amountCents` is only shown. When a platform admin switches the prompt
+ * off, Paystack is the only choice and carries the M-PESA mark, since M-Pesa is
+ * one of its options.
  */
 export function PayPanel({
   endpoint,
@@ -145,40 +148,37 @@ export function PayPanel({
   }
 
   const both = methods.mpesa && methods.paystack;
+  const paystackOnly = !methods.mpesa && methods.paystack;
+  const choice = (id: PayMethod) =>
+    cn("flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors", method === id ? "border-primary/70 bg-primary/10" : "border-line hover:border-wash/25");
   return (
     <div className="space-y-3">
       {both && (
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How to pay">
-          {(
-            [
-              { id: "MPESA", label: "M-Pesa", hint: "Prompt on your phone", Icon: Smartphone },
-              { id: "PAYSTACK", label: "Card & more", hint: "Visa, Mastercard, M-Pesa, Apple Pay via Paystack", Icon: CreditCard },
-            ] as const
-          ).map(({ id, label, hint, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={method === id}
-              onClick={() => setMethod(id)}
-              className={cn(
-                "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors",
-                method === id ? "border-primary/70 bg-primary/10" : "border-line hover:border-wash/25",
-              )}
-            >
-              <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", method === id ? "text-primary" : "text-muted")} aria-hidden />
-              <span>
-                <span className="block text-sm font-medium text-ink">{label}</span>
-                <span className="block text-[11px] leading-snug text-muted">{hint}</span>
-              </span>
-            </button>
-          ))}
+          <button type="button" role="radio" aria-checked={method === "MPESA"} onClick={() => setMethod("MPESA")} className={choice("MPESA")}>
+            <MpesaMark height={16} />
+            <span className="block text-sm font-medium text-ink">M-Pesa prompt</span>
+            <span className="block text-[11px] leading-snug text-muted">Straight to your phone; enter your PIN</span>
+          </button>
+          <button type="button" role="radio" aria-checked={method === "PAYSTACK"} onClick={() => setMethod("PAYSTACK")} className={choice("PAYSTACK")}>
+            <span className="block text-sm font-medium text-ink">Paystack</span>
+            <PaystackMethods compact />
+          </button>
+        </div>
+      )}
+
+      {paystackOnly && (
+        <div className="rounded-xl border border-line bg-wash/[0.03] p-3">
+          <p className="text-sm font-medium text-ink">Pay by M-Pesa, card or Apple Pay</p>
+          <PaystackMethods className="mt-1.5" />
         </div>
       )}
 
       {method === "MPESA" ? (
         <div>
-          <label className="label" htmlFor="pay-phone">M-Pesa phone number</label>
+          <label className="label flex items-center gap-2" htmlFor="pay-phone">
+            {!both && <MpesaMark height={14} />} M-Pesa phone number
+          </label>
           <input
             id="pay-phone"
             className="input"
@@ -202,7 +202,7 @@ export function PayPanel({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
-          <p className="mt-1 text-[11px] text-muted">You will finish on Paystack&apos;s secure page, then come straight back.</p>
+          <p className="mt-1 text-[11px] text-muted">You choose M-Pesa, card or Apple Pay on Paystack&apos;s secure page, then come straight back.</p>
         </div>
       )}
 
@@ -221,7 +221,7 @@ export function PayPanel({
         {busy && <LoaderIcon className="h-4 w-4 animate-spin" />}
         {cta ? `${cta} · ` : "Pay "}
         {formatKES(amountCents)}
-        {method === "MPESA" ? " with M-Pesa" : " with Paystack"}
+        {method === "MPESA" ? " with M-Pesa" : paystackOnly ? " · M-Pesa or card" : " with Paystack"}
       </button>
     </div>
   );

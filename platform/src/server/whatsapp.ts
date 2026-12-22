@@ -397,23 +397,32 @@ export async function sendWhatsAppText(
 
 // ── inbox, for people ────────────────────────────────────────────────────
 
-export async function listConversations(principal: Principal, filter: { status?: string; q?: string } = {}) {
+function conversationWhere(principal: Principal, filter: { status?: string; q?: string }): Prisma.ConversationWhereInput {
   const q = filter.q?.trim();
+  return {
+    ...scope(principal),
+    ...(filter.status ? { status: filter.status } : {}),
+    ...(q
+      ? { contact: { OR: [{ name: { contains: q, mode: "insensitive" } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } }
+      : {}),
+  };
+}
+
+/** Conversations, latest message first; the inbox asks for more with `take` ("Show more"). */
+export async function listConversations(principal: Principal, filter: { status?: string; q?: string } = {}, take = 100) {
   return db.conversation.findMany({
-    where: {
-      ...scope(principal),
-      ...(filter.status ? { status: filter.status } : {}),
-      ...(q
-        ? { contact: { OR: [{ name: { contains: q, mode: "insensitive" } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } }
-        : {}),
-    },
+    where: conversationWhere(principal, filter),
     orderBy: { lastMessageAt: "desc" },
-    take: 100,
+    take: Math.min(500, Math.max(1, take)),
     include: {
       contact: { select: { id: true, name: true, phone: true, stage: true, campaign: { select: { id: true, name: true } } } },
       channel: { select: { id: true, name: true, handle: true } },
     },
   });
+}
+
+export async function countConversations(principal: Principal, filter: { status?: string; q?: string } = {}) {
+  return db.conversation.count({ where: conversationWhere(principal, filter) });
 }
 
 export async function getConversation(principal: Principal, id: string) {
@@ -468,22 +477,32 @@ export async function updateConversation(principal: Principal, id: string, input
 
 // ── leads ────────────────────────────────────────────────────────────────
 
-export async function listContacts(principal: Principal, filter: { stage?: string; q?: string } = {}) {
+function contactListWhere(principal: Principal, filter: { stage?: string; q?: string }): Prisma.ContactWhereInput {
   const q = filter.q?.trim();
+  return {
+    ...scope(principal),
+    ...(filter.stage && (STAGES as readonly string[]).includes(filter.stage) ? { stage: filter.stage } : {}),
+    ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } : {}),
+  };
+}
+
+/** Leads, most recent conversation first: one page (the Leads screen) or the first 200 (the API). */
+export async function listContacts(principal: Principal, filter: { stage?: string; q?: string } = {}, page: { skip: number; take: number } = { skip: 0, take: 200 }) {
   return db.contact.findMany({
-    where: {
-      ...scope(principal),
-      ...(filter.stage && (STAGES as readonly string[]).includes(filter.stage) ? { stage: filter.stage } : {}),
-      ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { phone: { contains: q.replace(/\D/g, "") || q } }] } : {}),
-    },
+    where: contactListWhere(principal, filter),
     orderBy: [{ lastMessageAt: "desc" }, { createdAt: "desc" }],
-    take: 200,
+    skip: page.skip,
+    take: page.take,
     include: {
       campaign: { select: { id: true, name: true } },
       brand: { select: { name: true } },
       conversations: { select: { id: true }, take: 1, orderBy: { lastMessageAt: "desc" } },
     },
   });
+}
+
+export async function countContacts(principal: Principal, filter: { stage?: string; q?: string } = {}) {
+  return db.contact.count({ where: contactListWhere(principal, filter) });
 }
 
 export async function updateContact(

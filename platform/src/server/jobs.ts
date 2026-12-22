@@ -84,16 +84,31 @@ export async function enqueue(
   }
 }
 
-/** Claims the next due job, or null when none is ready. */
+/**
+ * Thrown by a handler that cannot run yet for a reason that is not a failure
+ * (every generation slot for its model is taken). The job goes back to the queue
+ * for `delayMs` without using up an attempt.
+ */
+export class DeferJob extends Error {
+  constructor(
+    readonly delayMs: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "DeferJob";
+  }
+}
+
+/** Claims the next due job, or null when none is ready. `excludeTypes` keeps a slot free for quick work. */
 export async function claimNext(
   workerId: string,
   types?: readonly string[],
   now: Date = new Date(),
+  excludeTypes?: readonly string[],
 ): Promise<JobRow | null> {
-  const typeFilter =
-    types && types.length > 0
-      ? Prisma.sql`AND "type" IN (${Prisma.join([...types])})`
-      : Prisma.empty;
+  const typeFilter = Prisma.sql`${
+    types && types.length > 0 ? Prisma.sql`AND "type" IN (${Prisma.join([...types])})` : Prisma.empty
+  } ${excludeTypes && excludeTypes.length > 0 ? Prisma.sql`AND "type" NOT IN (${Prisma.join([...excludeTypes])})` : Prisma.empty}`;
 
   const rows = await db.$queryRaw<JobRow[]>`
     UPDATE "Job"
@@ -119,6 +134,25 @@ export async function complete(id: string, now: Date = new Date()): Promise<void
     where: { id },
     data: { status: "DONE", finishedAt: now, lockedAt: null, lockedBy: null, lastError: null },
   });
+}
+
+/** Puts a claimed job back to wait (see DeferJob): the claim's attempt is given back. */
+export async function defer(id: string, delayMs: number, reason: string, now: Date = new Date()): Promise<void> {
+  await db.$executeRaw`
+    UPDATE "Job"
+       SET "status" = 'QUEUED', "runAt" = ${new Date(now.getTime() + delayMs)}, "lockedAt" = NULL, "lockedBy" = NULL,
+           "attempts" = GREATEST("attempts" - 1, 0), "lastError" = ${reason.slice(0, 1000)}
+     WHERE "id" = ${id}
+  `;
+}
+
+/** A platform admin replays a job that ran out of attempts. */
+export async function retryDead(id: string, now: Date = new Date()): Promise<boolean> {
+  const res = await db.job.updateMany({
+    where: { id, status: "DEAD" },
+    data: { status: "QUEUED", runAt: now, attempts: 0, lockedAt: null, lockedBy: null, finishedAt: null },
+  });
+  return res.count === 1;
 }
 
 /** Exponential backoff: 15 s, 30 s, 60 s … capped at one hour. */

@@ -3,22 +3,29 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
+import { AcceptedPayments } from "@/components/payments/payment-marks";
 import { PlanGrid } from "@/components/pricing/plan-grid";
+import { JsonLd } from "@/components/seo/json-ld";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { formatKES } from "@/lib/money";
 import { creditsBuy, creditsToCents, maxAnnualSavingPercent, PAID_PLAN_KEYS, videoCreditsFor } from "@/lib/pricing";
 import { faqFor } from "@/lib/showcase";
+import { absoluteUrl, breadcrumbLd, faqLd, pageMetadata, softwareApplicationLd } from "@/lib/seo";
 import { getPricing } from "@/server/pricing-store";
+import { siteSeo } from "@/server/seo";
 
 /** Prices come from the admin's price list, so the page is rendered per request. */
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { plans } = await getPricing();
-  return {
+  const [{ plans }, site] = await Promise.all([getPricing(), siteSeo()]);
+  return pageMetadata({
     title: "Pricing",
     description: `${PRODUCT_NAME} plans in Kenyan shillings: Free, Basic ${formatKES(plans.BASIC.monthlyCents)}, Pro ${formatKES(plans.PRO.monthlyCents)} and Max ${formatKES(plans.MAX.monthlyCents)} a month, cheaper yearly. Pay by M-Pesa or card.`,
-  };
+    path: "/pricing",
+    siteName: PRODUCT_NAME,
+    noindex: !site.indexable,
+  });
 }
 
 /** Credits per KES 100 spent: the "how far does a shilling go" row. */
@@ -32,7 +39,7 @@ export default async function PricingPage() {
   const smallest = pricing.packs[0];
   const COSTS = [
     { what: "Image", detail: "Soul 2, 1080p, any social shape", credits: pricing.imageCredits },
-    { what: "Video, 5 seconds", detail: "Seedance 2.5, 720p, with sound", credits: videoCreditsFor(pricing, 5) },
+    { what: "Video, 5 seconds", detail: "720p, with sound", credits: videoCreditsFor(pricing, 5) },
     { what: "Video, 10 seconds", detail: "A Reel or a Status", credits: videoCreditsFor(pricing, 10) },
     { what: "Video, 15 seconds", detail: "A TikTok or an Instagram ad", credits: videoCreditsFor(pricing, 15) },
     { what: "Video, 30 seconds", detail: "The longest clip, a TV-style spot", credits: videoCreditsFor(pricing, 30) },
@@ -56,9 +63,29 @@ export default async function PricingPage() {
     { label: "Pay by card (Paystack)", values: [true, true, true, true] },
     { label: "Renews itself when paid by card", values: [false, true, true, true] },
   ];
+  const site = await siteSeo();
+  const structuredData = [
+    breadcrumbLd(site.base, [
+      { name: PRODUCT_NAME, path: "/" },
+      { name: "Pricing", path: "/pricing" },
+    ]),
+    softwareApplicationLd({
+      name: PRODUCT_NAME,
+      url: site.base,
+      description: `AI video and image ads, publishing and WhatsApp replies for African brands, priced in Kenyan shillings.`,
+      image: absoluteUrl(site.base, "/showcase/showreel.jpg"),
+      offers: [
+        { name: "Free", monthlyCents: 0, description: "Top up credits as you go" },
+        ...PAID_PLAN_KEYS.map((k) => ({ name: k.charAt(0) + k.slice(1).toLowerCase(), monthlyCents: pricing.plans[k].monthlyCents, description: `${pricing.plans[k].creditsPerMonth.toLocaleString("en-KE")} credits a month` })),
+      ],
+    }),
+    // Only the questions this page shows: structured data must match the visible page.
+    faqLd(faqFor(pricing).slice(0, 4).map((f) => ({ q: f.q, a: f.a }))),
+  ];
 
   return (
     <div className="theme-afro theme-afro-night min-h-screen bg-bg text-ink">
+      <JsonLd data={structuredData} />
       <SiteHeader />
       <main>
         <section className="relative overflow-hidden px-4 pb-10 pt-20 sm:px-6">
@@ -70,6 +97,9 @@ export default async function PricingPage() {
             </h1>
             <p className="mx-auto mt-5 max-w-xl text-lg text-muted">
               Plans in Kenyan shillings with monthly credits.{saving > 0 ? ` Pay yearly and save up to ${saving}%.` : ""} M-Pesa or card, change any time.
+            </p>
+            <p className="mt-5 flex justify-center">
+              <AcceptedPayments />
             </p>
           </div>
         </section>
@@ -85,7 +115,7 @@ export default async function PricingPage() {
             <div>
               <h2 className="font-poppins text-3xl font-extrabold uppercase tracking-tight">What a credit buys</h2>
               <p className="mt-3 text-muted">
-                One wallet for everything. An image is {pricing.imageCredits} credits and video is {pricing.videoCreditsPerStep} credits per started {pricing.videoStepSeconds} seconds. You see the cost before anything is made, and a failed generation is refunded.
+                One credit balance for everything. Credits have no cash value and are not a wallet or stored value. An image is {pricing.imageCredits} credits and video is {pricing.videoCreditsPerStep} credits per started {pricing.videoStepSeconds} seconds. You see the cost before anything is made, and a failed generation is refunded.
               </p>
             </div>
             <div className="overflow-x-auto rounded-3xl border border-wash/[0.08]">

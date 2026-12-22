@@ -7,7 +7,7 @@ import { creditsToCents, VIDEO_MAX_SECONDS, VIDEO_MIN_SECONDS, videoCreditsFor, 
  * shared, so the landing page's demo quotes exactly what the Studio would.
  */
 
-export type StudioCommand = GenerationMode | "quote" | "help";
+export type StudioCommand = GenerationMode | "quote" | "help" | "script";
 
 export interface Intent {
   mode: GenerationMode;
@@ -23,9 +23,12 @@ const COMMANDS: Record<string, StudioCommand> = {
   "/extend": "extend",
   "/quote": "quote",
   "/help": "help",
+  "/script": "script",
 };
 
 export const DEFAULT_VIDEO_SECONDS = 10;
+/** An ad script's length when the brief does not say ("a 30 second script"). */
+export const DEFAULT_SCRIPT_SECONDS = 30;
 
 export function interpret(text: string): { command: StudioCommand; meta: Intent } {
   let body = text.trim();
@@ -36,20 +39,23 @@ export function interpret(text: string): { command: StudioCommand; meta: Intent 
     body = body.slice(slash[0].length).trim();
   }
 
-  const mode: GenerationMode = command === "quote" || command === "help" ? "video" : command;
+  const mode: GenerationMode = command === "quote" || command === "help" || command === "script" ? "video" : command;
 
   let seconds: number | null = null;
   if (MODES[mode].media === "VIDEO") {
     const m = /(\d{1,2})\s*(?:s\b|sec\b|secs\b|second|seconds|-second)/i.exec(body);
-    seconds = m ? Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Number(m[1]))) : DEFAULT_VIDEO_SECONDS;
+    const fallback = command === "script" ? DEFAULT_SCRIPT_SECONDS : DEFAULT_VIDEO_SECONDS;
+    seconds = m ? Math.min(VIDEO_MAX_SECONDS, Math.max(VIDEO_MIN_SECONDS, Number(m[1]))) : fallback;
   }
 
   let aspectRatio: AspectRatio = MODES[mode].defaultAspect;
   const ratio = /\b(\d{1,2}:\d{1,2})\b/.exec(body)?.[1];
   if (isAspectRatio(ratio)) aspectRatio = ratio;
-  else if (/\b(vertical|portrait|reels?|tiktok|stories|story|status)\b/i.test(body)) aspectRatio = "9:16";
-  else if (/\b(landscape|horizontal|youtube|widescreen|wide)\b/i.test(body)) aspectRatio = "16:9";
+  // An explicit shape word wins over a platform cue: "a square poster for our story" is square.
   else if (/\b(square|instagram post|feed post)\b/i.test(body)) aspectRatio = "1:1";
+  else if (/\b(landscape|horizontal|youtube|widescreen|wide)\b/i.test(body)) aspectRatio = "16:9";
+  // "story" alone is a tale as often as a format; only the platform's own words mean the vertical screen.
+  else if (/\b(vertical|portrait|reels?|tiktok|stories|(?:ig|insta|instagram|whatsapp|facebook|fb)\s+story|status)\b/i.test(body)) aspectRatio = "9:16";
 
   return { command, meta: { mode, prompt: body, seconds, aspectRatio } };
 }

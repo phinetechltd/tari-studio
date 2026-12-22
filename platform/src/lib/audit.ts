@@ -79,17 +79,50 @@ export type AuditAction =
   | "GENERATION_REQUEST"
   | "GENERATION_READY"
   | "GENERATION_FAILED"
+  | "GENERATION_REFUSED"
   // AI models and the platform's provider credits
   | "AI_MODEL_UPDATE"
   | "AI_CREDITS_TOPUP"
   | "AI_CREDITS_ADJUST"
   | "AI_BUDGET_UPDATE"
+  // The work queue: generation limits and replaying a failed job
+  | "QUEUE_LIMITS_UPDATE"
+  | "JOB_RETRY"
   // Notifications, profile and onboarding
   | "NOTIFICATION_POLICY_UPDATE"
   | "NOTIFICATION_RETRY"
   | "NOTIFICATION_TEST"
   | "PROFILE_UPDATE"
-  | "SETUP_UPDATE";
+  | "SETUP_UPDATE"
+  // Products, brand profile and Autopilot
+  | "PRODUCT_CREATE"
+  | "PRODUCT_UPDATE"
+  | "PRODUCT_ARCHIVE"
+  | "PRODUCT_STOCK"
+  | "BRAND_PROFILE_UPDATE"
+  | "AUTOPILOT_CREATE"
+  | "AUTOPILOT_UPDATE"
+  | "AUTOPILOT_DELETE"
+  | "AUTOPILOT_RUN"
+  | "AUTOPILOT_APPROVE"
+  | "AUTOPILOT_REJECT"
+  // The in-app assistant
+  | "ASSISTANT_CONFIG_UPDATE"
+  | "ASSISTANT_MESSAGE"
+  | "ASSISTANT_MESSAGE_EDIT"
+  | "ASSISTANT_MESSAGE_DELETE"
+  | "ASSISTANT_BLOCKED"
+  | "ASSISTANT_PROPOSAL_APPLY"
+  | "ASSISTANT_PROPOSAL_DISMISS"
+  // Marketing email (platform admins)
+  | "MARKETING_IMPORT"
+  | "MARKETING_EXPORT"
+  | "MARKETING_SEND"
+  | "MARKETING_CANCEL"
+  | "MARKETING_UNSUBSCRIBE"
+  // API keys (Settings -> API & AI access)
+  | "API_KEY_CREATE"
+  | "API_KEY_REVOKE";
 
 export interface AuditInput {
   organizationId?: string | null;

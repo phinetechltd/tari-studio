@@ -10,7 +10,16 @@
 export const DEFAULT_MODEL = "claude-sonnet-5";
 export const DEFAULT_QUICK_MODEL = "claude-haiku-4-5";
 
-interface Price {
+/**
+ * Work the platform does for an organisation without being asked for AI writing:
+ * the Studio's prompt director, what the Studio learns about a brand,
+ * summaries of long assistant chats, and the platform blog's AI drafts. Logged in AiUsage (the admin's spend view
+ * counts it) but never charged to the plan's monthly AI allowance.
+ */
+export const ALLOWANCE_EXEMPT_FEATURES = ["prompt_director", "brand_memory", "assistant_summary", "blog_post"] as const;
+export type InternalAiFeature = (typeof ALLOWANCE_EXEMPT_FEATURES)[number];
+
+export interface Price {
   inputPerMTok: number;
   outputPerMTok: number;
 }
@@ -28,9 +37,18 @@ export interface TokenUsage {
   cacheWriteTokens?: number;
 }
 
-/** Cost in micro-dollars. Unknown models (self-hosted, fixtures) cost 0 rather than a guess. */
-export function costMicros(model: string, usage: TokenUsage): number {
-  const price = PRICES[model];
+/** Whether a model has a price: a list price here, or one a platform admin set (Platform admin → AI & credits). */
+export function hasPrice(model: string, overrides?: Readonly<Record<string, Price>>): boolean {
+  return Boolean(overrides?.[model] ?? PRICES[model]);
+}
+
+/**
+ * Cost in micro-dollars. A price the admin set wins over the list; models with
+ * neither (NVIDIA-hosted, self-hosted, fixtures) cost 0 rather than a guess, and
+ * the admin page shows them as unpriced.
+ */
+export function costMicros(model: string, usage: TokenUsage, overrides?: Readonly<Record<string, Price>>): number {
+  const price = overrides?.[model] ?? PRICES[model];
   if (!price) return 0;
   const perToken = (perMTok: number) => perMTok / 1_000_000;
   const total =

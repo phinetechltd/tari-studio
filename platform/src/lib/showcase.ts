@@ -34,6 +34,8 @@ export const CLIENT_CASE = {
   logo: "/showcase/tari-logo.png",
   product: "Tari prepaid meters",
   campaign: "Ondokea meter sharing",
+  /** The model the campaign's videos were made with (the owner's account of the campaign, 10 Oct 2026) */
+  model: "AK1 (African Kontent 1)",
   summary:
     "Tari sells prepaid electricity meters to landlords with shared-meter rentals. For the " +
     "“Ondokea meter sharing” campaign they made a launch poster and two video ads in the Studio, " +
@@ -66,6 +68,33 @@ export const CLIENT_CASE = {
     },
   ] satisfies ShowcaseMedia[],
 } as const;
+
+/**
+ * The African Kontent models, as the landing page and docs describe them. The
+ * catalogue rows (AiModel ak1, ak2) and the director's style blends
+ * (src/lib/prompt-recipes.ts AFRICAN_MODELS) are the source of truth for what they do.
+ * Which provider model each runs on is for platform admins only (Platform admin ->
+ * AI & credits); it is never shown on public pages or to customers.
+ */
+export const AFRICAN_MODEL_CARDS = [
+  {
+    key: "AK1",
+    name: "African Kontent 1",
+    style: "Grounded documentary realism: real homes, shops and streets, natural daylight, candid people.",
+    lengths: "2 to 30 seconds, with sound",
+    bestFor: ["True-story ads and testimonials", "Before-and-after scenes", "Everyday shops, homes and offices"],
+  },
+  {
+    key: "AK2",
+    name: "African Kontent 2",
+    style: "Vivid Afro-cinematic commercials: bold colour, modern African fashion, music-led pacing.",
+    lengths: "2 to 30 seconds, with sound",
+    bestFor: ["Launches and promotions", "TikTok and Reels that stop the scroll", "Hero product moments"],
+  },
+] as const;
+
+/** Languages the director writes speech and on-screen words in (src/lib/prompt-recipes.ts LANGUAGES). */
+export const AD_LANGUAGES = ["English (Kenyan)", "Kiswahili", "Kiswahili and English mix", "English (international)", "French", "Chinese (Mandarin)"] as const;
 
 /** The hero's background reel: Nairobi, then scenes from the Tari campaign. */
 export const SHOWREEL = { src: "/showcase/showreel.mp4", poster: "/showcase/showreel.jpg" } as const;
@@ -108,12 +137,12 @@ export const SAMPLE_CLIPS: readonly SampleClip[] = [
 
 export const HOW_IT_WORKS = [
   {
-    title: "Describe it",
-    body: "A sentence or two: the product, the offer, where it will run. The Studio works out the length, the shape and the credits before anything is made.",
+    title: "Describe it, or script it",
+    body: "A sentence or two, or type /script for a timed ad script you can edit. Attach photos, a clip or audio if you have them. The quote shows the length, shape and credits before anything is made.",
   },
   {
     title: "Generate",
-    body: "Seedance video up to 30 seconds with sound, and Soul images in every social shape. Animate an image or extend a clip in one tap.",
+    body: "AK1 and AK2 video up to 30 seconds with sound, in Kiswahili, English (Kenyan) or the mix. Images in every social shape, with clear text. The AI director writes the production prompt for free.",
   },
   {
     title: "Publish and sell",
@@ -125,7 +154,7 @@ export const HOW_IT_WORKS = [
 export const faqFor = (p: Pricing) => [
   {
     q: "What is a credit?",
-    a: `Everything in the Studio is paid with credits from one wallet. An image is ${p.imageCredits} credits; video is ${p.videoCreditsPerStep} credits per started ${p.videoStepSeconds} seconds, so a 10-second clip is ${videoCreditsFor(p, 10)} credits. Credits never expire.`,
+    a: `Everything in the Studio is paid with credits from one balance. An image is ${p.imageCredits} credits; video is ${p.videoCreditsPerStep} credits per started ${p.videoStepSeconds} seconds, so a 10-second clip is ${videoCreditsFor(p, 10)} credits. Credits never expire.`,
   },
   {
     q: "How do I pay?",
@@ -137,11 +166,15 @@ export const faqFor = (p: Pricing) => [
   },
   {
     q: "What happens to my credits if my plan ends?",
-    a: "They stay in your wallet. A plan ending only stops new monthly credits; you can keep using what you have or top up.",
+    a: "They stay in your credit balance. A plan ending only stops new monthly credits; you can keep using what you have or top up.",
   },
   {
     q: "Can you make it for me?",
     a: "Yes. Order a done-for-you image or video below, pay for the credits it uses, and follow it on your private order page until the files arrive.",
+  },
+  {
+    q: "Can I use it from Claude, Cursor or my own software?",
+    a: "Yes. Make an API key under Settings, then connect any MCP client (Claude Desktop, Claude Code, Cursor, Windsurf) or call the REST API. The assistant can list your brands, describe an ad, show you the quote, generate and post, all as you and only what your role allows. See the guide: Connect AI tools and the API.",
   },
   {
     q: "Can I get captions, a voice-over or music?",

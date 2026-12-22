@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { preferencesFor } from "@/server/notify";
 
 import { GuideSwitch, PasswordForm, PhoneVerify } from "@/components/account/security-forms";
+import { PushSettings } from "@/components/pwa/push-settings";
 
 import { PreferencesForm, ProfileForm, TipsForm } from "./account-forms";
 
@@ -25,7 +26,7 @@ export default async function AccountPage() {
     <>
       <PageHeader
         title="Profile"
-        subtitle="Your name, how notifications reach you, and tips."
+        subtitle="Your name, how notifications reach you (including on your phone), and tips."
         actions={
           <Link href="/security" className="btn-quiet">
             Two-factor and sign-in
@@ -53,6 +54,9 @@ export default async function AccountPage() {
         <p className="-mt-2 mb-4 max-w-2xl text-sm text-muted">
           Everything shows on the bell. Choose what also comes by email or SMS{principal.organizationId ? " for this organisation" : ""}. Account and money matters are always sent.
         </p>
+        <div className="mb-6 max-w-2xl">
+          <PushSettings />
+        </div>
         <PreferencesForm events={prefs.events} hasPhone={Boolean(prefs.phone)} smsOn={prefs.smsOn} />
       </section>
 

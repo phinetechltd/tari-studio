@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
+import { paged, type PageRequest, type Paged } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
@@ -89,6 +90,16 @@ export async function listCharacters(organizationId: string, opts: { brandId?: s
     include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, brand: { select: { name: true } } },
   });
   return rows.map(view);
+}
+
+/** One page of a team's characters, active or archived (the Characters screen). */
+export async function listCharactersPage(organizationId: string, archived: boolean, req: PageRequest): Promise<Paged<CharacterView>> {
+  const where = { organizationId, archivedAt: archived ? { not: null } : null };
+  const [rows, total] = await Promise.all([
+    db.character.findMany({ where, orderBy: { updatedAt: "desc" }, skip: req.skip, take: req.take, include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, brand: { select: { name: true } } } }),
+    db.character.count({ where }),
+  ]);
+  return paged(rows.map(view), total, req);
 }
 
 export async function getCharacter(principal: Principal, id: string): Promise<CharacterView> {

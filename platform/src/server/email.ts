@@ -24,6 +24,8 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html?: string;
+  /** Extra headers, e.g. List-Unsubscribe on marketing email */
+  headers?: Record<string, string>;
 }
 
 export interface EmailResult {
@@ -94,6 +96,7 @@ function smtpProvider(): EmailProvider {
           subject: message.subject,
           text: message.text,
           html: message.html,
+          headers: message.headers,
         });
         const rejected = (info.rejected ?? []).map(String);
         if (rejected.length) return { ok: false, provider: "smtp", error: `The server refused ${rejected.join(", ")}.` };

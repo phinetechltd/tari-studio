@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { Bricolage_Grotesque, Inter, Poppins } from "next/font/google";
 
 import { CookieNotice } from "@/components/legal/cookie-notice";
-import { PRODUCT_NAME, PRODUCT_TAGLINE } from "@/lib/brand";
+import { PwaRoot } from "@/components/pwa/pwa-root";
+import { APP_SHORT_NAME, PRODUCT_NAME, PRODUCT_TAGLINE } from "@/lib/brand";
 import { THEME_COOKIE } from "@/lib/theme";
 
 import "./globals.css";
@@ -36,11 +37,16 @@ export const metadata: Metadata = {
   applicationName: PRODUCT_NAME,
   icons: { icon: [{ url: "/icon.png", type: "image/png", sizes: "512x512" }, { url: "/favicon.ico", sizes: "any" }], apple: "/apple-icon.png" },
   openGraph: { siteName: PRODUCT_NAME, type: "website", images: [{ url: "/brand/tari-afro-stacked.png" }] },
+  // Added to an iPhone's Home Screen, it opens full screen under its own name.
+  appleWebApp: { capable: true, title: APP_SHORT_NAME, statusBarStyle: "default" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  // Lets the installed app reach the screen edges; the tab bar pads itself clear of the home indicator.
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fdf7ed" },
     { media: "(prefers-color-scheme: dark)", color: "#0f0805" },
@@ -52,6 +58,12 @@ export const viewport: Viewport = {
  * and sets the class, so there is no flash and the layout stays static (reading
  * cookies on the server would make every page dynamic). Dark is the default.
  */
+/**
+ * Catches the browser's install offer, which can fire before React has loaded,
+ * so the "Install app" buttons (src/lib/pwa-client.ts) can still use it.
+ */
+const INSTALL_SCRIPT = `window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();window.__tariInstall=e;});`;
+
 const THEME_SCRIPT = `(function(){try{var m=document.cookie.match(/(?:^|; )${THEME_COOKIE}=(light|dark)/);var l=m&&m[1]==="light";var r=document.documentElement;if(l){r.classList.add("theme-afro-light");}r.dataset.theme=l?"light":"dark";}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -64,10 +76,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: INSTALL_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-surface text-ink antialiased font-sans">
         {children}
         <CookieNotice />
+        <PwaRoot />
       </body>
     </html>
   );

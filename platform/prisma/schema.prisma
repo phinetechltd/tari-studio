@@ -9,53 +9,66 @@ datasource db {
 
 /// A tenant: one agency. Everything else hangs off this.
 model Organization {
-  id               String               @id @default(cuid())
-  name             String
-  slug             String               @unique
+  id                 String               @id @default(cuid())
+  name               String
+  slug               String               @unique
   /// ACTIVE | SUSPENDED — a suspended tenant loses access even with a live token
-  status           String               @default("ACTIVE")
+  status             String               @default("ACTIVE")
   /// TRIAL | STARTER | GROWTH | PRO | INTERNAL — see src/lib/limits.ts
-  plan             String               @default("TRIAL")
+  plan               String               @default("TRIAL")
   /// Per-organisation overrides of the plan's limits, e.g. {"brands": 12}
-  limitsOverride   Json?
+  limitsOverride     Json?
   /// IANA zone. Timestamps are stored UTC and shown in this zone.
-  timezone         String               @default("Africa/Nairobi")
+  timezone           String               @default("Africa/Nairobi")
   /// The getting-started wizard: {"seenAt": ISO, "dismissed": bool, "skipped": [step]} (src/server/setup.ts)
-  setupState       Json?
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  aiUsage          AiUsage[]
-  auditLogs        AuditLog[]
-  brands           Brand[]
-  campaigns        Campaign[]
-  catalogueItems   CatalogueItem[]
-  submissions      ContentSubmission[]
-  tasks            ContentTask[]
-  documentCounters DocumentCounter[]
-  generatedAssets  GeneratedAsset[]
-  invites          Invite[]
-  memberships      Membership[]
-  notifications    Notification[]
-  modules          OrganizationModule[]
-  contentPosts     Post[]
-  settings         Setting[]
-  channels         SocialChannel[]
-  posts            SocialPost[]
-  links            TrackedLink[]
-  webhookEvents    WebhookEvent[]
-  orders           Order[]
-  paymentIntents   PaymentIntent[]
-  tokenBalances    TokenBalance[]
-  tokenLedger      TokenLedger[]
-  studioThreads    StudioThread[]
-  studioMessages   StudioMessage[]
-  contacts         Contact[]
-  conversations    Conversation[]
-  messages         Message[]
-  automations      Automation[]
-  automationRuns   AutomationRun[]
-  subscription     Subscription?
-  characters       Character[]
+  setupState         Json?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  aiUsage            AiUsage[]
+  auditLogs          AuditLog[]
+  brands             Brand[]
+  campaigns          Campaign[]
+  catalogueItems     CatalogueItem[]
+  submissions        ContentSubmission[]
+  tasks              ContentTask[]
+  documentCounters   DocumentCounter[]
+  generatedAssets    GeneratedAsset[]
+  invites            Invite[]
+  memberships        Membership[]
+  notifications      Notification[]
+  modules            OrganizationModule[]
+  contentPosts       Post[]
+  settings           Setting[]
+  channels           SocialChannel[]
+  posts              SocialPost[]
+  links              TrackedLink[]
+  webhookEvents      WebhookEvent[]
+  orders             Order[]
+  paymentIntents     PaymentIntent[]
+  tokenBalances      TokenBalance[]
+  tokenLedger        TokenLedger[]
+  studioThreads      StudioThread[]
+  studioMessages     StudioMessage[]
+  contacts           Contact[]
+  conversations      Conversation[]
+  messages           Message[]
+  automations        Automation[]
+  automationRuns     AutomationRun[]
+  subscription       Subscription?
+  templates          Template[]
+  externalAccounts   ExternalAccount[]
+  characters         Character[]
+  autopilots         Autopilot[]
+  autopilotRuns      AutopilotRun[]
+  assistantThreads   AssistantThread[]
+  blogCategories     BlogCategory[]
+  blogPosts          BlogPost[]
+  generationFeedback GenerationFeedback[]
+  brandMemoryNotes   BrandMemoryNote[]
+  studioAttachments  StudioAttachment[]
+  apiKeys            ApiKey[]
+  stories            Story[]
+  storyScenes        StoryScene[]
 }
 
 /// The licensing gate: a module the tenant has bought. Read on every request,
@@ -115,6 +128,7 @@ model User {
   createdAt               DateTime                 @default(now())
   updatedAt               DateTime                 @updatedAt
   notificationPreferences NotificationPreference[]
+  pushSubscriptions       PushSubscription[]
   createdBrands           Brand[]                  @relation("BrandCreator")
   createdCampaigns        Campaign[]               @relation("CampaignCreator")
   comments                Comment[]
@@ -131,6 +145,11 @@ model User {
   createdLinks            TrackedLink[]            @relation("LinkCreator")
   dashboard               UserDashboard?
   studioThreads           StudioThread[]           @relation("StudioThreadCreator")
+  blogPosts               BlogPost[]               @relation("BlogAuthor")
+  generationFeedback      GenerationFeedback[]
+  brandMemoryNotes        BrandMemoryNote[]        @relation("BrandMemoryNoteAuthor")
+  apiKeys                 ApiKey[]
+  stories                 Story[]                  @relation("StoryCreator")
 }
 
 model Membership {
@@ -359,7 +378,7 @@ model AiUsage {
 
 /// A client brand. Each brand has its own catalogue, content, and social accounts.
 model Brand {
-  id              String           @id @default(cuid())
+  id              String            @id @default(cuid())
   organizationId  String
   name            String
   slug            String
@@ -369,26 +388,35 @@ model Brand {
   guidelines      Json?
   /// Brand avatar/logo URL
   avatarUrl       String?
+  /// A short line the brand is known for; used in captions and prompts
+  slogan          String?
+  /// Uploaded cover image and logo (stored files; the avatarUrl above stays for external links)
+  coverImageKey   String?
+  coverMimeType   String?
+  logoKey         String?
+  logoMimeType    String?
+  attachments     BrandAttachment[]
+  autopilots      Autopilot[]
   /// Primary contact for this brand
   contactName     String?
   contactEmail    String?
   contactPhone    String?
   website         String?
   /// IANA timezone, e.g. Africa/Nairobi
-  timezone        String           @default("Africa/Nairobi")
+  timezone        String            @default("Africa/Nairobi")
   /// Default currency code, e.g. KES, USD
-  defaultCurrency String           @default("KES")
+  defaultCurrency String            @default("KES")
   /// ACTIVE | ARCHIVED
-  status          String           @default("ACTIVE")
+  status          String            @default("ACTIVE")
   archivedAt      DateTime?
   /// Brand-level AI settings override
   aiOverrides     Json?
   createdById     String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
   aiUsage         AiUsage[]
-  creator         User?            @relation("BrandCreator", fields: [createdById], references: [id])
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator         User?             @relation("BrandCreator", fields: [createdById], references: [id])
+  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   campaigns       Campaign[]
   catalogueItems  CatalogueItem[]
   tasks           ContentTask[]
@@ -399,6 +427,8 @@ model Brand {
   contacts        Contact[]
   automations     Automation[]
   characters      Character[]
+  memoryNotes     BrandMemoryNote[]
+  stories         Story[]
 
   @@unique([organizationId, slug])
   @@unique([organizationId, brandNumber])
@@ -408,7 +438,7 @@ model Brand {
 
 /// A product or service in a brand's catalogue.
 model CatalogueItem {
-  id             String       @id @default(cuid())
+  id             String          @id @default(cuid())
   brandId        String
   /// Denormalized for tenant queries
   organizationId String
@@ -422,16 +452,29 @@ model CatalogueItem {
   /// Category for grouping
   category       String?
   /// Tags for search/filter
-  tags           Json         @default("[]")
+  tags           Json            @default("[]")
   /// ACTIVE | ARCHIVED
-  status         String       @default("ACTIVE")
+  status         String          @default("ACTIVE")
   archivedAt     DateTime?
   metadata       Json?
+  /// Whether the shop counts units of this product
+  trackStock     Boolean         @default(false)
+  stockQty       Int?
+  /// Warn the team when stock falls to this number or below
+  lowStockAt     Int?
+  /// "piece", "kg", "box"...
+  unit           String?
+  /// Where to buy or read more
+  url            String?
+  /// Extra details as name/value pairs: size, colour, ingredients...
+  attributes     Json            @default("{}")
   createdById    String?
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  brand          Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  brand          Brand           @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  images         ProductImage[]
+  movements      StockMovement[]
 
   @@index([brandId])
   @@index([organizationId])
@@ -559,36 +602,41 @@ model Comment {
 
 /// A connected social media account (Facebook Page, Instagram, WhatsApp)
 model SocialChannel {
-  id             String         @id @default(cuid())
-  organizationId String
-  brandId        String
+  id               String         @id @default(cuid())
+  organizationId   String
+  brandId          String
   /// FACEBOOK | INSTAGRAM | WHATSAPP | TWITTER | LINKEDIN | TIKTOK
-  platform       String
+  platform         String
   /// Platform account id (external)
-  externalId     String?
-  name           String
+  externalId       String?
+  name             String
   /// Handle/username on the platform
-  handle         String?
+  handle           String?
   /// Access token (encrypted at rest)
-  tokenCipher    String?
-  tokenIv        String?
-  tokenTag       String?
+  tokenCipher      String?
+  tokenIv          String?
+  tokenTag         String?
   /// Token expiry
-  tokenExpiresAt DateTime?
+  tokenExpiresAt   DateTime?
+  /// Refresh token, sealed like the access token (TikTok access tokens last a day)
+  refreshCipher    String?
+  refreshIv        String?
+  refreshTag       String?
+  refreshExpiresAt DateTime?
   /// ACTIVE | DISCONNECTED | EXPIRED | ERROR
-  status         String         @default("ACTIVE")
-  archivedAt     DateTime?
+  status           String         @default("ACTIVE")
+  archivedAt       DateTime?
   /// Channel-level metadata (page id, permissions, etc.)
-  metadata       Json?
-  connectedById  String?
-  connectedAt    DateTime       @default(now())
-  lastUsedAt     DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  brand          Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
-  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  posts          SocialPost[]
-  conversations  Conversation[]
+  metadata         Json?
+  connectedById    String?
+  connectedAt      DateTime       @default(now())
+  lastUsedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  brand            Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  organization     Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  posts            SocialPost[]
+  conversations    Conversation[]
 
   @@index([organizationId])
   @@index([brandId])
@@ -770,11 +818,11 @@ model WebhookEvent {
 /// Tracks an AI content generation job from Higgsfield.
 /// Status flow: DRAFT → GENERATING → READY (or FAILED)
 model GeneratedAsset {
-  id                   String              @id @default(cuid())
+  id                   String               @id @default(cuid())
   organizationId       String
   brandId              String?
   /// DRAFT | GENERATING | READY | FAILED
-  status               String              @default("DRAFT")
+  status               String               @default("DRAFT")
   /// IMAGE | VIDEO
   mediaType            String
   /// Higgsfield endpoint used, e.g. 'flux-pro/kontext/max/text-to-image'
@@ -791,19 +839,19 @@ model GeneratedAsset {
   mimeType             String?
   /// Key-value extras from the generation API response
   metadata             Json?
-  requestId            String              @unique
+  requestId            String               @unique
   /// Higgsfield request_id for status polling
   externalRequestId    String?
   /// Who created this generation
   createdById          String
   /// When the user initiated generation
-  createdAt            DateTime            @default(now())
+  createdAt            DateTime             @default(now())
   /// When status became READY (asset available)
   readyAt              DateTime?
   /// When the generation failed
   failedAt             DateTime?
   /// Download count
-  downloadCount        Int                 @default(0)
+  downloadCount        Int                  @default(0)
   /// When the asset was last downloaded
   lastDownloadedAt     DateTime?
   /// Clip length requested, in seconds (video only)
@@ -814,9 +862,9 @@ model GeneratedAsset {
   resolution           String?
   /// Credits debited for this generation (0 for an INTERNAL-plan organisation).
   /// Rows made before 2 Oct 2026 hold image/video *tokens* here.
-  tokensCharged        Int                 @default(0)
+  tokensCharged        Int                  @default(0)
   /// Pinned to the public landing page by a platform admin
-  showcase             Boolean             @default(false)
+  showcase             Boolean              @default(false)
   showcaseTitle        String?
   showcasedAt          DateTime?
   /// The public order this generation fulfils, when it does
@@ -839,16 +887,17 @@ model GeneratedAsset {
   providerMilliCredits Int?
   /// The same in USD micro-units (1 000 000 = US$1), when the provider says
   providerUsdMicros    Int?
-  updatedAt            DateTime            @default(now()) @updatedAt
-  order                Order?              @relation(fields: [orderId], references: [id], onDelete: SetNull)
-  campaign             Campaign?           @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  thread               StudioThread?       @relation(fields: [threadId], references: [id], onDelete: SetNull)
-  parent               GeneratedAsset?     @relation("AssetLineage", fields: [parentAssetId], references: [id], onDelete: SetNull)
-  children             GeneratedAsset[]    @relation("AssetLineage")
+  updatedAt            DateTime             @default(now()) @updatedAt
+  order                Order?               @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  campaign             Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  thread               StudioThread?        @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  parent               GeneratedAsset?      @relation("AssetLineage", fields: [parentAssetId], references: [id], onDelete: SetNull)
+  children             GeneratedAsset[]     @relation("AssetLineage")
   submissions          ContentSubmission[]
-  brand                Brand?              @relation(fields: [brandId], references: [id])
-  creator              User                @relation("AssetCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  organization         Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand                Brand?               @relation(fields: [brandId], references: [id])
+  creator              User                 @relation("AssetCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  organization         Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  feedback             GenerationFeedback[]
 
   @@index([organizationId])
   @@index([brandId])
@@ -1316,6 +1365,8 @@ model Subscription {
   /// What the customer agreed to when they bought or last changed the plan:
   /// renewals charge this and grant this, whatever the admin's price list says now
   priceCents            Int          @default(0)
+  /// KES or USD: the currency priceCents is in, and the one renewals charge
+  currency              String       @default("KES")
   creditsPerMonth       Int          @default(0)
   /// Yearly plans grant their credits month by month; when the next grant is due
   nextGrantAt           DateTime?
@@ -1341,20 +1392,26 @@ model Subscription {
 
 /// A Video Studio project: one chat thread and the clips made in it.
 model StudioThread {
-  id             String           @id @default(cuid())
+  id             String             @id @default(cuid())
   organizationId String
   createdById    String
   title          String
   /// Set when the project produces a public order; its generations are attached to that order
   orderId        String?
   archivedAt     DateTime?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  creator        User             @relation("StudioThreadCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  order          Order?           @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The pickers and Studio choices last used in this project, restored when it is opened again
+  context        Json?
+  /// What the prompt director noted as decided so far in this project (setting, look, changes asked for)
+  memory         String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  creator        User               @relation("StudioThreadCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  order          Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
   messages       StudioMessage[]
   assets         GeneratedAsset[]
+  attachments    StudioAttachment[]
+  stories        Story[]
 
   @@index([organizationId, archivedAt, updatedAt])
   @@index([orderId])
@@ -1603,36 +1660,93 @@ model AutomationRun {
 /// of reference images that every agency can browse and use in the Studio.
 /// Global (not per organisation).
 model Template {
-  id          String          @id @default(cuid())
-  title       String
-  slug        String          @unique
-  description String
-  category    String?
+  id             String          @id @default(cuid())
+  title          String
+  slug           String          @unique
+  description    String
+  category       String?
   /// Text put in front of the prompt when this template is used (optional)
-  promptHint  String?
+  promptHint     String?
   /// DRAFT | PUBLISHED
-  status      String          @default("DRAFT")
-  createdById String?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-  images      TemplateImage[]
+  status         String          @default("DRAFT")
+  /// The organisation that made it; null for the platform team's templates
+  organizationId String?
+  /// PRIVATE (its organisation only) | PUBLIC (every organisation). Platform templates are PUBLIC.
+  visibility     String          @default("PUBLIC")
+  /// A platform admin took a public template out of the shared list (it stays usable by its own organisation)
+  hiddenAt       DateTime?
+  hiddenReason   String?
+  hiddenById     String?
+  createdById    String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  images         TemplateImage[]
+  organization   Organization?   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([status, updatedAt])
+  @@index([organizationId, updatedAt])
+  @@index([visibility, status])
 }
 
 model TemplateImage {
-  id            String   @id @default(cuid())
-  templateId    String
+  id               String   @id @default(cuid())
+  templateId       String
   /// Path under storage/ (server-generated, never from the upload)
-  storageKey    String
-  mimeType      String
-  fileSizeBytes Int
-  caption       String?
-  sortOrder     Int      @default(0)
-  createdAt     DateTime @default(now())
-  template      Template @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  storageKey       String
+  mimeType         String
+  fileSizeBytes    Int
+  caption          String?
+  sortOrder        Int      @default(0)
+  /// Where it came from: null (uploaded) | PINTEREST
+  sourceProvider   String?
+  /// The pin's page, for the credit link
+  sourceUrl        String?
+  sourceExternalId String?
+  sourceAuthor     String?
+  sourceAuthorUrl  String?
+  /// False for someone else's pin: such an image keeps its template private
+  sourceOwned      Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  template         Template @relation(fields: [templateId], references: [id], onDelete: Cascade)
 
   @@index([templateId, sortOrder])
+}
+
+/// An organisation's sign-in to a service that is not a publishing channel:
+/// Pinterest (to search its own pins and boards for templates) and TikTok's
+/// Business API (to read and answer comments on a connected TikTok account).
+/// Tokens are sealed with the organisation id as additional data.
+model ExternalAccount {
+  id               String       @id @default(cuid())
+  organizationId   String
+  /// PINTEREST | TIKTOK_BUSINESS
+  provider         String
+  /// TIKTOK_BUSINESS: the TikTok channel whose comments it answers
+  channelId        String?
+  externalId       String
+  name             String
+  handle           String?
+  accessCipher     String
+  accessIv         String
+  accessTag        String
+  accessExpiresAt  DateTime?
+  refreshCipher    String?
+  refreshIv        String?
+  refreshTag       String?
+  refreshExpiresAt DateTime?
+  scopes           String[]     @default([])
+  /// ACTIVE | DISCONNECTED
+  status           String       @default("ACTIVE")
+  /// Provider bookkeeping, e.g. the newest comment already seen
+  metadata         Json?
+  connectedById    String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider, externalId])
+  @@index([provider, status])
+  @@index([channelId])
 }
 
 /// A recurring character (a mascot, a model, a persona) an agency keeps
@@ -1674,6 +1788,140 @@ model CharacterImage {
   @@index([characterId, sortOrder])
 }
 
+/// A picture of a product. Stored like a character's images.
+model ProductImage {
+  id            String        @id @default(cuid())
+  productId     String
+  storageKey    String
+  mimeType      String
+  fileSizeBytes Int
+  sortOrder     Int           @default(0)
+  createdAt     DateTime      @default(now())
+  product       CatalogueItem @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+}
+
+/// Every change to a tracked product's stock, so the count can always be explained.
+model StockMovement {
+  id             String        @id @default(cuid())
+  productId      String
+  /// Denormalized for tenant queries
+  organizationId String
+  /// Units added (positive) or removed (negative)
+  delta          Int
+  /// RESTOCK | SALE | ADJUSTMENT | DAMAGED | RETURN | INITIAL
+  reason         String
+  note           String?
+  balanceAfter   Int
+  userId         String?
+  createdAt      DateTime      @default(now())
+  product        CatalogueItem @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+/// A file kept with a brand: a second picture, a style guide PDF, a price list.
+model BrandAttachment {
+  id             String   @id @default(cuid())
+  brandId        String
+  organizationId String
+  /// IMAGE | DOCUMENT
+  kind           String
+  label          String
+  fileName       String
+  storageKey     String
+  mimeType       String
+  fileSizeBytes  Int
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  brand          Brand    @relation(fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([brandId, sortOrder])
+}
+
+/// A picture already uploaded to Higgsfield (their presigned-upload flow), remembered by the
+/// picture's hash so the same file is not sent twice. Their upload links last an hour; we
+/// reuse the returned public URL only until it is older than `expiresAt`.
+model ProviderFile {
+  id        String   @id @default(cuid())
+  sha256    String
+  provider  String   @default("HIGGSFIELD")
+  url       String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([provider, sha256])
+  @@index([expiresAt])
+}
+
+/// A standing instruction to make content on a schedule and post it (or hold it for approval).
+model Autopilot {
+  id                  String         @id @default(cuid())
+  organizationId      String
+  brandId             String
+  name                String
+  enabled             Boolean        @default(false)
+  /// APPROVE_FIRST | AUTO_POST
+  mode                String         @default("APPROVE_FIRST")
+  /// IMAGE | VIDEO
+  contentKind         String         @default("IMAGE")
+  seconds             Int?
+  aspectRatio         String         @default("1:1")
+  productIds          String[]
+  characterIds        String[]
+  templateId          String?
+  channelIds          String[]
+  /// What the posts should be about / how they should feel, in the owner's words
+  guidance            String         @default("")
+  /// { days: [1..7 Mon..Sun], times: ["09:00"] } in `timezone`
+  schedule            Json
+  timezone            String         @default("Africa/Nairobi")
+  nextRunAt           DateTime?
+  lastRunAt           DateTime?
+  /// Most credits the autopilot may spend in a calendar month; null = no cap
+  monthlyCreditCap    Int?
+  consecutiveFailures Int            @default(0)
+  /// Why it switched itself off, shown to the owner
+  pausedReason        String?
+  rotation            Int            @default(0)
+  createdById         String
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  organization        Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand               Brand          @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  runs                AutopilotRun[]
+
+  @@index([organizationId, enabled])
+  @@index([enabled, nextRunAt])
+}
+
+/// One scheduled occasion of an autopilot. `slotKey` makes a slot happen once however often the job is delivered.
+model AutopilotRun {
+  id             String       @id @default(cuid())
+  autopilotId    String
+  organizationId String
+  /// ISO time of the schedule slot this run is for
+  slotKey        String
+  /// PLANNED | GENERATING | AWAITING_APPROVAL | SCHEDULED | PUBLISHED | REJECTED | SKIPPED | FAILED
+  status         String       @default("PLANNED")
+  assetId        String?
+  postIds        String[]
+  caption        String?
+  /// Why it was skipped or failed, or what it is waiting for
+  reason         String?
+  creditsSpent   Int          @default(0)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  autopilot      Autopilot    @relation(fields: [autopilotId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([autopilotId, slotKey])
+  @@index([organizationId, status])
+  @@index([autopilotId, createdAt])
+}
+
 /// Which characters take part in a campaign.
 model CampaignCharacter {
   campaignId  String
@@ -1685,7 +1933,6 @@ model CampaignCharacter {
   @@id([campaignId, characterId])
   @@index([characterId])
 }
-
 
 /// A way of signing in that is not a password: today Google.
 model AuthIdentity {
@@ -1726,4 +1973,419 @@ model AuthToken {
 
   @@index([userId, purpose, usedAt])
   @@index([expiresAt])
+}
+
+/// A conversation with the in-app assistant (src/server/assistant.ts). Belongs to one person in one team.
+model AssistantThread {
+  id               String             @id @default(cuid())
+  organizationId   String
+  userId           String
+  title            String             @default("New chat")
+  /// A rolling summary of the messages older than the ones sent to the model each turn
+  summary          String?
+  /// The newest message the summary covers (by createdAt)
+  summaryThroughAt DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages         AssistantMessage[]
+
+  @@index([organizationId, userId, updatedAt])
+}
+
+model AssistantMessage {
+  id             String              @id @default(cuid())
+  threadId       String
+  organizationId String
+  /// USER | ASSISTANT
+  role           String
+  text           String
+  /// Pictures the person attached: [{ key, mimeType }] (stored files, served only to the team)
+  attachments    Json                @default("[]")
+  /// "free" | "paid": which assistant answered
+  tier           String?
+  model          String?
+  createdAt      DateTime            @default(now())
+  thread         AssistantThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  proposals      AssistantProposal[]
+
+  @@index([threadId, createdAt])
+  @@index([organizationId, role, createdAt])
+}
+
+/// Something the assistant suggests doing. Nothing happens until the person presses Apply.
+model AssistantProposal {
+  id             String           @id @default(cuid())
+  messageId      String
+  organizationId String
+  userId         String
+  tool           String
+  args           Json
+  /// What it would do, in plain words
+  summary        String
+  /// PENDING | APPLIED | DISMISSED | EXPIRED | FAILED
+  status         String           @default("PENDING")
+  result         Json?
+  error          String?
+  createdAt      DateTime         @default(now())
+  decidedAt      DateTime?
+  message        AssistantMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([organizationId, userId, status])
+}
+
+/// A heading the public blog groups posts under (News, Guides, Case studies).
+/// Scoped to the organisation; each slug is unique within it.
+model BlogCategory {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  slug           String
+  description    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  posts          BlogPost[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+}
+
+/// A blog entry: written by an admin or drafted by AI, reviewed, then published.
+/// Published posts of the operator's organisation (BLOG_ORGANIZATION_SLUG) are
+/// public at /blog/<slug>; drafts and archived posts never leave the console.
+/// Status flow: DRAFT -> PUBLISHED (or ARCHIVED to take it off the site).
+model BlogPost {
+  id             String        @id @default(cuid())
+  organizationId String
+  title          String
+  /// Kebab-case, unique within the organisation; from the title unless the author overrides it
+  slug           String
+  /// The short standfirst shown on cards and used as the default SEO description
+  excerpt        String?
+  /// The article itself, in Markdown
+  body           String        @default("")
+  /// Cover image URL, shown on the card and the article
+  coverImageUrl  String?
+  /// DRAFT | PUBLISHED | ARCHIVED
+  status         String        @default("DRAFT")
+  publishedAt    DateTime?
+  categoryId     String?
+  authorId       String?
+  /// SEO: title tag (falls back to the post title), meta description, keywords
+  seoTitle       String?
+  seoDescription String?
+  seoKeywords    String[]      @default([])
+  /// Share-card image; the generated /og card is used when empty
+  ogImageUrl     String?
+  /// Overrides the canonical link (only for content republished from elsewhere)
+  canonicalUrl   String?
+  /// Keep this post out of search results while it stays readable by link
+  noindex        Boolean       @default(false)
+  /// AI draft provenance: prompt, model, request id (src/server/blog.ts)
+  aiMetadata     Json?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  author         User?         @relation("BlogAuthor", fields: [authorId], references: [id])
+  category       BlogCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, status, publishedAt])
+  @@index([categoryId])
+}
+
+/// What a person thought of a finished image or video. It teaches the Studio about the brand (BrandMemoryNote).
+model GenerationFeedback {
+  id             String         @id @default(cuid())
+  organizationId String
+  assetId        String
+  userId         String
+  /// UP | DOWN, or null when the person only kept it
+  rating         String?
+  /// Short reasons picked in the Studio (src/lib/studio-feedback.ts)
+  reasons        String[]       @default([])
+  /// Kept as a favourite
+  kept           Boolean        @default(false)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  asset          GeneratedAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, userId])
+  @@index([organizationId, createdAt])
+}
+
+/// One thing the Studio keeps in mind for a brand's images and videos. LEARNED notes are rewritten from feedback; MANUAL ones are the team's own and never changed by the Studio.
+model BrandMemoryNote {
+  id             String       @id @default(cuid())
+  organizationId String
+  brandId        String
+  text           String
+  /// LEARNED | MANUAL
+  source         String       @default("MANUAL")
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand          Brand        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  createdBy      User?        @relation("BrandMemoryNoteAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([brandId, source])
+  @@index([organizationId])
+}
+
+/// A file attached to a Studio message (a picture, an MP4 clip or a WAV): sent to the model as a reference.
+model StudioAttachment {
+  id              String       @id @default(cuid())
+  organizationId  String
+  threadId        String
+  createdById     String
+  /// IMAGE | VIDEO | AUDIO
+  kind            String
+  name            String
+  storageKey      String
+  mimeType        String
+  bytes           Int
+  /// For clips and audio, read from the file (references total 30 seconds at most)
+  durationSeconds Float?
+  createdAt       DateTime     @default(now())
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  thread          StudioThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([organizationId])
+}
+
+/// A phone or browser that asked for push notifications (the installed app). One row per
+/// endpoint; a push service answering 404/410 removes it. The keys are the browser's public
+/// encryption keys for this endpoint, not secrets of ours.
+model PushSubscription {
+  id         String    @id @default(cuid())
+  userId     String
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  /// Shown in the person's device list ("Android phone, Chrome")
+  label      String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// ── Marketing email (platform admins) ───────────────────────────────────
+
+/// A business the platform markets Tari Studio to (Platform admin -> Marketing). Imported from
+/// Excel or added by hand; only publicly listed business details. One row per email address;
+/// a business with no email yet is kept (email null) so it can be filled in later.
+model MarketingContact {
+  id               String          @id @default(cuid())
+  company          String
+  /// Lower-cased; the one address campaigns go to
+  email            String?         @unique
+  /// Further addresses from the same listing; never mailed automatically
+  otherEmails      String[]        @default([])
+  phone            String?
+  category         String?
+  segment          String?
+  address          String?
+  website          String?
+  notes            String?
+  /// Sheet names and labels from imports, for filtering
+  tags             String[]        @default([])
+  /// Where it came from ("taristudio_kenya_marketing_sales_leads.xlsx", "Added by hand")
+  source           String?
+  /// ACTIVE | UNSUBSCRIBED | BOUNCED
+  status           String          @default("ACTIVE")
+  unsubscribedAt   DateTime?
+  /// The secret in the unsubscribe link
+  unsubscribeToken String          @unique
+  lastEmailedAt    DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  sends            MarketingSend[]
+
+  @@index([status])
+  @@index([category])
+  @@index([company])
+}
+
+/// An editable email design: subject, preview text and a Markdown body with images and
+/// buttons, rendered into the branded, responsive layout (src/lib/marketing-email.ts).
+model MarketingTemplate {
+  id          String    @id @default(cuid())
+  name        String
+  subject     String
+  /// The grey line inboxes show after the subject
+  preheader   String?
+  /// Picture across the top of the email (https:// or a site path)
+  heroImage   String?
+  body        String
+  createdById String?
+  updatedById String?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// A picture uploaded for emails. Served publicly at /email-images/<id> so mail clients can
+/// load it; the id is unguessable and nothing else is served from that path.
+model MarketingImage {
+  id          String   @id @default(cuid())
+  name        String
+  storageKey  String
+  mimeType    String
+  bytes       Int
+  width       Int?
+  height      Int?
+  createdById String?
+  createdAt   DateTime @default(now())
+}
+
+/// One send: a bulk campaign or a single email. The design is copied in when it is created,
+/// so editing the template later never changes what was sent.
+model MarketingCampaign {
+  id          String          @id @default(cuid())
+  name        String
+  /// BULK | SINGLE
+  kind        String          @default("BULK")
+  templateId  String?
+  subject     String
+  preheader   String?
+  heroImage   String?
+  body        String
+  /// The filter that chose the recipients (shown on the campaign page)
+  audience    Json?
+  /// QUEUED | SENDING | SENT | CANCELLED
+  status      String          @default("QUEUED")
+  total       Int             @default(0)
+  sent        Int             @default(0)
+  failed      Int             @default(0)
+  skipped     Int             @default(0)
+  createdById String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime        @default(now())
+  sends       MarketingSend[]
+
+  @@index([createdAt])
+}
+
+/// One recipient of a campaign and what happened (QUEUED | SENDING | SENT | FAILED | SKIPPED).
+model MarketingSend {
+  id         String            @id @default(cuid())
+  campaignId String
+  contactId  String
+  email      String
+  status     String            @default("QUEUED")
+  error      String?
+  sentAt     DateTime?
+  createdAt  DateTime          @default(now())
+  campaign   MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact    MarketingContact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, contactId])
+  @@index([campaignId, status])
+  @@index([contactId])
+}
+
+/// A long-lived credential for the public API and the MCP server (Settings -> API & AI access).
+/// The key itself is shown once and never stored: only its SHA-256. It acts as the person
+/// who made it, inside one organisation, with their role (narrowed to reads when scope is READ),
+/// and never satisfies the two-factor check, so MFA-gated actions stay with signed-in people.
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  /// What the person called it ("Claude Desktop", "Zapier")
+  name           String
+  /// The first characters of the key, so it can be recognised in the list
+  prefix         String
+  /// SHA-256 (hex) of the full key
+  keyHash        String       @unique
+  /// FULL | READ
+  scope          String       @default("FULL")
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([userId])
+}
+
+/// Story Studio (src/server/stories.ts, src/lib/narrative.ts): an idea developed into a storybook.
+/// DIRECTIONS (the worker is writing options) -> CHOOSING -> DEVELOPING -> READY; FAILED says why in `error`.
+model Story {
+  id             String       @id @default(cuid())
+  organizationId String
+  brandId        String?
+  createdById    String
+  title          String
+  idea           String
+  /// Genre keys, the first leads (src/lib/narrative.ts GENRES)
+  genres         String[]
+  structure      String
+  techniques     String[]     @default([])
+  /// Pacing, intensity, chronology, ending, narration, audience, culture
+  controls       Json
+  /// ad | short | short-film | episode
+  format         String
+  /// A LANGUAGES key (src/lib/prompt-recipes.ts)
+  language       String       @default("en-KE")
+  /// Characters from the team's library the story must use
+  characterIds   String[]     @default([])
+  status         String       @default("DIRECTIONS")
+  error          String?
+  /// The options the developer proposed: StoryDirection[]
+  directions     Json?
+  /// Index into directions of the one the person developed
+  chosen         Int?
+  /// The person's note when they chose
+  chosenNote     String?
+  /// The storybook without its scenes (premise, characters, setting, conflict, climax...): StoryBook minus scenes
+  book           Json?
+  /// The Studio project its scenes are produced in
+  threadId       String?
+  /// The assembled film: { status: ASSEMBLING|READY|FAILED, assetId, captionsKey, vttKey, seconds, burnCaptions, error, builtAt }
+  film           Json?
+  archivedAt     DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  brand          Brand?       @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  creator        User         @relation("StoryCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  thread         StudioThread? @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  scenes         StoryScene[]
+
+  @@index([organizationId, archivedAt, updatedAt])
+  @@index([brandId])
+}
+
+/// One scene of a storybook; editable, and produced as one Studio quote and clip.
+model StoryScene {
+  id             String       @id @default(cuid())
+  storyId        String
+  organizationId String
+  position       Int
+  /// The fields of src/lib/narrative.ts StoryScene (title, beat, visual, dialogue, camera...)
+  data           Json
+  /// Film edit: { include, trimStart, trimEnd } (src/lib/film.ts)
+  edit           Json?
+  /// The Studio quote it was turned into, and the clip generated from it
+  quoteMessageId String?
+  assetId        String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  story          Story        @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, position])
+  @@index([organizationId])
 }

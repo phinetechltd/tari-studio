@@ -85,6 +85,19 @@ body {
   color: rgb(var(--c-ink));
 }
 
+/*
+ * The phone tab bar's height (src/components/sidebar.tsx sets html.has-tabbar).
+ * Fixed things near the bottom add it, so the bar never covers them.
+ */
+:root {
+  --tabbar: 0px;
+}
+@media (max-width: 1023.98px) {
+  html.has-tabbar {
+    --tabbar: calc(64px + env(safe-area-inset-bottom));
+  }
+}
+
 body {
   font-family: var(--font-inter), Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;

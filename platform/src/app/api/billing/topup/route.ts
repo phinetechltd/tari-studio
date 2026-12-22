@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 const body = z.object({
   pack: z.string().min(1).max(40),
   method: z.enum(["MPESA", "PAYSTACK"]),
+  currency: z.enum(["KES", "USD"]).optional(),
   phone: z.string().trim().max(20).optional(),
   email: z.string().trim().max(254).optional(),
 });
