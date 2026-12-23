@@ -197,7 +197,11 @@ function live(): PinterestProvider {
 
 // ── simulator ────────────────────────────────────────────────────────────
 
-const SAMPLE = ["burger", "coffee", "fashion", "nairobi", "perfume", "phone", "skincare", "sneakers"] as const;
+/** The simulator's pins: scenes of the landing page's storybook (public/showcase/stories/forgotten-city/) */
+const SAMPLE = ["lab", "glyphs", "cavern", "console", "auditorium", "coast", "sonar", "doorway"] as const;
+const SAMPLE_SCENE: Record<(typeof SAMPLE)[number], string> = { lab: "01", glyphs: "03", cavern: "05", console: "06", auditorium: "09", coast: "11", sonar: "15", doorway: "16" };
+export const SIMULATED_PIN_DIR = "/showcase/stories/forgotten-city/";
+const samplePicture = (s: (typeof SAMPLE)[number]) => `${SIMULATED_PIN_DIR}scene-${SAMPLE_SCENE[s]}.jpg`;
 
 function samplePins(query: string, source: PinResult["source"], owned: boolean): PinResult[] {
   const q = query.trim().toLowerCase();
@@ -206,7 +210,7 @@ function samplePins(query: string, source: PinResult["source"], owned: boolean):
     id: `${source === "partner" ? 9000 : 1000}${i + 1}${s.length}`,
     title: `${s.charAt(0).toUpperCase()}${s.slice(1)} moodboard`,
     description: `Simulated ${source === "partner" ? "Pinterest" : "own"} pin about ${s}.`,
-    imageUrl: `/showcase/samples/${s}.jpg`,
+    imageUrl: samplePicture(s),
     link: pinPage(`${source === "partner" ? 9000 : 1000}${i + 1}${s.length}`),
     author: owned ? "your-studio" : "pinterest-creator",
     authorUrl: owned ? "https://www.pinterest.com/your-studio/" : "https://www.pinterest.com/pinterest-creator/",
@@ -234,8 +238,8 @@ const simulator: PinterestProvider = {
   },
   async boards() {
     return [
-      { id: "1001", name: "Launch ideas", pinCount: 4, cover: "/showcase/samples/sneakers.jpg" },
-      { id: "1002", name: "Food & drink", pinCount: 2, cover: "/showcase/samples/coffee.jpg" },
+      { id: "1001", name: "Story scenes", pinCount: 4, cover: samplePicture("coast") },
+      { id: "1002", name: "Coast", pinCount: 2, cover: samplePicture("lab") },
     ];
   },
   async boardPins({ boardId }) {

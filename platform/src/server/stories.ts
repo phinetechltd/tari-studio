@@ -31,14 +31,15 @@ import {
 } from "@/lib/narrative";
 import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
-import { byKey, GENRES } from "@/lib/narrative";
-import { referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
+import { byKey, GENRES, type PictureStyle } from "@/lib/narrative";
+import { characterPortraitPrompt, referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
+import { aiPictures } from "./ai-pictures";
 import { characterSchema, createCharacter } from "./characters";
 import { assetView, creditsFor, requestGeneration } from "./generation";
 import { enqueue } from "./jobs";
@@ -153,6 +154,8 @@ export interface StoryView {
   estimateCredits: number;
   threadId: string | null;
   film: FilmView | null;
+  /** The book's characters, each with its library character and portrait when it has one */
+  cast: CastView[];
   createdAt: string;
   updatedAt: string;
 }
@@ -160,6 +163,53 @@ export interface StoryView {
 export async function getStory(principal: Principal, id: string): Promise<StoryView> {
   const s = await owned(principal, id);
   return storyView(s);
+}
+
+/** One of the book's characters as the team's library knows it. */
+export interface CastView {
+  index: number;
+  name: string;
+  role: string;
+  /** The library character it is mapped to, by name */
+  characterId: string | null;
+  /** Its first picture, when it has one */
+  picture: string | null;
+  /** A portrait is being drawn */
+  drawing: boolean;
+}
+
+const nameKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The book's characters mapped to the story's library characters by name, with their portraits. */
+async function castOf(s: Pick<Story, "organizationId" | "characterIds" | "book">): Promise<CastView[]> {
+  const book = s.book as unknown as BookMeta | null;
+  if (!book?.characters?.length) return [];
+  const library = s.characterIds.length
+    ? await db.character.findMany({
+        where: { id: { in: s.characterIds }, organizationId: s.organizationId, archivedAt: null },
+        select: { id: true, name: true, images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], take: 1, select: { id: true } } },
+      })
+    : [];
+  const byName = new Map(library.map((c) => [nameKey(c.name), c]));
+  const ids = library.map((c) => c.id);
+  const pending = ids.length
+    ? await db.generatedAsset.findMany({
+        where: { organizationId: s.organizationId, mediaType: "IMAGE", status: { in: ["DRAFT", "GENERATING"] }, archivedAt: null, OR: ids.map((id) => ({ metadata: { path: ["attachTo", "id"], equals: id } })) },
+        select: { metadata: true },
+      })
+    : [];
+  const drawing = new Set(pending.map((p) => (p.metadata as { attachTo?: { id?: string } } | null)?.attachTo?.id).filter(Boolean));
+  return book.characters.map((ch, index) => {
+    const c = byName.get(nameKey(ch.name));
+    return {
+      index,
+      name: ch.name,
+      role: ch.role ?? "",
+      characterId: c?.id ?? null,
+      picture: c?.images[0] ? `/api/characters/images/${c.images[0].id}` : null,
+      drawing: Boolean(c && drawing.has(c.id)),
+    };
+  });
 }
 
 async function storyView(s: Story): Promise<StoryView> {
@@ -268,6 +318,7 @@ async function storyView(s: Story): Promise<StoryView> {
     estimateCredits: scenes.reduce((n, x) => n + x.estimateCredits, 0),
     threadId: s.threadId,
     film,
+    cast: await castOf(s),
     createdAt: s.createdAt.toISOString(),
     updatedAt: s.updatedAt.toISOString(),
   };
@@ -536,10 +587,74 @@ export async function saveStoryCharacter(principal: Principal, storyId: string, 
   const book = story.book as unknown as BookMeta | null;
   const ch: StoryCharacter | undefined = book?.characters?.[index];
   if (!ch) throw new ApiError(404, "NOT_FOUND", "Character not found in this story.");
-  const description = [ch.look, ch.role && `Role: ${ch.role}`, ch.voice && `Voice: ${ch.voice}`].filter(Boolean).join(". ").slice(0, 600);
-  const created = await createCharacter(principal, characterSchema.parse({ name: ch.name.slice(0, 80).padEnd(2, "."), description, brandId: story.brandId }), request);
-  await db.story.update({ where: { id: story.id }, data: { characterIds: [...new Set([...story.characterIds, created.id])].slice(0, 3) } });
+  const created = await libraryCharacterFor(principal, story, ch, request);
+  await db.story.update({ where: { id: story.id }, data: { characterIds: [...new Set([...story.characterIds, created.id])].slice(0, MAX_STORY_CAST) } });
   return { id: created.id, name: ch.name };
+}
+
+/** A story can draw on up to this many library characters (a book has at most 8). */
+const MAX_STORY_CAST = 8;
+
+/** The library character for one of the book's characters: the team's own of that name, or a new one. */
+async function libraryCharacterFor(principal: Principal, story: Pick<Story, "id" | "organizationId" | "brandId" | "characterIds">, ch: StoryCharacter, request?: Request): Promise<{ id: string }> {
+  const same = await db.character.findMany({
+    where: { organizationId: story.organizationId, archivedAt: null, name: { equals: ch.name.trim(), mode: "insensitive" } },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const inStory = same.find((c) => story.characterIds.includes(c.id));
+  if (inStory ?? same[0]) return (inStory ?? same[0])!;
+  const description = [ch.look, ch.role && `Role: ${ch.role}`, ch.voice && `Voice: ${ch.voice}`].filter(Boolean).join(". ").slice(0, 600);
+  return createCharacter(principal, characterSchema.parse({ name: ch.name.slice(0, 80).padEnd(2, "."), description, brandId: story.brandId }), request);
+}
+
+/**
+ * "Bring the cast to life": every character in the book is kept in the team's character library
+ * (an existing one of the same name is used), and each without a picture gets a portrait in the
+ * story's picture style. Scenes are then drawn from those portraits, so faces stay the same in
+ * every scene and edition. Portraits are charged like any picture; the total is checked first.
+ */
+export async function bringCastToLife(principal: Principal, storyId: string, request?: Request): Promise<BatchResult> {
+  const story = await owned(principal, storyId);
+  const book = story.book as unknown as BookMeta | null;
+  if (story.status !== "READY" || !book?.characters?.length) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const ids: string[] = [];
+  for (const ch of book.characters) ids.push((await libraryCharacterFor(principal, { ...story, characterIds: [...story.characterIds, ...ids] }, ch, request)).id);
+  const characterIds = [...new Set([...ids, ...story.characterIds])].slice(0, MAX_STORY_CAST);
+  const saved = await db.story.update({ where: { id: story.id }, data: { characterIds } });
+
+  const cast = await castOf(saved);
+  const todo = cast.filter((c) => c.characterId && !c.picture && !c.drawing);
+  if (todo.length === 0) return { story: await storyView(saved), started: 0, note: cast.every((c) => c.picture) ? "Every character already has a portrait." : null };
+  const controls = storyControlsSchema.parse(story.controls ?? {});
+  let started = 0;
+  let note: string | null = null;
+  for (const c of todo) {
+    const ch = book.characters[c.index]!;
+    try {
+      await aiPictures(
+        principal,
+        "character",
+        c.characterId!,
+        { prompt: characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle }), count: 1, aspectRatio: "3:4", useCurrent: false, confirm: true },
+        request,
+      );
+      started++;
+    } catch (e) {
+      note = batchStop(e, started, todo.length - started, started === 1 ? "portrait" : "portraits");
+      if (!note) throw e;
+      break;
+    }
+  }
+  return { story: await getStory(principal, storyId), started, note };
+}
+
+/** Film stills or comic panels: how this story's scenes and portraits are drawn from now on. */
+export async function setPictureStyle(principal: Principal, storyId: string, style: PictureStyle): Promise<StoryView> {
+  const story = await owned(principal, storyId);
+  const controls = storyControlsSchema.parse(story.controls ?? {});
+  const saved = await db.story.update({ where: { id: story.id }, data: { controls: { ...controls, pictureStyle: style } } });
+  return storyView(saved);
 }
 
 // ── production ──────────────────────────────────────────────────────────
@@ -656,6 +771,7 @@ export async function createScenePicture(principal: Principal, storyId: string, 
     genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
     culture: controls.culture,
     referenced: sentNames,
+    pictureStyle: controls.pictureStyle,
   });
 
   await requestGeneration({
@@ -699,10 +815,11 @@ function batchStop(e: unknown, started: number, left: number, what: string): str
  * "Draw every scene": a picture for each scene that has none (finished or being drawn). The total is
  * checked against the credits first; each picture is charged as it starts, like a single one.
  */
-export async function drawAllScenes(principal: Principal, storyId: string, request?: Request): Promise<BatchResult> {
+export async function drawAllScenes(principal: Principal, storyId: string, request?: Request, opts: { again?: boolean } = {}): Promise<BatchResult> {
   const story = await getStory(principal, storyId);
   if (story.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
-  const todo = story.scenes.filter((s) => !s.picture || s.picture.status === "FAILED");
+  // Again: every scene that is not being drawn right now (a new look, or new portraits to draw from).
+  const todo = story.scenes.filter((s) => !s.picture || s.picture.status === "FAILED" || (opts.again && s.picture.status === "READY"));
   if (todo.length === 0) return { story, started: 0, note: "Every scene already has a picture." };
   const need = todo.reduce((n, s) => n + s.pictureCredits, 0);
   const w = await wallet(orgIdOf(principal));

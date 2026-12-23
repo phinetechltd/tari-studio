@@ -41,12 +41,12 @@ async function tenant() {
   return { orgId: org.id, userId: user.id, owner, brandId: brand.id };
 }
 
-async function sampleFile(name = "coffee.jpg"): Promise<File> {
-  const bytes = await readFile(path.resolve(process.cwd(), "public/showcase/samples", name));
+async function sampleFile(name = "scene-01.jpg"): Promise<File> {
+  const bytes = await readFile(path.resolve(process.cwd(), "public/showcase/stories/forgotten-city", name));
   return new File([bytes], name, { type: "image/jpeg" });
 }
 
-const OWN_PIN = "100016"; // the simulator's first own pin (burger)
+const OWN_PIN = "100013"; // the simulator's first own pin (lab)
 
 /** The TikTok simulator always signs in as the same account; release it from earlier tests and runs first. */
 async function releaseSimulatedTikTok() {

@@ -1,4 +1,4 @@
-import type { StoryBook, StoryCharacter, StoryScene } from "./narrative";
+import type { PictureStyle, StoryBook, StoryCharacter, StoryScene } from "./narrative";
 
 /**
  * A picture for one scene of a story (Story Studio's "Create picture"). Pure: the server
@@ -19,7 +19,25 @@ export interface ScenePictureOptions {
   culture?: string | null;
   /** Library characters whose pictures are sent as references, by name */
   referenced?: readonly string[];
+  /** Film stills (the default) or comic-book panels */
+  pictureStyle?: PictureStyle;
 }
+
+/** How a picture in each style is described to the model: what it is, and what it must not have. */
+export const PICTURE_STYLE_WORDS: Record<PictureStyle, { label: string; what: string; look: string; noText: string }> = {
+  film: {
+    label: "Film stills",
+    what: "A single cinematic still",
+    look: "photorealistic, natural skin tones, bright warm light, rich colour",
+    noText: "No captions, subtitles or added text; the first frame of the scene's video.",
+  },
+  comic: {
+    label: "Comic panels",
+    what: "A single comic-book panel illustration",
+    look: "hand-inked graphic-novel art, bold clean outlines, expressive faces, vibrant flat colour with soft shading",
+    noText: "No speech bubbles, captions, panel borders or lettering: the words are added on the page.",
+  },
+};
 
 const sentence = (s: string | null | undefined) => (s ?? "").trim().replace(/[.\s]+$/, "");
 
@@ -48,9 +66,10 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
   const place = [book.setting.place, book.setting.time].map(sentence).filter(Boolean).join(", ");
   const setting = place || book.setting.world ? `Setting: ${[place, sentence(book.setting.world).slice(0, 200)].filter(Boolean).join(". ")}.` : "";
   const mood = [scene.emotion, book.theme && `a story about ${sentence(book.theme)}`].map(sentence).filter(Boolean).join("; ");
-  const style = [book.blueprint.look, opts.genre && `${opts.genre} film`, opts.culture].map(sentence).filter(Boolean).join(", ");
+  const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
+  const style = [book.blueprint.look, opts.genre && `${opts.genre} ${opts.pictureStyle === "comic" ? "story" : "film"}`, opts.culture, words.look].map(sentence).filter(Boolean).join(", ");
   const parts = [
-    `A single cinematic still from scene ${position} of "${sentence(book.title)}"${scene.beat ? ` (${sentence(scene.beat)})` : ""}: ${sentence(scene.visual)}.`,
+    `${words.what} from scene ${position} of "${sentence(book.title)}"${scene.beat ? ` (${sentence(scene.beat)})` : ""}: ${sentence(scene.visual)}.`,
     scene.action ? `In this moment: ${sentence(scene.action)}.` : "",
     who,
     setting,
@@ -58,7 +77,7 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
     style ? `Style: ${style}.` : "",
     scene.lighting ? `Light: ${sentence(scene.lighting)}.` : "",
     scene.camera ? `Framing: ${sentence(scene.camera)}.` : "",
-    "No captions, subtitles or added text; the first frame of the scene's video.",
+    words.noText,
   ];
   let out = "";
   for (const p of parts.filter(Boolean)) {
@@ -67,4 +86,25 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
     out = next;
   }
   return out;
+}
+
+/**
+ * A character's portrait for the story's cast (Story → "Bring the cast to life"): head and
+ * shoulders, facing the viewer, in the story's picture style, so every scene can be drawn from it
+ * and the comic edition's cast page shows it.
+ */
+export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle"> = {}): string {
+  const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
+  const lead = opts.pictureStyle === "comic" ? "A comic-book character portrait" : "A cinematic character portrait";
+  return [
+    `${lead} of ${sentence(ch.name)}${ch.role ? `, ${sentence(ch.role)}` : ""}, from "${sentence(book.title)}".`,
+    ch.look ? `Looks: ${sentence(ch.look)}.` : "",
+    "Head and shoulders to mid-chest, facing the viewer, a warm open expression, the whole face clearly visible.",
+    [book.setting.place, opts.culture].map(sentence).filter(Boolean).length ? `Background: a soft, bright hint of ${[book.setting.place, opts.culture].map(sentence).filter(Boolean).join(", ")}.` : "",
+    `Style: ${[words.look, sentence(book.blueprint.look)].filter(Boolean).join(", ")}.`,
+    "No text, logos or lettering.",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 1000);
 }

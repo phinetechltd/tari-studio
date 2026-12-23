@@ -15,7 +15,7 @@ import { StorySteps } from "./story-steps";
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
 const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
 const rendering = (s: StoryView) =>
-  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING";
+  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing);
 
 function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink/75">{children}</span>;
@@ -439,7 +439,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
             <p className="mt-1 text-[11px] text-muted">Timeline: each block is a scene, its width its length. Green means the clip is made.</p>
           </nav>
 
-          <StorySteps story={story} onStory={setStory} setError={setError} />
+          <StorySteps story={story} onStory={setStory} setError={setError} canCast={canSaveCharacters} />
 
           <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-gradient-to-br from-primary/25 via-wash/[0.04] to-transparent p-8 sm:p-12" aria-label="Cover">
             <BookOpenText className="h-8 w-8 text-primary" />
@@ -460,7 +460,15 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
               {book.characters.map((ch, i) => (
                 <li key={ch.name} className="rounded-2xl border border-line p-4">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    {story.cast[i]?.picture ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={story.cast[i]!.picture!} alt={`${ch.name}'s portrait`} className="h-20 w-16 shrink-0 rounded-lg border border-line object-cover" loading="lazy" />
+                    ) : story.cast[i]?.drawing ? (
+                      <span className="flex h-20 w-16 shrink-0 items-center justify-center rounded-lg border border-dashed border-line text-muted" aria-label="Portrait being drawn">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      </span>
+                    ) : null}
+                    <div className="min-w-0 flex-1">
                       <h3 className="font-display text-lg font-bold">{ch.name}</h3>
                       {ch.role ? <p className="text-sm text-primary">{ch.role}</p> : null}
                     </div>
@@ -468,7 +476,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
                       <button
                         type="button"
                         className="btn-quiet !min-h-[32px] !px-2 text-xs"
-                        disabled={busy !== null || saved[i]}
+                        disabled={busy !== null || saved[i] || Boolean(story.cast[i]?.characterId)}
                         onClick={async () => {
                           setBusy(`char-${i}`);
                           const r = await callApi(`/api/stories/${story.id}/characters`, "POST", { index: i });
@@ -477,7 +485,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
                           setSaved((x) => ({ ...x, [i]: true }));
                         }}
                       >
-                        <UserPlus className="mr-1 inline h-3.5 w-3.5" /> {saved[i] ? "Saved" : "Save to characters"}
+                        <UserPlus className="mr-1 inline h-3.5 w-3.5" /> {saved[i] || story.cast[i]?.characterId ? "In your characters" : "Save to characters"}
                       </button>
                     ) : null}
                   </div>

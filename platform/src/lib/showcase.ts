@@ -3,16 +3,15 @@ import { videoCreditsFor, type Pricing } from "./pricing";
 /**
  * What the landing page shows, kept as data so page copy is not buried in JSX.
  *
- * Two kinds of footage, never mixed up:
+ * Only work made with the Studio:
  *
  *   - **Made with the Studio**: Tari's "Ondokea meter sharing" campaign
  *     (prepaid meters for landlords). The client's own campaign media,
  *     transcoded for the web into public/showcase/ and cut into short loops
  *     in public/showcase/clips/.
- *   - **Samples**: royalty-free stock clips from Pexels (public/showcase/
- *     samples/), downloaded with the owner's approval on 2 Oct 2026 to show
- *     the *kinds* of ad people make. They are labelled as stock on the page
- *     and must never be presented as output of the system.
+ *   - **Storybooks**: "The Curse of the Forgotten City" (FEATURED_STORY),
+ *     made with the Studio, its covers, cast and scenes. The page shows no
+ *     stock footage.
  *
  * Generations a platform admin pins from the library are added at runtime
  * (GeneratedAsset.showcase, served by src/app/showcase/[id]).
@@ -118,22 +117,50 @@ export const TARI_CLIPS: readonly Clip[] = [
   { src: "/showcase/clips/tari-mascot.mp4", poster: "/showcase/clips/tari-mascot.jpg", title: "Brand end card", tag: "Mascot · Logo", orientation: "landscape" },
 ];
 
-export interface SampleClip extends Clip {
-  /** The Pexels page the clip came from */
-  source: string;
+/** One of a story's cast, as drawn in its comic edition */
+export interface StoryCastMember {
+  name: string;
+  role: string;
+  picture: string;
+  about: string;
 }
 
-/** Royalty-free stock from Pexels. Shown as formats, always labelled as stock. */
-export const SAMPLE_CLIPS: readonly SampleClip[] = [
-  { src: "/showcase/samples/perfume.mp4", poster: "/showcase/samples/perfume.jpg", title: "Luxury product reveal", tag: "Beauty", orientation: "portrait", source: "https://www.pexels.com/video/elegant-perfume-bottle-on-reflective-surface-38465228/" },
-  { src: "/showcase/samples/burger.mp4", poster: "/showcase/samples/burger.jpg", title: "Food that sells itself", tag: "Restaurants", orientation: "portrait", source: "https://www.pexels.com/video/cheese-burger-19106944/" },
-  { src: "/showcase/samples/fashion.mp4", poster: "/showcase/samples/fashion.jpg", title: "Fashion drop", tag: "Fashion", orientation: "portrait", source: "https://www.pexels.com/video/model-posing-for-a-photoshoot-with-a-yellow-background-7669618/" },
-  { src: "/showcase/samples/phone.mp4", poster: "/showcase/samples/phone.jpg", title: "New phone in hand", tag: "Electronics", orientation: "portrait", source: "https://www.pexels.com/video/hand-holding-phone-with-icons-on-screen-11698130/" },
-  { src: "/showcase/samples/coffee.mp4", poster: "/showcase/samples/coffee.jpg", title: "The morning pour", tag: "Cafés", orientation: "portrait", source: "https://www.pexels.com/video/pouring-fresh-coffee-into-ceramic-mug-27938665/" },
-  { src: "/showcase/samples/skincare.mp4", poster: "/showcase/samples/skincare.jpg", title: "Clean skincare", tag: "Cosmetics", orientation: "portrait", source: "https://www.pexels.com/video/person-placing-a-skin-care-product-in-frame-6343712/" },
-  { src: "/showcase/samples/sneakers.mp4", poster: "/showcase/samples/sneakers.jpg", title: "Fresh kicks", tag: "Footwear", orientation: "portrait", source: "https://www.pexels.com/video/man-tying-shoelaces-on-steps-outdoors-29892299/" },
-  { src: "/showcase/samples/nairobi.mp4", poster: "/showcase/samples/nairobi.jpg", title: "Nairobi skyline", tag: "Real estate", orientation: "landscape", source: "https://www.pexels.com/video/stunning-nairobi-cityscape-aerial-view-at-sunset-29069375/" },
-];
+/**
+ * "The Curse of the Forgotten City": a storybook VR Labs Africa made with the Studio, in two
+ * editions drawn from one story (public/showcase/stories/forgotten-city/). The landing page shows
+ * its covers, cast and scenes in place of stock footage: everything here was made with the Studio.
+ */
+const FC = "/showcase/stories/forgotten-city";
+export const FEATURED_STORY = {
+  title: "The Curse of the Forgotten City",
+  by: "VR Labs Africa",
+  logline:
+    "Five Nairobi teenagers, their robot KITO and a watchful drongo follow a hologram from an innovation lab, " +
+    "across the Great Rift Valley, to a golden city beneath the desert and ruins under the Indian Ocean.",
+  editions: [
+    { key: "visual", label: "Realistic visual edition", cover: `${FC}/cover-realistic.jpg`, note: "Cinematic stills, two scenes to a page, each with its place and moment." },
+    { key: "comic", label: "Comic edition", cover: `${FC}/cover-comic.jpg`, note: "Chapters drawn as panels, with captions, speech bubbles and the cast's own pages." },
+  ],
+  cast: [
+    { name: "Amara", role: "Leader", picture: `${FC}/cast-amara.jpg`, about: "Decides fast and brings everyone with her." },
+    { name: "Ekaru", role: "Storyteller", picture: `${FC}/cast-ekaru.jpg`, about: "Carries the carved stone and his grandfather's stories." },
+    { name: "Wangari", role: "Engineer", picture: `${FC}/cast-wangari.jpg`, about: "Built KITO, and can wire it into anything." },
+    { name: "Otieno", role: "Physics", picture: `${FC}/cast-otieno.jpg`, about: "Reads star maps and glyphs as equations." },
+    { name: "Hani", role: "Digital", picture: `${FC}/cast-hani.jpg`, about: "Decodes the hologram and the signals behind it." },
+    { name: "KITO", role: "Robot", picture: `${FC}/cast-kito.jpg`, about: "Scanner, sonar and the team's best friend." },
+    { name: "Kivuli", role: "The witness", picture: `${FC}/cast-kivuli.jpg`, about: "A fork-tailed drongo who was there 5,000 years ago." },
+  ] satisfies StoryCastMember[],
+  scenes: [
+    { picture: `${FC}/scene-01.jpg`, title: "The holographic discovery", place: "Nairobi innovation lab" },
+    { picture: `${FC}/scene-03.jpg`, title: "The glowing cliffside glyphs", place: "Rift Valley escarpment" },
+    { picture: `${FC}/scene-05.jpg`, title: "The subterranean city of Khemetra", place: "Grand cavern" },
+    { picture: `${FC}/scene-06.jpg`, title: "The ancient console and golden seal", place: "Inner sanctum" },
+    { picture: `${FC}/scene-09.jpg`, title: "Presentation at VR Labs Africa", place: "Nairobi auditorium" },
+    { picture: `${FC}/scene-11.jpg`, title: "Golden horizon over the coast", place: "Coastal escarpment" },
+    { picture: `${FC}/scene-15.jpg`, title: "The sonar grid", place: "Submerged mapping" },
+    { picture: `${FC}/scene-16.jpg`, title: "The submerged stone doorway", place: "Gateway to the sunken city" },
+  ],
+} as const;
 
 export const HOW_IT_WORKS = [
   {

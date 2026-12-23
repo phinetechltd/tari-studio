@@ -84,7 +84,7 @@ describe("the Narrative DNA library", () => {
 
   it("makes a scene into the Studio's script, with the cast's looks and the scene's words", () => {
     const script = sceneToScript(
-      { title: "Dawn", beat: "Setup", summary: "", characters: ["Amina"], action: "She counts coins.", dialogue: [{ speaker: "Amina", line: "Pesa iko wapi?" }], narration: "It began with a missing shilling.", visual: "A juice bar at dawn.", camera: "slow push-in", lighting: "soft", audio: "blender hum", onScreenText: ["Day 1"], seconds: 12, transition: "cut", emotion: "worry" },
+      { title: "Dawn", place: "", beat: "Setup", summary: "", characters: ["Amina"], action: "She counts coins.", dialogue: [{ speaker: "Amina", line: "Pesa iko wapi?" }], narration: "It began with a missing shilling.", visual: "A juice bar at dawn.", camera: "slow push-in", lighting: "soft", audio: "blender hum", onScreenText: ["Day 1"], seconds: 12, transition: "cut", emotion: "worry" },
       [{ name: "Amina", look: "28, green kitenge blazer" }, { name: "Otieno", look: "32, beard" }],
     );
     assert.equal(script.scenes.length, 1);
