@@ -52,7 +52,7 @@ export interface AssetPromptMeta {
   /** The story style the director told it in (src/lib/story-styles.ts), chosen or picked */
   story?: string;
   /** Files the person attached (see studio-attachments.ts) */
-  attachments?: Array<{ key: string; mimeType: string; kind: "IMAGE" | "VIDEO" | "AUDIO" | "DOCUMENT"; durationSeconds?: number | null }>;
+  attachments?: Array<{ key: string; mimeType: string; kind: "IMAGE" | "VIDEO" | "AUDIO" | "DOCUMENT"; durationSeconds?: number | null; role?: "style" }>;
   /** The video's script: the one the person approved, or the one the director wrote */
   script?: VideoScript;
   /** A picture made for a character's or template's pictures */
@@ -82,6 +82,11 @@ function outcomeOf(a: { status: string; error: string | null }, feedback: { rati
 }
 
 /** Everything the director is told about one asset's request, from the organisation's own records. */
+/** The attachment counts, with how many of the pictures only show a style (when any do). */
+function withStyles<T extends object>(counts: T, styles: number): T & { styles?: number } {
+  return styles ? { ...counts, styles } : counts;
+}
+
 /** The text of the PDF briefs attached to a request (read on upload), for the director. */
 async function briefsOf(attachments: ReadonlyArray<{ key: string; kind: string }> | undefined): Promise<Array<{ name: string; text: string }> | null> {
   const docs = (attachments ?? []).filter((a) => a.kind === "DOCUMENT");
@@ -141,7 +146,7 @@ export async function directorBrief(asset: GeneratedAsset): Promise<DirectorBrie
     modelKey: asset.modelKey,
     purpose: meta.purpose ?? "studio",
     script: meta.script ? cleanScript(meta.script) : null,
-    attachments: meta.attachments?.length ? countAttachments(meta.attachments) : null,
+    attachments: meta.attachments?.length ? withStyles(countAttachments(meta.attachments), meta.attachments.filter((a) => a.role === "style").length) : null,
     documents: await briefsOf(meta.attachments),
     idea,
     revision: meta.revision && revisionOf ? { change: meta.revision.change, previousPrompt: revisionOf.prompt } : null,

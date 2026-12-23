@@ -132,6 +132,9 @@ describe("Story Studio: idea, directions, storybook, scenes, production", () => 
     assert.equal(cast.story.cast[0]!.characterId, ch.id);
     const portrait = await db.generatedAsset.findFirstOrThrow({ where: { organizationId: t.org.id, metadata: { path: ["attachTo", "id"], equals: ch.id } } });
     assert.match(portrait.prompt, /comic-book portrait.*of Amina/i);
+    // Drawn from the comic edition's style pictures, marked as style only for the director.
+    const sentFiles = (portrait.metadata as { attachments?: Array<{ key: string; role?: string }> }).attachments ?? [];
+    assert.ok(sentFiles.length >= 1 && sentFiles.every((f) => f.role === "style" && f.key.startsWith("platform/story-styles/comic-")), "the portrait goes with the comic style pictures");
     const twice = await bringCastToLife(t.p, created.id);
     assert.equal(twice.started, 0, "portraits being drawn are not drawn again");
     await setPictureStyle(t.p, created.id, "film");

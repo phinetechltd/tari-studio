@@ -347,7 +347,7 @@ export interface DirectorBrief {
   /** A script the person approved: the director writes the prompt from it without changing its words */
   script?: VideoScript | null;
   /** Files the person attached, described for the director (they reach the model as references) */
-  attachments?: { images: number; videos: number; audios: number } | null;
+  attachments?: { images: number; videos: number; audios: number; styles?: number } | null;
   /** Text read from PDF briefs the person attached: the director takes the facts and message from them */
   documents?: Array<{ name: string; text: string }> | null;
 }
@@ -356,10 +356,14 @@ export interface DirectorBrief {
  * How the prompt names attached files: @Image1, @Video1, @Audio1, numbered per kind in the order
  * they were attached (the order they reach the model). Seedance 2 reads exactly these names.
  */
-export function referenceNames(c: { images: number; videos: number; audios: number }, mode?: string): string {
-  const list = (n: number, word: string) => Array.from({ length: n }, (_, i) => `@${word}${i + 1}`).join(", ");
+export function referenceNames(c: { images: number; videos: number; audios: number; styles?: number }, mode?: string): string {
+  const list = (n: number, word: string, from = 0) => Array.from({ length: n }, (_, i) => `@${word}${from + i + 1}`).join(", ");
+  // Style pictures come last: they show how to draw, never who or what.
+  const styles = Math.min(c.styles ?? 0, c.images);
+  const people = c.images - styles;
   return [
-    c.images ? `${list(c.images, "Image")}: the reference picture(s)` : "",
+    people ? `${list(people, "Image")}: the reference picture(s)` : "",
+    styles ? `${list(styles, "Image", people)}: style reference(s) only: copy their drawing or photographic style, colour and light exactly, never their people, places, objects or text` : "",
     c.videos ? `${list(c.videos, "Video")}: the clip(s)${mode === "edit" ? "; @Video1 is the video to change" : mode === "extend" ? "; @Video1 is the video to continue" : ""}` : "",
     c.audios ? `${list(c.audios, "Audio")}: the audio` : "",
   ]

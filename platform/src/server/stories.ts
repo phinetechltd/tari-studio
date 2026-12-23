@@ -31,7 +31,7 @@ import {
 } from "@/lib/narrative";
 import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
-import { byKey, GENRES, type PictureStyle } from "@/lib/narrative";
+import { byKey, GENRES, type PictureStyle, type StoryControls } from "@/lib/narrative";
 import { characterPortraitPrompt, referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
@@ -39,8 +39,8 @@ import { orgIdOf } from "@/lib/tenant";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
-import { aiPictures } from "./ai-pictures";
 import { characterSchema, createCharacter } from "./characters";
+import { styleReferences } from "./story-style-refs";
 import { assetView, creditsFor, requestGeneration } from "./generation";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
@@ -235,7 +235,7 @@ async function storyView(s: Story): Promise<StoryView> {
   }
   // A cast with library pictures is drawn from them (a model that works from pictures, priced as such).
   const castPictures = s.characterIds.length ? await db.characterImage.count({ where: { characterId: { in: s.characterIds }, character: { organizationId: s.organizationId } } }) : 0;
-  const pictureCredits = await picturePlan(s, castPictures ? [{ key: "", mimeType: "image/png", kind: "IMAGE" }] : [])
+  const pictureCredits = await picturePlan(s, castPictures ? [{ key: "", mimeType: "image/png", kind: "IMAGE" }] : [], [{ key: "", mimeType: "image/jpeg", kind: "IMAGE" }])
     .then((p) => p.credits)
     .catch(() => pricing.imageCredits);
   const quoteCost = new Map<string, { credits: number | null; model: string | null; seconds: number | null }>();
@@ -627,18 +627,19 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
   const todo = cast.filter((c) => c.characterId && !c.picture && !c.drawing);
   if (todo.length === 0) return { story: await storyView(saved), started: 0, note: cast.every((c) => c.picture) ? "Every character already has a portrait." : null };
   const controls = storyControlsSchema.parse(story.controls ?? {});
+  const style = await styleReferences(controls.pictureStyle);
+  const w = await wallet(story.organizationId);
+  const each = (await picturePlan(story, [], style)).credits;
+  if (!w.unmetered && w.credits < each * todo.length) {
+    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} portrait${todo.length === 1 ? "" : "s"} needs ${each * todo.length} credits; you have ${w.credits}. Top up to continue.`, { needed: each * todo.length, balance: w.credits });
+  }
   let started = 0;
   let note: string | null = null;
   for (const c of todo) {
     const ch = book.characters[c.index]!;
     try {
-      await aiPictures(
-        principal,
-        "character",
-        c.characterId!,
-        { prompt: characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle }), count: 1, aspectRatio: "3:4", useCurrent: false, confirm: true },
-        request,
-      );
+      await drawPortrait(principal, story, c.characterId!, ch, controls, style);
+      await auditAs(principal, "AI_GENERATE", "Character", c.characterId!, { portrait: true, story: story.id, pictureStyle: controls.pictureStyle }, request);
       started++;
     } catch (e) {
       note = batchStop(e, started, todo.length - started, started === 1 ? "portrait" : "portraits");
@@ -647,6 +648,31 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
     }
   }
   return { story: await getStory(principal, storyId), started, note };
+}
+
+/**
+ * One character's portrait, drawn from the style's reference pictures so it matches the story's
+ * look; kept with the character when it is done (src/server/picture-attach.ts).
+ */
+async function drawPortrait(principal: Principal, story: Story, characterId: string, ch: StoryCharacter, controls: StoryControls, style: StoredAttachment[]) {
+  const book = story.book as unknown as BookMeta;
+  const plan = await picturePlan(story, [], style);
+  const prompt = characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle, styleReferences: plan.style });
+  await requestGeneration({
+    organizationId: story.organizationId,
+    userId: principal.userId,
+    mode: plan.mode,
+    prompt,
+    userPrompt: `Portrait of ${ch.name} for "${book.title}"`.slice(0, 2000),
+    aspectRatio: "3:4",
+    brandId: story.brandId,
+    modelKey: plan.modelKey,
+    choices: { language: story.language as StudioChoices["language"] },
+    context: { characterIds: [characterId], brandId: story.brandId },
+    attachments: plan.refs,
+    purpose: "character",
+    attachTo: { kind: "character", id: characterId },
+  });
 }
 
 /** Film stills or comic panels: how this story's scenes and portraits are drawn from now on. */
@@ -733,13 +759,21 @@ async function finishedPicture(story: Pick<Story, "id" | "organizationId">, scen
  * How a scene's picture is made: from the cast's library pictures when there are any and a model that
  * works from pictures is on (faces stay the same), otherwise from words. Credits on that model.
  */
-async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; credits: number }> {
+async function picturePlan(
+  story: Pick<Story, "organizationId">,
+  refs: StoredAttachment[],
+  style: StoredAttachment[] = [],
+): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; cast: number; style: number; credits: number }> {
   let mode: GenerationMode = "image";
-  if (refs.length && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
+  if ((refs.length || style.length) && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
   const model = await resolveModel(mode, null);
-  const sent = mode === "image-edit" ? refs.slice(0, FAMILIES[model.family].refs?.images ?? 1) : [];
+  const limit = mode === "image-edit" ? (FAMILIES[model.family].refs?.images ?? 1) : 0;
+  // The cast's faces first, but at least one style picture whenever there is one, so the look holds.
+  const styleCount = Math.min(style.length, Math.max(style.length ? 1 : 0, limit - refs.length));
+  const castCount = Math.min(refs.length, limit - styleCount);
+  const sent = [...refs.slice(0, castCount), ...style.slice(0, styleCount)];
   void story;
-  return { mode, modelKey: model.key, refs: sent, credits: creditsFor(await getPricing(), mode, undefined, model) };
+  return { mode, modelKey: model.key, refs: sent, cast: castCount, style: styleCount, credits: creditsFor(await getPricing(), mode, undefined, model) };
 }
 
 /**
@@ -764,14 +798,15 @@ export async function createScenePicture(principal: Principal, storyId: string, 
     : [];
   const cast = referencedCharacters(library.filter((c) => c.images.length > 0), scene);
   const refs: StoredAttachment[] = cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ key: i.storageKey, mimeType: i.mimeType, kind: "IMAGE" as const })));
-  const plan = await picturePlan(story, refs);
-  const sentNames = cast.slice(0, plan.refs.length).map((c) => c.name);
   const controls = storyControlsSchema.parse(story.controls ?? {});
+  const plan = await picturePlan(story, refs, await styleReferences(controls.pictureStyle));
+  const sentNames = cast.slice(0, plan.cast).map((c) => c.name);
   const prompt = scenePicturePrompt(book, scene, row.position, {
     genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
     culture: controls.culture,
     referenced: sentNames,
     pictureStyle: controls.pictureStyle,
+    styleReferences: plan.style,
   });
 
   await requestGeneration({

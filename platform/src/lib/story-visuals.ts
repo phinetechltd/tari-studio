@@ -21,6 +21,8 @@ export interface ScenePictureOptions {
   referenced?: readonly string[];
   /** Film stills (the default) or comic-book panels */
   pictureStyle?: PictureStyle;
+  /** How many style reference pictures go with it (after any character pictures) */
+  styleReferences?: number;
 }
 
 /** How a picture in each style is described to the model: what it is, and what it must not have. */
@@ -28,13 +30,15 @@ export const PICTURE_STYLE_WORDS: Record<PictureStyle, { label: string; what: st
   film: {
     label: "Film stills",
     what: "A single cinematic still",
-    look: "photorealistic, natural skin tones, bright warm light, rich colour",
+    // The realistic edition of "The Curse of the Forgotten City": its stills are the style pictures.
+    look: "photorealistic cinematic film still, film-grade colour grading with warm rich tones, soft volumetric light, natural skin tones, detailed textures, shallow depth of field",
     noText: "No captions, subtitles or added text; the first frame of the scene's video.",
   },
   comic: {
     label: "Comic panels",
     what: "A single comic-book panel illustration",
-    look: "hand-inked graphic-novel art, bold clean outlines, expressive faces, vibrant flat colour with soft shading",
+    // The comic edition of "The Curse of the Forgotten City": its panels are the style pictures.
+    look: "modern graphic-novel illustration, clean confident black ink outlines, cel shading with soft gradients, warm saturated colour, expressive friendly faces with large clear eyes, detailed lived-in backgrounds",
     noText: "No speech bubbles, captions, panel borders or lettering: the words are added on the page.",
   },
 };
@@ -77,6 +81,7 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
     style ? `Style: ${style}.` : "",
     scene.lighting ? `Light: ${sentence(scene.lighting)}.` : "",
     scene.camera ? `Framing: ${sentence(scene.camera)}.` : "",
+    styleLine(opts.styleReferences ?? 0, opts.pictureStyle),
     words.noText,
   ];
   let out = "";
@@ -93,7 +98,7 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
  * shoulders, facing the viewer, in the story's picture style, so every scene can be drawn from it
  * and the comic edition's cast page shows it.
  */
-export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle"> = {}): string {
+export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle" | "styleReferences"> = {}): string {
   const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
   const kind = opts.pictureStyle === "comic" ? "comic-book" : "photorealistic";
   const place = [book.setting.place, opts.culture].map(sentence).filter(Boolean).join(", ");
@@ -107,6 +112,7 @@ export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting
     "Facing the viewer, a warm open expression, the whole face sharp and clearly visible. Never full length.",
     place ? `Background: a soft, out-of-focus, bright hint of ${place}.` : "",
     `Style: ${[words.look, look].filter(Boolean).join(", ")}.`,
+    styleLine(opts.styleReferences ?? 0, opts.pictureStyle),
     "Not an ad: no words anywhere, no lettering, captions, signs, labels, logos, watermarks or printed text on clothes.",
   ]
     .filter(Boolean)
@@ -117,3 +123,14 @@ export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting
 /** A place in Africa, by name: the cast is drawn as people of that place. */
 const AFRICAN_PLACE =
   /\b(africa|african|kenya|nairobi|mombasa|kisumu|nakuru|eldoret|turkana|rift valley|maasai|tanzania|dar es salaam|zanzibar|arusha|uganda|kampala|rwanda|kigali|burundi|ethiopia|addis|somalia|south sudan|nigeria|lagos|abuja|ghana|accra|senegal|dakar|cameroon|congo|kinshasa|zambia|lusaka|zimbabwe|harare|malawi|mozambique|botswana|namibia|south africa|johannesburg|cape town|durban|egypt|cairo|morocco|ivory coast|c[oô]te d.ivoire|sahel|swahili)\b/i;
+
+/**
+ * With style pictures attached (the last ones), the model draws in their style: how they are
+ * rendered, their colour and light, never their people, places or story.
+ */
+function styleLine(count: number, style: PictureStyle | undefined): string {
+  if (count <= 0) return "";
+  const which = count === 1 ? "the last attached picture is a style reference" : `the last ${count} attached pictures are style references`;
+  const kind = style === "comic" ? "drawing style (line work, shading, colour palette, faces)" : "photographic look (lighting, colour grading, lens, texture)";
+  return `Match exactly the ${kind} of the style references: ${which}. Take only their style, never their people, places, objects or text.`;
+}
