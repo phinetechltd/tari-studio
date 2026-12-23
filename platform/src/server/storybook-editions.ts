@@ -244,7 +244,8 @@ async function drawPanel(doc: PDFDocument, page: PDFPage, p: ComicPanel, box: { 
   if (img) page.drawImage(img, { x: box.x, y: box.y, width: box.w, height: box.h });
   else {
     page.drawRectangle({ x: box.x, y: box.y, width: box.w, height: box.h, color: CO.empty });
-    lines(page, p.fallback, { x: box.x + 40, top: box.y + box.h / 2 + 30, width: box.w - 80, font: f.sans, size: 9, color: CO.ink, align: "center", max: 6 });
+    // Below the bubbles (which sit in the panel's top half), above any narration box.
+    lines(page, p.fallback, { x: box.x + 40, top: box.y + box.h * 0.42, width: box.w - 80, font: f.sans, size: 9, color: CO.ink, align: "center", max: 5 });
   }
   page.drawRectangle({ x: box.x, y: box.y, width: box.w, height: box.h, borderColor: CO.ink, borderWidth: 2.2, opacity: 0 });
   const top = box.y + box.h;
