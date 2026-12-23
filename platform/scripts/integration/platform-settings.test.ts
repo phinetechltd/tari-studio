@@ -74,7 +74,7 @@ describe("platform admin deployment settings", () => {
     try {
       await savePlatformSettings(admin, { PAYMENT_PROVIDER: "off" });
       await refreshPlatformConfig(true);
-      assert.deepEqual(paymentMethods(), { paystack: true, mpesa: false });
+      assert.deepEqual(paymentMethods(), { paystack: true, mpesa: false, usd: false });
 
       const org = await makeOrg();
       const { user } = await makeUser();
