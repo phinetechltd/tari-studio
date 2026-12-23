@@ -95,16 +95,25 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
  */
 export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle"> = {}): string {
   const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
-  const lead = opts.pictureStyle === "comic" ? "A comic-book character portrait" : "A cinematic character portrait";
+  const kind = opts.pictureStyle === "comic" ? "comic-book" : "photorealistic";
+  const place = [book.setting.place, opts.culture].map(sentence).filter(Boolean).join(", ");
+  const african = AFRICAN_PLACE.test(`${place} ${book.setting.world ?? ""}`);
+  // Only the first clause of the story's look: the rest is about scenes (framing, places), not a face.
+  const look = sentence(book.blueprint.look).split(/[;.]/)[0]?.trim() ?? "";
   return [
-    `${lead} of ${sentence(ch.name)}${ch.role ? `, ${sentence(ch.role)}` : ""}, from "${sentence(book.title)}".`,
-    ch.look ? `Looks: ${sentence(ch.look)}.` : "",
-    "Head and shoulders to mid-chest, facing the viewer, a warm open expression, the whole face clearly visible.",
-    [book.setting.place, opts.culture].map(sentence).filter(Boolean).length ? `Background: a soft, bright hint of ${[book.setting.place, opts.culture].map(sentence).filter(Boolean).join(", ")}.` : "",
-    `Style: ${[words.look, sentence(book.blueprint.look)].filter(Boolean).join(", ")}.`,
-    "No text, logos or lettering.",
+    `A close head-and-shoulders ${kind} portrait, framed from mid-chest up, of ${sentence(ch.name)}${ch.role ? `, ${sentence(ch.role)}` : ""}, a character in "${sentence(book.title)}".`,
+    ch.look ? `Looks: ${sentence(ch.look)} (only what shows from the chest up).` : "",
+    african ? `They are a Black African person from ${sentence(book.setting.place) || "the story's place"}, with natural African features and hair, whatever shade of skin the description gives, unless it says they come from elsewhere.` : "",
+    "Facing the viewer, a warm open expression, the whole face sharp and clearly visible. Never full length.",
+    place ? `Background: a soft, out-of-focus, bright hint of ${place}.` : "",
+    `Style: ${[words.look, look].filter(Boolean).join(", ")}.`,
+    "Not an ad: no words anywhere, no lettering, captions, signs, labels, logos, watermarks or printed text on clothes.",
   ]
     .filter(Boolean)
     .join(" ")
     .slice(0, 1000);
 }
+
+/** A place in Africa, by name: the cast is drawn as people of that place. */
+const AFRICAN_PLACE =
+  /\b(africa|african|kenya|nairobi|mombasa|kisumu|nakuru|eldoret|turkana|rift valley|maasai|tanzania|dar es salaam|zanzibar|arusha|uganda|kampala|rwanda|kigali|burundi|ethiopia|addis|somalia|south sudan|nigeria|lagos|abuja|ghana|accra|senegal|dakar|cameroon|congo|kinshasa|zambia|lusaka|zimbabwe|harare|malawi|mozambique|botswana|namibia|south africa|johannesburg|cape town|durban|egypt|cairo|morocco|ivory coast|c[oô]te d.ivoire|sahel|swahili)\b/i;

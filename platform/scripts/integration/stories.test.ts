@@ -131,7 +131,7 @@ describe("Story Studio: idea, directions, storybook, scenes, production", () => 
     assert.ok(cast.story.cast[0]!.drawing);
     assert.equal(cast.story.cast[0]!.characterId, ch.id);
     const portrait = await db.generatedAsset.findFirstOrThrow({ where: { organizationId: t.org.id, metadata: { path: ["attachTo", "id"], equals: ch.id } } });
-    assert.match(portrait.prompt, /comic-book character portrait of Amina/i);
+    assert.match(portrait.prompt, /comic-book portrait.*of Amina/i);
     const twice = await bringCastToLife(t.p, created.id);
     assert.equal(twice.started, 0, "portraits being drawn are not drawn again");
     await setPictureStyle(t.p, created.id, "film");

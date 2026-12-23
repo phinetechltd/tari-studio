@@ -458,7 +458,7 @@ const QUALITY_RULES = [
 const PURPOSE_RULES: Record<NonNullable<DirectorBrief["purpose"]>, string> = {
   studio: "",
   character:
-    "PURPOSE: this picture becomes a character's reference picture, reused to keep the same person in future ads. One person only, head-and-shoulders to waist, facing the camera or three-quarter, face fully visible and sharp, natural expression, simple uncluttered background, soft even light, no text. Keep every described feature exactly (age, skin tone, hair, clothing, accessories). With reference pictures attached, it is the same person in a new pose or setting.",
+    "PURPOSE: this picture becomes a character's reference picture, reused to keep the same person in future ads and scenes. It is not an ad: no space for a headline and no words of any kind (no lettering, captions, signs, labels, watermarks or printed text on clothes or objects). One person only, a close head-and-shoulders portrait framed from mid-chest up (never full length, never legs), facing the camera or three-quarter, face fully visible and sharp, natural expression, simple uncluttered background, soft even light. Keep every described feature exactly (age, skin tone, hair, clothing, accessories). A character in an African setting is a Black African person true to that place, with natural African features and hair, whatever shade of skin the description gives, unless it says they come from elsewhere. With reference pictures attached, it is the same person in a new pose or setting.",
   template:
     "PURPOSE: this picture is the example for a reusable ad template: it shows the template's look (layout, light, colour, mood) clearly enough that the team can reuse it with any product. Leave clean space where a headline would go.",
 };
