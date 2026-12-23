@@ -11,10 +11,12 @@ import { db } from "@/lib/db";
 import { formatOf } from "@/lib/narrative";
 import type { Principal } from "@/lib/rbac";
 import { pdfSafe, storybookBlocks, storybookFileName, wrapText, type BookBlock } from "@/lib/storybook";
+import { comicEdition, storyboardEdition, type Edition } from "@/lib/storybook-editions";
 import { orgIdOf } from "@/lib/tenant";
 
 import { resolveKey } from "./storage";
 import { getStory } from "./stories";
+import { renderComic, renderStoryboard } from "./storybook-editions";
 
 /**
  * The storybook as a file to read, share or print before any video is made: a PDF, or a Word
@@ -43,7 +45,7 @@ async function loadPicture(key: string): Promise<Picture | null> {
   }
 }
 
-export async function storybookFile(principal: Principal, storyId: string, format: BookFormat): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
+export async function storybookFile(principal: Principal, storyId: string, format: BookFormat, edition: Edition = "storyboard"): Promise<{ bytes: Uint8Array; fileName: string; mimeType: string }> {
   const story = await getStory(principal, storyId);
   if (story.status !== "READY" || !story.book) throw new ApiError(409, "CONFLICT", "The storybook is not written yet. It can be downloaded once it is ready.");
   // The scenes' finished pictures, read from this organisation's own files only.
@@ -51,10 +53,33 @@ export async function storybookFile(principal: Principal, storyId: string, forma
   const rows = pictureIds.length ? await db.generatedAsset.findMany({ where: { id: { in: pictureIds }, organizationId: orgIdOf(principal) }, select: { id: true, storageKey: true } }) : [];
   const keyOf = new Map(rows.map((r) => [r.id, r.storageKey]));
   const f = formatOf(story.format);
+  const sceneKeys = story.scenes.map((s) => ({ ...s, pictureKey: s.picture?.status === "READY" ? (keyOf.get(s.picture.id) ?? null) : null }));
+
+  // The storyboard and comic editions are drawn from the scenes' pictures and the cast's portraits.
+  if (format === "pdf" && edition !== "script") {
+    const castIds = story.cast.map((c) => c.characterId).filter((x): x is string => Boolean(x));
+    const portraits = castIds.length
+      ? await db.characterImage.findMany({ where: { characterId: { in: castIds }, character: { organizationId: orgIdOf(principal) } }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], select: { characterId: true, storageKey: true } })
+      : [];
+    const portraitOf = new Map<string, string>();
+    for (const p of portraits) if (!portraitOf.has(p.characterId)) portraitOf.set(p.characterId, p.storageKey);
+    const book = story.book;
+    const input = {
+      title: story.title,
+      book,
+      scenes: sceneKeys,
+      cast: story.cast.map((c) => ({ name: c.name, role: c.role, arc: book.characters[c.index]?.arc ?? "", pictureKey: c.characterId ? (portraitOf.get(c.characterId) ?? null) : null })),
+      brandName: story.brand?.name ?? null,
+      maker: PRODUCT_NAME,
+    };
+    const bytes = edition === "comic" ? await renderComic(comicEdition(input)) : await renderStoryboard(storyboardEdition(input));
+    return { bytes, fileName: storybookFileName(`${story.title} ${edition === "comic" ? "comic" : "storyboard"}`, "pdf"), mimeType: "application/pdf" };
+  }
+
   const blocks = storybookBlocks({
     title: story.title,
     book: story.book as Parameters<typeof storybookBlocks>[0]["book"],
-    scenes: story.scenes.map((s) => ({ ...s, pictureKey: s.picture?.status === "READY" ? (keyOf.get(s.picture.id) ?? null) : null })),
+    scenes: sceneKeys,
     brandName: story.brand?.name ?? null,
     formatLabel: f.label,
     aspectRatio: f.aspectRatio,

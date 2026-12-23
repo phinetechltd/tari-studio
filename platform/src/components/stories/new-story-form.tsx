@@ -71,7 +71,7 @@ export function NewStoryForm(props: { brands: Array<{ id: string; name: string }
   const [techniques, setTechniques] = useState<string[]>([]);
   const [format, setFormat] = useState("short");
   const [language, setLanguage] = useState("en-KE");
-  const [controls, setControls] = useState<StoryControls>({ pacing: 3, emotion: 3, comedy: 2, suspense: 3, complexity: 3, dialogue: 3, chronology: "linear", ending: "uplifting", narration: "none", audience: "everyone", culture: "Contemporary Kenya" });
+  const [controls, setControls] = useState<StoryControls>({ pacing: 3, emotion: 3, comedy: 2, suspense: 3, complexity: 3, dialogue: 3, chronology: "linear", ending: "uplifting", narration: "none", audience: "everyone", culture: "Contemporary Kenya", pictureStyle: "film" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const structureInfo = STRUCTURES.find((x) => x.key === structure);

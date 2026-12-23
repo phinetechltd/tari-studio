@@ -33,6 +33,7 @@ import { LazyVideo } from "@/components/landing/lazy-video";
 import { OrderForm } from "@/components/landing/order-form";
 import { Reveal } from "@/components/landing/reveal";
 import { SiteFooter, SiteHeader } from "@/components/landing/site-chrome";
+import { StoryCast, StorybookEditions } from "@/components/landing/storybook-showcase";
 import { StudioDemo } from "@/components/landing/studio-demo";
 import { TiltCard } from "@/components/landing/tilt-card";
 import { AcceptedPayments } from "@/components/payments/payment-marks";
@@ -43,7 +44,7 @@ import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
 import { mpesaAvailable } from "@/lib/payments";
 import { VIDEO_MAX_SECONDS, videoCreditsFor } from "@/lib/pricing";
-import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, HOW_IT_WORKS, SAMPLE_CLIPS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
+import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, FEATURED_STORY, HOW_IT_WORKS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
 import { absoluteUrl, faqLd, organizationLd, pageMetadata, softwareApplicationLd, videoLd, websiteLd } from "@/lib/seo";
 import { getPublicPost } from "@/server/blog";
 import { getPricing } from "@/server/pricing-store";
@@ -152,7 +153,7 @@ const CONNECT_CARDS: Array<{ title: string; body: string; href: string; cta: str
   },
 ];
 
-function ClipCard({ clip, sample, model }: { clip: Clip; sample?: string; model?: string }) {
+function ClipCard({ clip, model }: { clip: Clip; model?: string }) {
   const portrait = clip.orientation === "portrait";
   return (
     <figure className={portrait ? "w-[200px] shrink-0 sm:w-[230px]" : "w-[340px] shrink-0 sm:w-[420px]"}>
@@ -163,16 +164,6 @@ function ClipCard({ clip, sample, model }: { clip: Clip; sample?: string; model?
         </span>
         {model ? (
           <span className="absolute bottom-3 left-3 rounded-full bg-primary/90 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-onprimary">Made with {model}</span>
-        ) : null}
-        {sample ? (
-          <a
-            href={sample}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2 py-0.5 text-[10px] text-white/80 backdrop-blur hover:text-white"
-          >
-            Stock sample · Pexels
-          </a>
         ) : null}
       </div>
       <figcaption className="mt-2 text-sm font-medium text-ink/90">{clip.title}</figcaption>
@@ -212,7 +203,7 @@ function SectionHead({ eyebrow, title, children, center }: { eyebrow?: string; t
 
 /**
  * The public landing page: a sunset hero with a 3D kente gourd, the reel, the
- * tools, real client work, labelled stock formats, the Studio, plans in
+ * tools, real client work, a storybook made with the Studio, the Studio, plans in
  * shillings, and done-for-you ordering. Signed-in users go straight to their
  * workspace.
  */
@@ -491,14 +482,24 @@ export default async function Home() {
 
           <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
             <Reveal>
-              <SectionHead eyebrow="Formats people make" title="Every product, every shape">
-                Product reveals, food, fashion, phones, real estate. These are royalty-free stock samples from Pexels, shown for the format; they were not made with {PRODUCT_NAME}.
+              <SectionHead eyebrow={`Storybooks made with ${PRODUCT_NAME}`} title={<>One story, <span className="text-brand-gradient">two editions</span></>}>
+                Write a story once and {PRODUCT_NAME} draws it: realistic film stills or comic panels, with the same cast in every scene. Download it as a book, then turn each scene into a clip.
               </SectionHead>
             </Reveal>
           </div>
-          <Marquee reverse duration={80}>
-            {SAMPLE_CLIPS.map((c) => (
-              <ClipCard key={c.src} clip={c} sample={c.source} />
+          <StorybookEditions />
+          <StoryCast />
+          <Marquee reverse duration={90}>
+            {FEATURED_STORY.scenes.map((c) => (
+              <figure key={c.picture} className="w-[320px] shrink-0 sm:w-[420px]">
+                <div className="overflow-hidden rounded-2xl border border-primary/20">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={c.picture} alt={`${FEATURED_STORY.title}: ${c.title}`} className="aspect-video w-full object-cover" loading="lazy" />
+                </div>
+                <figcaption className="mt-2 text-sm">
+                  <span className="font-semibold text-primary">{c.place}:</span> <span className="text-ink/90">{c.title}</span>
+                </figcaption>
+              </figure>
             ))}
           </Marquee>
         </section>

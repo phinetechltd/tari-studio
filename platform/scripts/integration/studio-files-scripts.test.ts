@@ -275,7 +275,7 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     assert.equal(a1.model, "alibaba/wan-3.0/text-to-video");
     const s1 = directorSystem(await directorBrief(a1));
     assert.match(s1, /AK1 \(African Kontent 1\)/);
-    assert.match(s1, /grounded documentary realism/);
+    assert.match(s1, /bright documentary realism/);
     assert.equal((await finish(a1.id)).status, "READY");
 
     const [, q2] = await postMessage(t.org.id, thread.id, "/video the same stall as a bold commercial, 6 seconds");
@@ -284,7 +284,7 @@ describe("Studio attachments, scripts, African models and AI pictures", () => {
     assert.equal(a2.model, "alibaba/wan-3.0/text-to-video");
     const s2 = directorSystem(await directorBrief(a2));
     assert.match(s2, /Afro-cinematic/);
-    assert.doesNotMatch(s2, /grounded documentary realism/);
+    assert.doesNotMatch(s2, /bright documentary realism/);
 
     // The library names the model, not the engine; Wan neither changes nor extends clips.
     assert.equal(await modelLabelFor(a2.modelKey, a2.model), "AK2 (African Kontent 2)");

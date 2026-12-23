@@ -24,6 +24,8 @@ import {
   runDevelop,
   runDirections,
   saveStoryCharacter,
+  bringCastToLife,
+  setPictureStyle,
   updateScene,
 } from "@/server/stories";
 import { generateFromQuote } from "@/server/studio";
@@ -114,6 +116,27 @@ describe("Story Studio: idea, directions, storybook, scenes, production", () => 
     assert.equal(saved.name, "Amina");
     assert.match(saved.description, /green kitenge blazer/);
     assert.equal(saved.brandId, brand.id);
+
+    // The whole cast: Amina is the one already saved (no copy), the others are added, and each
+    // without a picture gets a portrait in the story's look, attached to the character when done.
+    const comic = await setPictureStyle(t.p, created.id, "comic");
+    assert.equal(comic.controls.pictureStyle, "comic");
+    const cast = await bringCastToLife(t.p, created.id);
+    // The plan runs one picture at a time here: the first portrait starts, the note says what is left.
+    assert.equal(cast.started, 1);
+    assert.match(cast.note ?? "", /at a time.*1 portrait started; press again for the other 1/s);
+    assert.equal(await db.character.count({ where: { organizationId: t.org.id, name: "Amina" } }), 1, "a character of the same name is reused");
+    assert.equal(cast.story.cast.length, ready.book!.characters.length);
+    assert.ok(cast.story.cast.every((c) => c.characterId), "every character is mapped to the library");
+    assert.ok(cast.story.cast[0]!.drawing);
+    assert.equal(cast.story.cast[0]!.characterId, ch.id);
+    const portrait = await db.generatedAsset.findFirstOrThrow({ where: { organizationId: t.org.id, metadata: { path: ["attachTo", "id"], equals: ch.id } } });
+    assert.match(portrait.prompt, /comic-book character portrait of Amina/i);
+    const twice = await bringCastToLife(t.p, created.id);
+    assert.equal(twice.started, 0, "portraits being drawn are not drawn again");
+    await setPictureStyle(t.p, created.id, "film");
+    // Out of the way of the clip below (the plan runs one generation at a time).
+    await db.generatedAsset.update({ where: { id: portrait.id }, data: { status: "FAILED", error: "test" } });
 
     const before = await credits(t.org.id);
     const produced = await produceScene(t.p, created.id, scene.id);

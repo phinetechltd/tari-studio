@@ -1,10 +1,13 @@
 "use client";
 
-import { Check, Clapperboard, FileDown, Film, ImagePlus, Loader2, Wand2 } from "lucide-react";
+import { BookImage, Check, Clapperboard, FileDown, Film, ImagePlus, Loader2, RefreshCw, Users, Wand2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
 import { callApi } from "@/components/json-form";
+import type { PictureStyle } from "@/lib/narrative";
+import { EDITION_LABELS } from "@/lib/storybook-editions";
+import { PICTURE_STYLE_WORDS } from "@/lib/story-visuals";
 import type { StoryView } from "@/server/stories";
 
 interface Batch {
@@ -34,11 +37,12 @@ function Step({ n, done, title, body, children }: { n: number; done: boolean; ti
 }
 
 /**
- * The story from page to film, in order: read the storybook (PDF or Word), draw every scene, make
- * every scene's clip, put the film together, and open it in the Studio. Each step says where it
- * stands and does its job in one press; the price is on the button before anything is charged.
+ * The story from page to film, in order: bring the cast to life (portraits every scene is drawn
+ * from), draw every scene as film stills or comic panels, read the storybook (storyboard, comic,
+ * script or Word), make every scene's clip, put the film together, and open it in the Studio. Each
+ * step says where it stands and does its job in one press; the price is on the button first.
  */
-export function StorySteps({ story, onStory, setError }: { story: StoryView; onStory: (s: StoryView) => void; setError: (e: string | null) => void }) {
+export function StorySteps({ story, onStory, setError, canCast = true }: { story: StoryView; onStory: (s: StoryView) => void; setError: (e: string | null) => void; canCast?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const scenes = story.scenes;
@@ -52,8 +56,26 @@ export function StorySteps({ story, onStory, setError }: { story: StoryView; onS
   const waitingCredits = waiting.reduce((n, s) => n + (s.quote?.credits ?? 0), 0);
   const unquoted = scenes.filter((s) => !(s.quote && !s.quote.generated) && !(s.asset && s.asset.status !== "FAILED"));
   const film = story.film;
+  const look: PictureStyle = story.controls.pictureStyle ?? "film";
+  const cast = story.cast;
+  const portraits = cast.filter((c) => c.picture).length;
+  const portraitsDrawing = cast.filter((c) => c.drawing).length;
+  const toPortrait = cast.filter((c) => !c.picture && !c.drawing).length;
+  // A portrait costs about what a scene picture does.
+  const portraitCredits = toPortrait * (scenes[0]?.pictureCredits ?? 0);
+  const redrawCredits = scenes.filter((s) => s.picture?.status === "READY").reduce((n, s) => n + s.pictureCredits, 0);
 
-  async function run(key: string, action: "draw" | "produce" | "generate") {
+  async function setLook(next: PictureStyle) {
+    if (next === look) return;
+    setBusy("look");
+    setError(null);
+    const r = await callApi<{ story: StoryView }>(`/api/stories/${story.id}`, "PATCH", { pictureStyle: next });
+    setBusy(null);
+    if (!r.ok || !r.data) return setError(r.error?.message ?? "That did not work.");
+    onStory(r.data.story);
+  }
+
+  async function run(key: string, action: "draw" | "redraw" | "cast" | "produce" | "generate") {
     setBusy(key);
     setError(null);
     setNote(null);
@@ -69,13 +91,22 @@ export function StorySteps({ story, onStory, setError }: { story: StoryView; onS
       <h2 id="steps-h" className="font-display text-lg font-bold">From story to film</h2>
       <p className="text-sm text-muted">Read the storybook first; then draw the scenes, make their clips and put the film together. You see each price before anything is charged.</p>
       <ol className="mt-2">
-        <Step n={1} done={false} title="Read the storybook" body={`Every scene on its own page${drawn ? `, with ${drawn} picture${drawn === 1 ? "" : "s"}` : ""}. Share it, print it or edit it before you make anything.`}>
-          <a href={`/api/stories/${story.id}/book?format=pdf`} className="btn-quiet !min-h-[36px] text-sm" download>
-            <FileDown className="mr-1 inline h-4 w-4" /> PDF
-          </a>
-          <a href={`/api/stories/${story.id}/book?format=docx`} className="btn-quiet !min-h-[36px] text-sm" download>
-            <FileDown className="mr-1 inline h-4 w-4" /> Word
-          </a>
+        <Step
+          n={1}
+          done={cast.length > 0 && portraits === cast.length}
+          title="Bring the cast to life"
+          body={
+            portraits === cast.length && cast.length
+              ? `All ${cast.length} characters are in your characters, each with a portrait. Every scene is drawn from them, so faces stay the same.`
+              : `${portraits} of ${cast.length} characters have a portrait${portraitsDrawing ? `, ${portraitsDrawing} being drawn` : ""}. Keeps the whole cast in your characters and draws each one, so every scene and edition shows the same faces.`
+          }
+        >
+          {canCast && toPortrait ? (
+            <button type="button" className="btn-quiet !min-h-[36px] text-sm" disabled={busy !== null} onClick={() => run("cast", "cast")}>
+              {busy === "cast" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <Users className="mr-1 inline h-4 w-4" />}
+              Draw {toPortrait === cast.length ? "the cast" : `the other ${toPortrait}`} · about {portraitCredits} credits
+            </button>
+          ) : null}
         </Step>
         <Step
           n={2}
@@ -83,19 +114,50 @@ export function StorySteps({ story, onStory, setError }: { story: StoryView; onS
           title="Draw every scene"
           body={
             drawn === scenes.length
-              ? "Every scene has its picture. Each clip starts from it."
-              : `${drawn} of ${scenes.length} drawn${drawing ? `, ${drawing} being drawn` : ""}. Pictures use the story's characters, setting and look, and start each clip.`
+              ? `Every scene is drawn as ${PICTURE_STYLE_WORDS[look].label.toLowerCase()}. Each clip starts from its picture.`
+              : `${drawn} of ${scenes.length} drawn${drawing ? `, ${drawing} being drawn` : ""}. Pick film stills or comic panels; pictures use the story's characters, setting and look.`
           }
         >
+          <div role="radiogroup" aria-label="How the scenes are drawn" className="inline-flex overflow-hidden rounded-lg border border-line text-sm">
+            {(Object.keys(PICTURE_STYLE_WORDS) as PictureStyle[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                aria-checked={look === k}
+                disabled={busy !== null}
+                onClick={() => setLook(k)}
+                className={`min-h-[36px] px-3 ${look === k ? "bg-primary/20 font-semibold text-primary" : "text-muted hover:text-ink"}`}
+              >
+                {PICTURE_STYLE_WORDS[k].label}
+              </button>
+            ))}
+          </div>
           {toDraw.length ? (
             <button type="button" className="btn-quiet !min-h-[36px] text-sm" disabled={busy !== null} onClick={() => run("draw", "draw")}>
               {busy === "draw" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <ImagePlus className="mr-1 inline h-4 w-4" />}
               Draw {toDraw.length === scenes.length ? "every scene" : `the other ${toDraw.length}`} · {drawCredits} credits
             </button>
           ) : null}
+          {drawn > 0 ? (
+            <button type="button" className="btn-quiet !min-h-[36px] text-sm" disabled={busy !== null} onClick={() => run("redraw", "redraw")}>
+              {busy === "redraw" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 inline h-4 w-4" />}
+              Draw {drawn === 1 ? "it" : `all ${drawn}`} again · {redrawCredits} credits
+            </button>
+          ) : null}
+        </Step>
+        <Step n={3} done={false} title="Read the storybook" body={`${EDITION_LABELS.storyboard.short}: ${EDITION_LABELS.storyboard.about.toLowerCase()} ${EDITION_LABELS.comic.short}: ${EDITION_LABELS.comic.about.toLowerCase()} Share, print or edit it before you make anything.`}>
+          {(["storyboard", "comic", "script"] as const).map((e) => (
+            <a key={e} href={`/api/stories/${story.id}/book?format=pdf&edition=${e}`} className="btn-quiet !min-h-[36px] text-sm" download>
+              {e === "script" ? <FileDown className="mr-1 inline h-4 w-4" /> : <BookImage className="mr-1 inline h-4 w-4" />} {EDITION_LABELS[e].short}
+            </a>
+          ))}
+          <a href={`/api/stories/${story.id}/book?format=docx`} className="btn-quiet !min-h-[36px] text-sm" download>
+            <FileDown className="mr-1 inline h-4 w-4" /> Word
+          </a>
         </Step>
         <Step
-          n={3}
+          n={4}
           done={made === scenes.length}
           title="Make every scene"
           body={
@@ -118,7 +180,7 @@ export function StorySteps({ story, onStory, setError }: { story: StoryView; onS
           ) : null}
         </Step>
         <Step
-          n={4}
+          n={5}
           done={film?.status === "READY"}
           title="Put the film together"
           body={
@@ -133,7 +195,7 @@ export function StorySteps({ story, onStory, setError }: { story: StoryView; onS
             <Film className="mr-1 inline h-4 w-4" /> Go to the film
           </a>
         </Step>
-        <Step n={5} done={false} title="Carry on in the Studio" body="The clips and the film are in the story's Studio project: change one, build on it, or make more from it.">
+        <Step n={6} done={false} title="Carry on in the Studio" body="The clips and the film are in the story's Studio project: change one, build on it, or make more from it.">
           {story.threadId ? (
             <Link href={`/content?project=${story.threadId}`} className="btn-quiet !min-h-[36px] text-sm">
               <Wand2 className="mr-1 inline h-4 w-4" /> Open in the Studio

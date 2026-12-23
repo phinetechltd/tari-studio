@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { sceneSchema } from "./narrative";
-import { referencedCharacters, sceneCast, scenePicturePrompt, type ScenePictureBook } from "./story-visuals";
+import { characterPortraitPrompt, referencedCharacters, sceneCast, scenePicturePrompt, type ScenePictureBook } from "./story-visuals";
 
 const book: ScenePictureBook = {
   title: "The Last Matatu",
@@ -44,15 +44,31 @@ describe("a picture for a story scene", () => {
     assert.doesNotMatch(p, /Baraka/, "only who is in the scene");
     assert.match(p, /Setting: Nairobi CBD, a rainy evening\. Matatu culture, neon, music\./);
     assert.match(p, /Mood: Hope against the odds; a story about keeping a promise\./);
-    assert.match(p, /Style: Warm neon, handheld, shallow focus, Drama film, Contemporary Kenya\./);
+    assert.match(p, /Style: Warm neon, handheld, shallow focus, Drama film, Contemporary Kenya, photorealistic, natural skin tones, bright warm light, rich colour\./);
     assert.match(p, /Light: Neon pinks and greens\. Framing: Low wide shot, slow push in\./);
     assert.match(p, /No captions/);
   });
 
   it("leaves out what the story does not have and stays under the prompt limit", () => {
     const bare = scenePicturePrompt({ ...book, theme: "", setting: { place: "", time: "", world: "" }, blueprint: { look: "", music: "", notes: "" } }, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1);
-    assert.equal(bare, 'A single cinematic still from scene 1 of "The Last Matatu": A door opens. No captions, subtitles or added text; the first frame of the scene\'s video.');
+    assert.equal(bare, 'A single cinematic still from scene 1 of "The Last Matatu": A door opens. Style: photorealistic, natural skin tones, bright warm light, rich colour. No captions, subtitles or added text; the first frame of the scene\'s video.');
     const long = scenePicturePrompt({ ...book, setting: { place: "p".repeat(300), time: "t".repeat(200), world: "w".repeat(600) } }, sceneSchema.parse({ ...scene, visual: "v".repeat(800), action: "a".repeat(800) }), 2);
     assert.ok(long.length <= 1900);
+  });
+
+  it("draws comic panels when the story is a comic, with no lettering in the picture", () => {
+    const p = scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1, { pictureStyle: "comic" });
+    assert.ok(p.startsWith("A single comic-book panel illustration from scene 1"));
+    assert.match(p, /hand-inked graphic-novel art/);
+    assert.match(p, /No speech bubbles, captions, panel borders or lettering/);
+  });
+
+  it("writes a character's portrait in the story's style", () => {
+    const film = characterPortraitPrompt(book, { name: "Amina", role: "Juice bar owner", look: "28, green kitenge blazer" }, { culture: "Contemporary Kenya" });
+    assert.match(film, /^A cinematic character portrait of Amina, Juice bar owner, from "The Last Matatu"\. Looks: 28, green kitenge blazer\./);
+    assert.match(film, /Head and shoulders/);
+    const comic = characterPortraitPrompt(book, { name: "Amina", role: "", look: "" }, { pictureStyle: "comic" });
+    assert.match(comic, /^A comic-book character portrait of Amina, from/);
+    assert.ok(comic.length <= 1000);
   });
 });

@@ -15,7 +15,7 @@ import type { Principal } from "@/lib/rbac";
 
 import { accessTokenOf, activeAccount } from "./external-accounts";
 import { analyzeImage } from "./ai";
-import { pinFromLink, pinterest, pinterestFeatures } from "./pinterest";
+import { pinFromLink, pinterest, pinterestFeatures, SIMULATED_PIN_DIR } from "./pinterest";
 import { bytesForProvider, removeStored, saveUpload, UploadError } from "./storage";
 
 /**
@@ -464,7 +464,7 @@ async function trustedPins(organizationId: string, choices: PinChoice[]): Promis
     }
     if (c.source === "partner") {
       if (!pinterestFeatures().partnerSearch) throw new ApiError(403, "FORBIDDEN", "Searching all of Pinterest is not switched on.");
-      const sim = pinterestFeatures().simulated && c.imageUrl?.startsWith("/showcase/samples/");
+      const sim = pinterestFeatures().simulated && c.imageUrl?.startsWith(SIMULATED_PIN_DIR);
       if (!c.imageUrl || (!isPinterestImageUrl(c.imageUrl) && !sim)) throw new ApiError(422, "VALIDATION_FAILED", "That pin's picture is not on Pinterest.");
       out.push({
         id: c.id,
@@ -489,7 +489,7 @@ async function trustedPins(organizationId: string, choices: PinChoice[]): Promis
 
 /** Downloads a pin's picture (Pinterest's image CDN only; bundled samples on the simulator). */
 async function pinImageBytes(pin: PinResult): Promise<Blob> {
-  if (pin.imageUrl.startsWith("/showcase/samples/") && pinterestFeatures().simulated) {
+  if (pin.imageUrl.startsWith(SIMULATED_PIN_DIR) && pinterestFeatures().simulated) {
     const { readFile } = await import("node:fs/promises");
     const path = await import("node:path");
     const file = path.resolve(process.cwd(), "public", pin.imageUrl.slice(1));
