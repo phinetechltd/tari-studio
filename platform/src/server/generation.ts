@@ -255,7 +255,7 @@ export async function requestGeneration(
             ? { choices: JSON.parse(JSON.stringify(req.choices)) as Prisma.InputJsonObject }
             : {}),
           ...(req.revision ? { revision: { fromAssetId: req.revision.fromAssetId, change: req.revision.change.slice(0, 500) } } : {}),
-          ...(attached.length ? { attachments: attached.map((a) => ({ key: a.key, mimeType: a.mimeType, kind: a.kind, durationSeconds: a.durationSeconds ?? null })) } : {}),
+          ...(attached.length ? { attachments: attached.map((a) => ({ key: a.key, mimeType: a.mimeType, kind: a.kind, durationSeconds: a.durationSeconds ?? null, ...(a.role ? { role: a.role } : {}) })) } : {}),
           ...(req.script ? { script: JSON.parse(JSON.stringify(req.script)) as Prisma.InputJsonObject } : {}),
           ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}), ...(req.attachTo.storyId ? { storyId: req.attachTo.storyId } : {}) } } : {}),
           ...(req.purpose && req.purpose !== "studio" ? { purpose: req.purpose } : {}),

@@ -40,6 +40,8 @@ export interface StoredAttachment {
   mimeType: string;
   kind: AttachmentKind;
   durationSeconds?: number | null;
+  /** A picture that shows the style to draw in, not who or what to draw (src/server/story-style-refs.ts) */
+  role?: "style";
 }
 
 export function attachmentView(a: StudioAttachment): AttachmentView {
