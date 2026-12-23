@@ -63,12 +63,22 @@ describe("a picture for a story scene", () => {
     assert.match(p, /No speech bubbles, captions, panel borders or lettering/);
   });
 
-  it("writes a character's portrait in the story's style", () => {
-    const film = characterPortraitPrompt(book, { name: "Amina", role: "Juice bar owner", look: "28, green kitenge blazer" }, { culture: "Contemporary Kenya" });
-    assert.match(film, /^A cinematic character portrait of Amina, Juice bar owner, from "The Last Matatu"\. Looks: 28, green kitenge blazer\./);
-    assert.match(film, /Head and shoulders/);
+  it("writes a character's portrait: close, in the story's style, a person of the place, with no words", () => {
+    const film = characterPortraitPrompt(book, { name: "Wanjiru", role: "School inspector", look: "50s, fair skin, silver-streaked hair in a bun, navy suit, pencil skirt" }, { culture: "Contemporary Kenya" });
+    assert.match(film, /^A close head-and-shoulders photorealistic portrait, framed from mid-chest up, of Wanjiru, School inspector, a character in "The Last Matatu"\. Looks: 50s, fair skin, .*\(only what shows from the chest up\)\./);
+    assert.match(film, /Black African person from Nairobi CBD, with natural African features and hair, whatever shade of skin/);
+    assert.match(film, /Never full length/);
+    assert.match(film, /Not an ad: no words anywhere/);
+    assert.match(film, /Style: photorealistic, natural skin tones, bright warm light, rich colour, Warm neon, handheld, shallow focus\./);
+    // Only the first clause of the story's look reaches a portrait: the rest is about scenes.
+    const long = characterPortraitPrompt({ ...book, blueprint: { look: "Warm natural light; vertical framing for mobile; everyday spaces", music: "", notes: "" } }, { name: "A", role: "", look: "" });
+    assert.match(long, /rich colour, Warm natural light\./);
+    assert.doesNotMatch(long, /vertical framing/);
     const comic = characterPortraitPrompt(book, { name: "Amina", role: "", look: "" }, { pictureStyle: "comic" });
-    assert.match(comic, /^A comic-book character portrait of Amina, from/);
+    assert.match(comic, /^A close head-and-shoulders comic-book portrait, framed from mid-chest up, of Amina, a character in/);
     assert.ok(comic.length <= 1000);
+    // Elsewhere, no assumption about who the people are.
+    const away = characterPortraitPrompt({ ...book, setting: { place: "Oslo", time: "", world: "" } }, { name: "Ola", role: "", look: "" }, { culture: "Norway" });
+    assert.doesNotMatch(away, /African/);
   });
 });
