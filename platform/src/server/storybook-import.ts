@@ -10,6 +10,7 @@ import sharp, { type OverlayOptions } from "sharp";
 import { ApiError } from "@/lib/api";
 import { audit, auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
+import { env } from "@/lib/env";
 import { GENRES, storyControlsSchema } from "@/lib/narrative";
 import { can, type Principal } from "@/lib/rbac";
 import {
@@ -253,7 +254,9 @@ export async function runStorybookImport(storyId: string, opts: { characters: bo
     const r = await chatAi({
       system: importSystem(),
       messages: [{ role: "user", content: importInput(opts.fileName ?? s.title, pages.map((p) => p.forModel)), images }],
-      provider: "platform",
+      // Reading pages of pictures needs a strong picture reader: Claude whenever its key is set, whatever
+      // provider writes the rest; the platform's own chain otherwise (and as the fallback).
+      provider: env().ANTHROPIC_API_KEY?.trim() ? "anthropic" : "platform",
       maxTokens: 16000,
       organizationId: s.organizationId,
       feature: "story_import",
