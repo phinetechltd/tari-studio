@@ -15,6 +15,7 @@ import { BUILD_ON, buildOnPrompt, type BuildOnAction } from "@/lib/build-on";
 import { pickSessionRefs, refsWanted, type RefKind } from "@/lib/session-refs";
 import type { StudioRequest } from "@/lib/studio-request";
 
+import { checkStoredMedia } from "./media-check";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
 import { feedbackFor, type FeedbackView } from "./brand-memory";
 import { assetView, creditsFor, requestGeneration, type AssetView } from "./generation";
@@ -121,6 +122,8 @@ async function sessionReferences(organizationId: string, thread: { id: string; c
     let row = source === "attachment" ? own.find((r) => r.id === id)! : rows.find((r) => r.storageKey.startsWith(copyStem(id)));
     if (!row && source === "asset") {
       const asset = assets.find((a) => a.id === id)!;
+      // An earlier result whose file does not open is never sent to a model.
+      if (!(await checkStoredMedia(asset.storageKey!, asset.mediaType === "IMAGE" ? "IMAGE" : "VIDEO")).ok) continue;
       const saved = await copyStored(asset.storageKey!, copyStem(asset.id));
       row = await db.studioAttachment.create({
         data: {

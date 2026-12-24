@@ -284,8 +284,12 @@ describe("products, brand profile, Studio context and Autopilot", () => {
       await runAutopilot(autopilotId, slot);
       const run = await db.autopilotRun.findUniqueOrThrow({ where: { autopilotId_slotKey: { autopilotId, slotKey: slot } } });
       if (run.assetId) {
-        await submitGeneration(run.assetId, false);
-        await pollGeneration(run.assetId, 0);
+        // As the worker does: a render that failed at the provider is started once more before it fails.
+        for (let i = 0; i < 2; i++) {
+          await submitGeneration(run.assetId, false);
+          await pollGeneration(run.assetId, 0);
+          if ((await db.generatedAsset.findUniqueOrThrow({ where: { id: run.assetId } })).status !== "GENERATING") break;
+        }
         await finishAutopilotRun(run.id);
       }
       return db.autopilotRun.findUniqueOrThrow({ where: { id: run.id } });

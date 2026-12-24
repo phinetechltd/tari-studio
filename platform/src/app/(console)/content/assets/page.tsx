@@ -13,7 +13,8 @@ export const metadata = { title: "Media library" };
 
 export default async function MediaLibraryPage() {
   const { organizationId } = await requirePermission("ai:generate");
-  const where = { organizationId, archivedAt: null };
+  // Failed generations stay in the Studio project they came from (with Try again), not in the library.
+  const where = { organizationId, archivedAt: null, status: { not: "FAILED" } };
   const [rows, total] = await Promise.all([db.generatedAsset.findMany({ where, orderBy: { createdAt: "desc" }, take: 48 }), db.generatedAsset.count({ where })]);
 
   return (

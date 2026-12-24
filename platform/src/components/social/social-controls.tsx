@@ -2,7 +2,7 @@
 
 import { CalendarClock, ImageIcon, RefreshCw, Send, Sparkles, Unplug, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { type SyntheticEvent, useEffect, useMemo, useState } from "react";
 
 import { AiSuggestionBar, useImageAutofill } from "@/components/ai/autofill";
 import { callApi } from "@/components/json-form";
@@ -308,6 +308,7 @@ export function Composer(props: ComposerProps) {
             {props.assets.map((a) => (
               <button
                 key={a.id}
+                data-asset={a.id}
                 type="button"
                 onClick={() => {
                   setAssetId(a.id);
@@ -317,9 +318,9 @@ export function Composer(props: ComposerProps) {
                 title={a.prompt}
               >
                 {a.mediaType === "VIDEO" ? (
-                  <video src={`/api/content/assets/${a.id}/file`} className="aspect-square w-full object-cover" muted preload="metadata" />
+                  <video src={`/api/content/assets/${a.id}/file`} className="aspect-square w-full object-cover" muted preload="metadata" onError={hideTile} />
                 ) : (
-                  <img src={`/api/content/assets/${a.id}/file`} alt={a.prompt} loading="lazy" className="aspect-square w-full object-cover" />
+                  <img src={`/api/content/assets/${a.id}/file`} alt={a.prompt} loading="lazy" className="aspect-square w-full object-cover" onError={hideTile} />
                 )}
               </button>
             ))}
@@ -352,4 +353,10 @@ export function Composer(props: ComposerProps) {
       </button>
     </section>
   );
+}
+
+/** A picker tile whose file the browser could not open is taken out, so it cannot be posted. */
+function hideTile(e: SyntheticEvent<HTMLElement>) {
+  const tile = e.currentTarget.closest("[data-asset]") as HTMLElement | null;
+  if (tile) tile.hidden = true;
 }
