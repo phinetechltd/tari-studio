@@ -27,17 +27,26 @@ async function tenant() {
   return { org, user, p };
 }
 
-/** A two-page storybook: a scene picture and its heading on each page, a cast portrait on page 2. */
-async function storybookPdf(): Promise<File> {
+/**
+ * A two-page storybook: a scene picture and its heading on each page, a cast portrait on page 2.
+ * "story" adds a storyboard's paragraphs (a text layer worth reading alone); "none" leaves no text at all.
+ */
+async function storybookPdf(text: "short" | "story" | "none" = "short"): Promise<File> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   for (const [i, colour] of ["#c0392b", "#2e86c1"].entries()) {
     const png = await sharp({ create: { width: 800, height: 450, channels: 3, background: colour } }).png().toBuffer();
     const img = await doc.embedPng(png);
     const page = doc.addPage([595, 842]);
-    page.drawText(`SCENE ${i + 1} — ${i ? "THE CLIFF" : "THE LAB"}`, { x: 50, y: 780, size: 14, font });
     page.drawImage(img, { x: 50, y: 450, width: 495, height: 278 });
+    if (text === "none") continue;
+    page.drawText(`SCENE ${i + 1} — ${i ? "THE CLIFF" : "THE LAB"}`, { x: 50, y: 780, size: 14, font });
     page.drawText(i ? "Amara climbs the cliff." : "Amara finds the map.", { x: 50, y: 420, size: 10, font });
+    if (text === "story") {
+      for (const [j, line] of ["Amara, braids tied back, leans over the bench in the Nairobi lab.", "The old map glows gold under the lamp and the others gather close.", "Kivuli the drongo watches from the window as the light grows."].entries()) {
+        page.drawText(line, { x: 50, y: 400 - j * 14, size: 10, font });
+      }
+    }
   }
   const bytes = await doc.save();
   return new File([Buffer.from(bytes)], "The Lab Map.pdf", { type: "application/pdf" });
@@ -148,6 +157,52 @@ describe("Storybook PDF import", () => {
     assert.equal(read.status, "READY");
     assert.equal(read.characterIds.length, 0, "without character rights the cast stays in the book only");
     assert.equal(read.book?.characters.length, 2);
+  });
+
+  it("reads a storyboard from its text when no picture reader answers", async () => {
+    const t = await tenant();
+    calls = [];
+    setChatTransportForTests(async (call) => {
+      calls.push(call);
+      if (call.vision) throw Object.assign(new Error("content safety screening is temporarily unavailable"), { name: "AiUnavailableError" });
+      return { text: JSON.stringify(ANSWER) };
+    });
+    const started = await startStorybookImport(t.p, await storybookPdf("story"));
+    await runStorybookImport(started.id, { characters: true }, false);
+    const story = await getStory(t.p, started.id);
+    assert.equal(story.status, "READY", story.error ?? "");
+    assert.equal(calls.length, 2, "pictures first, then the text");
+    assert.equal(calls[1]!.vision, false);
+    assert.equal(calls[1]!.messages[0]!.images?.length ?? 0, 0);
+    assert.match(calls[1]!.messages[0]!.content, /Pictures on it: 1: from \d+% to \d+% down/);
+    // Only the picture named by number is used; the box was a guess at a picture never seen.
+    assert.equal(story.scenes[0]!.picture?.status, "READY");
+    assert.equal(story.scenes[1]!.picture, null);
+    // The cast arrives, without portraits.
+    assert.equal(story.characterIds.length, 2);
+    assert.equal(await db.characterImage.count({ where: { characterId: { in: story.characterIds } } }), 0);
+  });
+
+  it("waits and tries again by itself when drawn pages cannot be read yet", async () => {
+    const t = await tenant();
+    setChatTransportForTests(async () => {
+      throw Object.assign(new Error("timed out"), { name: "AiUnavailableError" });
+    });
+    const started = await startStorybookImport(t.p, await storybookPdf("none"));
+    await runStorybookImport(started.id, { characters: true }, false);
+    const waiting = await getStory(t.p, started.id);
+    assert.equal(waiting.status, "IMPORTING");
+    assert.match(waiting.error ?? "", /tries again by itself/);
+    const later = await db.job.findMany({ where: { type: "story.import", organizationId: t.org.id }, orderBy: { createdAt: "asc" } });
+    assert.equal(later.length, 2);
+    assert.ok(later[1]!.runAt.getTime() > Date.now() + 60 * 60 * 1000, "the next try is hours away");
+    assert.equal((later[1]!.payload as { waits?: number }).waits, 1);
+
+    // After the last wait it gives up with a plain reason, and can be read again on request.
+    await runStorybookImport(started.id, { characters: true, waits: 12 }, true);
+    const failed = await getStory(t.p, started.id);
+    assert.equal(failed.status, "FAILED");
+    assert.match(failed.error ?? "", /could not be read just now/);
   });
 
   it("refuses what is not a PDF", async () => {

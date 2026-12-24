@@ -117,9 +117,13 @@ export const handlers: Record<string, JobHandler> = {
 
   /** Story Studio: reads an uploaded storybook PDF into a story (src/server/storybook-import.ts). */
   "story.import": async (job) => {
-    const p = (job.payload ?? {}) as { storyId?: unknown; characters?: unknown; fileName?: unknown };
+    const p = (job.payload ?? {}) as { storyId?: unknown; characters?: unknown; fileName?: unknown; waits?: unknown };
     if (typeof p.storyId !== "string") throw new Error(`story.import job ${job.id} has no storyId`);
-    await runStorybookImport(p.storyId, { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined }, job.attempts >= job.maxAttempts);
+    await runStorybookImport(
+      p.storyId,
+      { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined, waits: typeof p.waits === "number" ? p.waits : 0 },
+      job.attempts >= job.maxAttempts,
+    );
   },
 
   /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */

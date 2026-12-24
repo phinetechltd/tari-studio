@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { boxOnPage, importBook, importInput, importSettings, parseImportAnswer, viewSize, VIEW_MAX } from "./storybook-import";
+import { boxOnPage, hasTextLayer, importBook, importInput, importSettings, importSystem, parseImportAnswer, textOnlyAnswer, viewSize, VIEW_MAX, type PageForModel } from "./storybook-import";
 
 const answer = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -73,5 +73,31 @@ describe("storybook import", () => {
     assert.match(text, /PAGE 2 \(text only, no view\)/);
     assert.match(text, /PAGE 3 \(attached view 2/);
     assert.match(text, /10% down: Title/);
+  });
+
+  it("reads a storyboard from its text layer, never a comic", () => {
+    const page = (n: number, text: string[]): PageForModel => ({ page: n, lines: text.map((t, i) => ({ top: i / 10, text: t })), pictures: [[0, 100, 700, 500]], view: { width: 723, height: 1024 } });
+    const board = Array.from({ length: 10 }, (_, i) => page(i + 1, [`SCENE ${i + 1} — THE LAB`, "Amara stands at the bench while the map glows and the others gather round her."]));
+    assert.equal(hasTextLayer(board), true);
+    const comic = Array.from({ length: 15 }, (_, i) => page(i + 1, i === 6 ? ["Chapter two"] : []));
+    assert.equal(hasTextLayer(comic), false);
+    assert.equal(hasTextLayer([]), false);
+  });
+
+  it("keeps only numbered pictures and no portraits from a text-only read", () => {
+    const a = parseImportAnswer(answer({ scenes: [{ title: "A", picture: { page: 2, picture: 1 } }, { title: "B", picture: { page: 3, box: [1, 2, 300, 400] } }] }))!;
+    const t = textOnlyAnswer(a);
+    assert.deepEqual(t.scenes[0]!.picture, { page: 2, picture: 1 });
+    assert.equal(t.scenes[1]!.picture, null, "a box is a guess at a picture the model never saw");
+    assert.equal(t.characters[0]!.portrait, null);
+  });
+
+  it("tells a text-only reader where the pictures sit, not to give boxes", () => {
+    const pages: PageForModel[] = [{ page: 1, lines: [{ top: 0.05, text: "SCENE 1 — THE LAB" }], pictures: [[0, 102, 700, 512]], view: { width: 723, height: 1024 } }];
+    const input = importInput("Book.pdf", pages, { textOnly: true });
+    assert.match(input, /PAGE 1\nPictures on it: 1: from 10% to 50% down/);
+    assert.doesNotMatch(input, /attached view/);
+    assert.match(importSystem({ textOnly: true }), /Never give a box/);
+    assert.match(importSystem(), /attached in page order/);
   });
 });

@@ -15,6 +15,7 @@ import { GENRES, storyControlsSchema } from "@/lib/narrative";
 import { can, type Principal } from "@/lib/rbac";
 import {
   boxOnPage,
+  hasTextLayer,
   IMPORT_MAX_BYTES,
   IMPORT_MAX_PAGES,
   importBook,
@@ -22,6 +23,7 @@ import {
   importSettings,
   importSystem,
   parseImportAnswer,
+  textOnlyAnswer,
   viewSize,
   type Box,
   type ImportAnswer,
@@ -45,7 +47,21 @@ import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
  *
  * Nothing is generated: the pictures are the book's own, so no credits are spent; reading the book
  * uses the plan's AI allowance like writing a story does.
+ *
+ * Reading, in order: the pages as pictures (Claude when its key is set, else NVIDIA's picture model);
+ * when no picture reader answers, a book with a text layer is read from its text alone (scenes and
+ * their listed pictures, a cast without portraits); a book of drawn pages waits and is tried again
+ * by itself every WAIT_EVERY_MS, up to MAX_WAITS times.
  */
+
+/** NVIDIA's model for reading pages as pictures (the platform's quick model times out on whole books). */
+export const IMPORT_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+/** A whole book's answer is long: one call may take this long. */
+const READ_TIMEOUT_MS = 8 * 60 * 1000;
+const WAIT_EVERY_MS = 2 * 60 * 60 * 1000;
+const MAX_WAITS = 12;
+const WAITING_NOTE =
+  "Picture reading is busy at our AI provider just now, so this storybook is waiting. Tari tries again by itself every two hours; you can leave this page.";
 
 /** Pictures smaller than this (logos, page ornaments) are not offered as scene pictures. */
 const MIN_PICTURE_PX = 120;
@@ -100,7 +116,7 @@ export async function retryStorybookImport(principal: Principal, id: string): Pr
   if (!s) throw new ApiError(404, "NOT_FOUND", "Story not found.");
   if (!s.sourceKey || s.status !== "FAILED") throw new ApiError(409, "CONFLICT", "Only a storybook that could not be read is read again.");
   await db.story.update({ where: { id }, data: { status: "IMPORTING", error: null } });
-  await enqueue("story.import", { storyId: id, characters: can(principal, "character:write"), fileName: path.basename(s.title) }, { organizationId: s.organizationId, dedupeKey: `story.import:${id}:${Date.now()}`, maxAttempts: 2 });
+  await enqueue("story.import", { storyId: id, characters: can(principal, "character:write"), fileName: path.basename(s.title), waits: 0 }, { organizationId: s.organizationId, dedupeKey: `story.import:${id}:${Date.now()}`, maxAttempts: 2 });
   return getStory(principal, id);
 }
 
@@ -242,32 +258,88 @@ const failureText = (e: unknown) =>
           : "The storybook could not be read just now. Try again in a few minutes.";
 const isRetryable = (e: unknown) => e instanceof Error && (e.name === "AiUnavailableError" || e.message === "UNUSABLE_ANSWER");
 
+/** Errors that waiting will not cure. */
+const isFinal = (e: unknown) => e instanceof ImportRefused || (e instanceof Error && (e.name === "AiNotConfiguredError" || e.name === "AiRefusedError"));
+
+type ReadMode = "pictures" | "text";
+
+/** One read of the whole book: as pictures, or from its text alone. */
+async function readBook(organizationId: string, fileName: string, pages: ReadPage[], mode: ReadMode): Promise<{ answer: ImportAnswer; model: string }> {
+  await assertAiAllowance(organizationId);
+  const forModel = pages.map((p) => p.forModel);
+  const claude = Boolean(env().ANTHROPIC_API_KEY?.trim());
+  const images: ChatImage[] = pages.filter((p) => p.viewJpeg).map((p) => ({ mimeType: "image/jpeg", dataBase64: p.viewJpeg!.toString("base64") }));
+  const r =
+    mode === "pictures"
+      ? await chatAi({
+          system: importSystem(),
+          messages: [{ role: "user", content: importInput(fileName, forModel), images }],
+          // Claude reads pictures best whenever its key is set; else NVIDIA's picture model.
+          provider: claude ? "anthropic" : "nvidia",
+          model: claude ? undefined : IMPORT_VISION_MODEL,
+          maxTokens: 16000,
+          timeoutMs: READ_TIMEOUT_MS,
+          organizationId,
+          feature: "story_import",
+          vision: true,
+        })
+      : await chatAi({
+          system: importSystem({ textOnly: true }),
+          messages: [{ role: "user", content: importInput(fileName, forModel, { textOnly: true }) }],
+          provider: "platform",
+          maxTokens: 16000,
+          timeoutMs: READ_TIMEOUT_MS,
+          organizationId,
+          feature: "story_import",
+          vision: false,
+        });
+  const answer = parseImportAnswer(r.text);
+  if (!answer) {
+    console.warn(`[storybook-import] unusable ${mode} answer from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+    throw new Error("UNUSABLE_ANSWER");
+  }
+  return { answer: mode === "text" ? textOnlyAnswer(answer) : answer, model: r.model };
+}
+
 /** The worker's step: reads the PDF and saves the story it tells. */
-export async function runStorybookImport(storyId: string, opts: { characters: boolean; fileName?: string }, finalAttempt: boolean): Promise<void> {
+export async function runStorybookImport(storyId: string, opts: { characters: boolean; fileName?: string; waits?: number }, finalAttempt: boolean): Promise<void> {
   const s = await db.story.findUnique({ where: { id: storyId } });
   if (!s || s.status !== "IMPORTING" || s.archivedAt || !s.sourceKey) return;
+  const fileName = opts.fileName ?? s.title;
   try {
     const pages = await readStorybookPdf(new Uint8Array(await readFile(resolveKey(s.sourceKey))));
-    const images: ChatImage[] = pages.filter((p) => p.viewJpeg).map((p) => ({ mimeType: "image/jpeg", dataBase64: p.viewJpeg!.toString("base64") }));
-    if (!images.length && pages.every((p) => p.forModel.lines.length === 0)) throw new ImportRefused("That PDF has no text or pictures that can be read.");
-    await assertAiAllowance(s.organizationId);
-    const r = await chatAi({
-      system: importSystem(),
-      messages: [{ role: "user", content: importInput(opts.fileName ?? s.title, pages.map((p) => p.forModel)), images }],
-      // Reading pages of pictures needs a strong picture reader: Claude whenever its key is set, whatever
-      // provider writes the rest; the platform's own chain otherwise (and as the fallback).
-      provider: env().ANTHROPIC_API_KEY?.trim() ? "anthropic" : "platform",
-      maxTokens: 16000,
-      organizationId: s.organizationId,
-      feature: "story_import",
-      vision: true,
-    });
-    const answer = parseImportAnswer(r.text);
-    if (!answer) {
-      console.warn(`[storybook-import] unusable answer for ${s.id} from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
-      throw new Error("UNUSABLE_ANSWER");
+    const pictured = pages.some((p) => p.viewJpeg);
+    const textLayer = hasTextLayer(pages.map((p) => p.forModel));
+    if (!pictured && pages.every((p) => p.forModel.lines.length === 0)) throw new ImportRefused("That PDF has no text or pictures that can be read.");
+
+    let read: { answer: ImportAnswer; model: string; mode: ReadMode } | null = null;
+    let pictureError: unknown = null;
+    if (pictured) {
+      try {
+        read = { ...(await readBook(s.organizationId, fileName, pages, "pictures")), mode: "pictures" };
+      } catch (e) {
+        if (e instanceof ImportRefused) throw e;
+        pictureError = e;
+        console.warn(`[storybook-import] ${s.id}: pages could not be read as pictures${textLayer ? "; reading the text instead" : ""}:`, e instanceof Error ? e.message : e);
+      }
     }
-    await saveImport(s.id, answer, pages, opts.characters);
+    if (!read && textLayer) read = { ...(await readBook(s.organizationId, fileName, pages, "text")), mode: "text" };
+    if (!read) {
+      // Drawn pages and no picture reader answering: wait, and try again by itself.
+      const waits = opts.waits ?? 0;
+      const unanswered = pictureError && !isFinal(pictureError) && !(pictureError instanceof Error && pictureError.message === "UNUSABLE_ANSWER");
+      if (unanswered && waits < MAX_WAITS) {
+        await db.story.updateMany({ where: { id: s.id, status: "IMPORTING" }, data: { error: WAITING_NOTE } });
+        await enqueue(
+          "story.import",
+          { storyId: s.id, characters: opts.characters, fileName, waits: waits + 1 },
+          { organizationId: s.organizationId, dedupeKey: `story.import:${s.id}:wait:${waits + 1}:${Date.now()}`, runAt: new Date(Date.now() + WAIT_EVERY_MS), maxAttempts: 2 },
+        );
+        return;
+      }
+      throw pictureError ?? new Error("UNUSABLE_ANSWER");
+    }
+    await saveImport(s.id, read.answer, pages, opts.characters, read.mode);
   } catch (error) {
     if (isRetryable(error) && !finalAttempt) throw error;
     console.error(`[storybook-import] failed for ${s.id}`, error);
@@ -276,7 +348,7 @@ export async function runStorybookImport(storyId: string, opts: { characters: bo
 }
 
 /** Saves what the model read: the storybook, each scene with its picture, and the cast with portraits. */
-async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage[], withCharacters: boolean): Promise<void> {
+async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage[], withCharacters: boolean, readFrom: ReadMode): Promise<void> {
   const s = await db.story.findUniqueOrThrow({ where: { id: storyId } });
   const book = importBook(answer);
   const settings = importSettings(answer);
@@ -374,6 +446,6 @@ async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage
     action: "STORY_IMPORT",
     entity: "Story",
     entityId: s.id,
-    changes: { pages: pages.length, scenes: scenes.length, pictured, characters: castIds.length, portraits },
+    changes: { pages: pages.length, scenes: scenes.length, pictured, characters: castIds.length, portraits, readFrom },
   });
 }

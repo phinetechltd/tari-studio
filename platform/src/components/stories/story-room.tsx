@@ -368,7 +368,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
 
       {story.status === "DIRECTIONS" ? <Waiting title="The writer is proposing directions" body="Three to five different ways to tell your story, usually in under a minute. You can leave this page." /> : null}
       {story.status === "DEVELOPING" ? <Waiting title="Writing the storybook" body="Characters, setting, every scene with dialogue and camera notes. Usually one to three minutes; you can leave this page." /> : null}
-      {story.status === "IMPORTING" ? <Waiting title="Reading your storybook" body="Every page is read for its scenes, pictures and characters; the cast goes into your characters with their portraits. Usually one to three minutes; you can leave this page." /> : null}
+      {story.status === "IMPORTING" ? <Waiting title={story.error ? "Your storybook is waiting to be read" : "Reading your storybook"} body={story.error ?? "Every page is read for its scenes, pictures and characters; the cast goes into your characters with their portraits. Usually one to three minutes; you can leave this page."} /> : null}
 
       {story.status === "FAILED" ? (
         <section className="card p-6" role="alert">

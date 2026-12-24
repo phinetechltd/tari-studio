@@ -781,6 +781,8 @@ export interface ChatInput {
   feature: string;
   /** Whether pictures may be sent to this model */
   vision: boolean;
+  /** How long one call may take; AI_TIMEOUT_SEC when empty. For long answers (reading a whole book). */
+  timeoutMs?: number;
 }
 
 type ChatCall = Omit<ChatInput, "provider" | "organizationId" | "feature"> & { model: string };
@@ -803,7 +805,7 @@ async function chatAnthropic(call: ChatCall): Promise<ProviderOutput> {
             ]
           : m.content,
     })),
-  });
+  }, call.timeoutMs ? { timeout: call.timeoutMs } : undefined);
   if (response.stop_reason === "refusal") throw new AiRefusedError();
   const text = response.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
   return {
@@ -838,7 +840,7 @@ async function chatNvidia(call: ChatCall): Promise<ProviderOutput> {
     ],
     max_tokens: call.maxTokens,
     stream: false,
-  });
+  }, call.timeoutMs);
   if (!response.ok) {
     throw new AiProviderError("nvidia", resolved, response.status, `NVIDIA API error ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
   }
@@ -969,7 +971,7 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
     const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || tiered;
     const started = Date.now();
     try {
-      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, model });
+      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, timeoutMs: input.timeoutMs, model });
       if (!out.text) throw new AiProviderError(entry.provider, model, null, "The model returned no text.");
       const result: AiResult = { ...out, provider: entry.provider, latencyMs: Date.now() - started };
       await meter(input.organizationId, result, { feature: input.feature });

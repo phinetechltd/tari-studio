@@ -161,14 +161,44 @@ export interface PageForModel {
   view: { width: number; height: number } | null;
 }
 
-export function importSystem(): string {
+/**
+ * Whether the book can be read from its text layer alone (a storyboard laid out as text and pictures),
+ * for when no model that sees pictures is answering. A comic, whose words are drawn into the art, cannot.
+ */
+export function hasTextLayer(pages: PageForModel[]): boolean {
+  const withText = pages.filter((p) => p.lines.some((l) => l.text.length >= 3)).length;
+  const chars = pages.reduce((n, p) => n + p.lines.reduce((m, l) => m + l.text.length, 0), 0);
+  return pages.length > 0 && chars >= 300 && withText >= Math.ceil(pages.length / 2);
+}
+
+/**
+ * An answer read from text alone, made safe to use: a box is a guess at a picture the model never saw,
+ * so only a picture named by its number on the page is kept, and no portrait is cut.
+ */
+export function textOnlyAnswer(a: ImportAnswer): ImportAnswer {
+  const listed = (w: PictureWhere) => (w && w.picture ? { page: w.page, picture: w.picture } : null);
+  return {
+    ...a,
+    characters: a.characters.map((c) => ({ ...c, portrait: null })),
+    scenes: a.scenes.map((sc) => ({ ...sc, picture: listed(sc.picture) })),
+  };
+}
+
+export function importSystem(opts: { textOnly?: boolean } = {}): string {
+  const textOnly = opts.textOnly === true;
   return [
     "You read storybooks for an AI film studio for African storytellers. A person uploaded a storybook PDF (a realistic storyboard, a comic or a picture book) and wants it as a story in the studio: its scenes, its pictures and its cast.",
-    "You get each page's text (with how far down the page each line is) and a view of every page that has pictures, attached in page order. In a comic the words are drawn into the art: read them from the views.",
+    textOnly
+      ? "You get each page's text (with how far down the page each line is) and the list of pictures placed on each page, numbered from 1, with where on the page each one sits. You do not see the pictures: take every fact from the text, and describe looks and what a picture shows only from what the text says."
+      : "You get each page's text (with how far down the page each line is) and a view of every page that has pictures, attached in page order. In a comic the words are drawn into the art: read them from the views.",
     "Take the story as the book tells it. Do not add scenes, characters or events, and do not change names.",
     "SCENES: one per scene, panel group or chapter of the book, in order (at most 20; join the smallest ones if there are more). For each: its title as the book gives it (without numbering such as 'Scene 3 —'), the place in a few words, a one-to-two sentence summary, what happens, any narration or caption text, the spoken lines with who says them, the named characters in it, and 'visual': what the picture shows (people, place, light, camera), in English.",
-    "PICTURES: for each scene give the one picture that shows it best: {page, picture} when it is one of the page's listed pictures (numbered from 1), else {page, box} with the box [left, top, right, bottom] in pixels of that page's view, around the panel's art only (no caption box, no page margin, as little speech balloon as possible). Leave picture out when the scene is not pictured.",
-    "CAST: every named character (at most 8), main characters first, with their role, how they look (face, hair, skin, build, clothes) and how they speak. For each give 'portrait': where their face is seen largest and clearest, ideally a cast page. Prefer {page, box} with the box tight around the head and shoulders, in pixels of that page's view, else {page, picture}. Leave portrait out when they are never seen.",
+    textOnly
+      ? "PICTURES: for each scene give the listed picture that goes with its text, as {page, picture} (usually the picture on the page where the scene's heading is, nearest below or beside it). Never give a box. Leave picture out when no listed picture belongs to the scene."
+      : "PICTURES: for each scene give the one picture that shows it best: {page, picture} when it is one of the page's listed pictures (numbered from 1), else {page, box} with the box [left, top, right, bottom] in pixels of that page's view, around the panel's art only (no caption box, no page margin, as little speech balloon as possible). Leave picture out when the scene is not pictured.",
+    textOnly
+      ? "CAST: every named character (at most 8), main characters first, with their role, how they look as far as the text says (face, hair, skin, build, clothes) and how they speak. Leave portrait out."
+      : "CAST: every named character (at most 8), main characters first, with their role, how they look (face, hair, skin, build, clothes) and how they speak. For each give 'portrait': where their face is seen largest and clearest, ideally a cast page. Prefer {page, box} with the box tight around the head and shoulders, in pixels of that page's view, else {page, picture}. Leave portrait out when they are never seen.",
     `GENRES: up to three of these keys, most fitting first: ${GENRES.map((g) => g.key).join(", ")}.`,
     `pictureStyle: "comic" when the book is drawn (comic, cartoon, illustration), "film" when it is photographic or photoreal. 'look': the book's visual style in one sentence (medium, line, colour, light).`,
     "culture: where and among whom the story lives, in a few words. tagline: the book's own closing line or tagline, if it has one.",
@@ -176,9 +206,16 @@ export function importSystem(): string {
   ].join("\n");
 }
 
-export function importInput(fileName: string, pages: PageForModel[]): string {
+export function importInput(fileName: string, pages: PageForModel[], opts: { textOnly?: boolean } = {}): string {
   let viewNo = 0;
+  const pct = (n: number, of: number) => `${Math.round((100 * n) / Math.max(1, of))}%`;
   const blocks = pages.map((p) => {
+    if (opts.textOnly) {
+      const h = p.view?.height ?? 1;
+      const pics = p.pictures.length ? `Pictures on it: ${p.pictures.map((b, i) => `${i + 1}: from ${pct(b[1], h)} to ${pct(b[3], h)} down`).join("; ")}` : "No pictures.";
+      const lines = p.lines.length ? p.lines.map((l) => `  ${Math.round(l.top * 100)}% down: ${l.text}`).join("\n") : "  (no text)";
+      return `PAGE ${p.page}\n${pics}\nText:\n${lines}`;
+    }
     const head = p.view ? `PAGE ${p.page} (attached view ${++viewNo}, ${p.view.width} x ${p.view.height} pixels)` : `PAGE ${p.page} (text only, no view)`;
     const pics = p.pictures.length ? `Pictures on it: ${p.pictures.map((b, i) => `${i + 1}: [${b.map((n) => Math.round(n)).join(", ")}]`).join("; ")}` : "No separate pictures.";
     const lines = p.lines.length ? p.lines.map((l) => `  ${Math.round(l.top * 100)}% down: ${l.text}`).join("\n") : "  (no text layer)";
