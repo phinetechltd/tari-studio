@@ -13,7 +13,7 @@ import { FilmPanel } from "./film-panel";
 import { StorySteps } from "./story-steps";
 
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
-const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
+const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING" || s.status === "IMPORTING";
 const rendering = (s: StoryView) =>
   s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing);
 
@@ -368,16 +368,17 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
 
       {story.status === "DIRECTIONS" ? <Waiting title="The writer is proposing directions" body="Three to five different ways to tell your story, usually in under a minute. You can leave this page." /> : null}
       {story.status === "DEVELOPING" ? <Waiting title="Writing the storybook" body="Characters, setting, every scene with dialogue and camera notes. Usually one to three minutes; you can leave this page." /> : null}
+      {story.status === "IMPORTING" ? <Waiting title="Reading your storybook" body="Every page is read for its scenes, pictures and characters; the cast goes into your characters with their portraits. Usually one to three minutes; you can leave this page." /> : null}
 
       {story.status === "FAILED" ? (
         <section className="card p-6" role="alert">
-          <h2 className="font-display text-lg font-bold">The writer could not finish</h2>
+          <h2 className="font-display text-lg font-bold">{story.imported ? "The storybook could not be read" : "The writer could not finish"}</h2>
           <p className="mt-1 text-sm text-muted">{story.error ?? "Something went wrong."}</p>
           <button
             type="button"
             className="btn-primary mt-4"
             disabled={busy !== null}
-            onClick={() => (story.directions.length && story.chosen !== null ? act("develop", `/api/stories/${story.id}/develop`, { index: story.chosen, note: story.chosenNote }) : act("redo", `/api/stories/${story.id}/directions`, {}))}
+            onClick={() => (story.imported ? act("import", `/api/stories/${story.id}/import`, {}) : story.directions.length && story.chosen !== null ? act("develop", `/api/stories/${story.id}/develop`, { index: story.chosen, note: story.chosenNote }) : act("redo", `/api/stories/${story.id}/directions`, {}))}
           >
             <RefreshCw className="mr-1.5 inline h-4 w-4" /> Try again
           </button>

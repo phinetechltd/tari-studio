@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { boxOnPage, importBook, importInput, importSettings, parseImportAnswer, viewSize, VIEW_MAX } from "./storybook-import";
+
+const answer = (over: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    title: "The Curse",
+    logline: "Five teenagers follow a hologram into a buried city.",
+    premise: "",
+    genres: ["cinematic-drama"],
+    pictureStyle: "comic",
+    characters: [{ name: "Amara", role: "Leader", portrait: { page: 3, box: [10, 20, 110, 140] } }],
+    scenes: [{ title: "The Lab", visual: "", summary: "They see the city.", picture: { page: 2, picture: 1 } }],
+    ...over,
+  });
+
+describe("storybook import", () => {
+  it("keeps page views within what the model reads unresized", () => {
+    for (const [w, h] of [[595, 842], [842, 595], [1625, 2300], [400, 3000], [3000, 3000]] as const) {
+      const v = viewSize(w, h);
+      assert.ok(v.width <= VIEW_MAX.width && v.height <= VIEW_MAX.height, `${w}x${h}`);
+      assert.ok(Math.ceil(v.width / 28) * Math.ceil(v.height / 28) <= VIEW_MAX.tokens, `${w}x${h} tokens`);
+      assert.ok(Math.abs(v.width / v.height - w / h) < 0.02, "aspect kept");
+    }
+  });
+
+  it("maps a box from the view to the full page, in order, clamped and grown", () => {
+    const view = { width: 700, height: 1000 };
+    const page = { width: 1400, height: 2000 };
+    assert.deepEqual(boxOnPage([100, 100, 300, 400], view, page), { left: 200, top: 200, width: 400, height: 600 });
+    assert.deepEqual(boxOnPage([300, 400, 100, 100], view, page), { left: 200, top: 200, width: 400, height: 600 }, "corners put in order");
+    assert.deepEqual(boxOnPage([-50, 900, 800, 1200], view, page), { left: 0, top: 1800, width: 1400, height: 200 }, "clamped to the page");
+    const grown = boxOnPage([100, 100, 300, 300], view, page, 0.1)!;
+    assert.equal(grown.left, 160);
+    assert.equal(grown.width, 480);
+    assert.equal(boxOnPage([10, 10, 20, 20], view, page), null, "too small to be a picture");
+    assert.equal(boxOnPage(undefined, view, page), null);
+  });
+
+  it("reads the model's answer, dropping what it got wrong instead of failing", () => {
+    const a = parseImportAnswer(`Sure:\n${answer({ genres: ["cinematic-drama", "made-up"], pictureStyle: "watercolour", tagline: 42 })}`)!;
+    assert.ok(a);
+    assert.equal(a.pictureStyle, "film", "an unknown style falls back to film");
+    assert.equal(a.tagline, "");
+    assert.deepEqual(importSettings(a).genres, ["cinematic-drama"]);
+    assert.equal(a.characters[0]!.portrait?.page, 3);
+    assert.equal(parseImportAnswer("no json here"), null);
+    assert.equal(parseImportAnswer(answer({ scenes: [] })), null, "a book with no scenes is not an answer");
+  });
+
+  it("turns the answer into a storybook every part of Story Studio reads", () => {
+    const book = importBook(parseImportAnswer(answer())!);
+    assert.equal(book.premise, "Five teenagers follow a hologram into a buried city.", "the logline stands in for a missing premise");
+    assert.equal(book.scenes[0]!.visual, "They see the city.", "a missing visual falls back to the summary");
+    assert.equal(book.characters[0]!.name, "Amara");
+  });
+
+  it("picks a format that fits the number of scenes", () => {
+    const scenes = (n: number) => Array.from({ length: n }, (_, i) => ({ title: `S${i}`, visual: "x" }));
+    assert.equal(importSettings(parseImportAnswer(answer({ scenes: scenes(4) }))!).format, "short");
+    assert.equal(importSettings(parseImportAnswer(answer({ scenes: scenes(10) }))!).format, "short-film");
+    assert.equal(importSettings(parseImportAnswer(answer({ scenes: scenes(16) }))!).format, "episode");
+  });
+
+  it("tells the model which attached view is which page", () => {
+    const text = importInput("book.pdf", [
+      { page: 1, lines: [{ top: 0.1, text: "Title" }], pictures: [[1, 2, 3, 4]], view: { width: 700, height: 1000 } },
+      { page: 2, lines: [], pictures: [], view: null },
+      { page: 3, lines: [], pictures: [], view: { width: 700, height: 1000 } },
+    ]);
+    assert.match(text, /PAGE 1 \(attached view 1, 700 x 1000 pixels\)/);
+    assert.match(text, /PAGE 2 \(text only, no view\)/);
+    assert.match(text, /PAGE 3 \(attached view 2/);
+    assert.match(text, /10% down: Title/);
+  });
+});

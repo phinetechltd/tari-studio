@@ -1,0 +1,376 @@
+import "server-only";
+
+import crypto from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+import type { Prisma } from "@prisma/client";
+import sharp, { type OverlayOptions } from "sharp";
+
+import { ApiError } from "@/lib/api";
+import { audit, auditAs } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { GENRES, storyControlsSchema } from "@/lib/narrative";
+import { can, type Principal } from "@/lib/rbac";
+import {
+  boxOnPage,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_PAGES,
+  importBook,
+  importInput,
+  importSettings,
+  importSystem,
+  parseImportAnswer,
+  viewSize,
+  type Box,
+  type ImportAnswer,
+  type PageForModel,
+  type PictureWhere,
+} from "@/lib/storybook-import";
+import { orgIdOf } from "@/lib/tenant";
+
+import { assertAiAllowance, chatAi, type ChatImage } from "./ai";
+import { MAX_CHARACTER_IMAGES } from "./characters";
+import { enqueue } from "./jobs";
+import { resolveKey } from "./storage";
+import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
+
+/**
+ * Storybook PDF import (src/lib/storybook-import.ts holds the pure part).
+ *
+ *   startStorybookImport  (request)  keeps the PDF, makes the story (IMPORTING), queues story.import
+ *   runStorybookImport    (worker)   reads the pages, asks the model, cuts the pictures out, saves the
+ *                                    story, its scenes with their pictures, and its cast with portraits
+ *
+ * Nothing is generated: the pictures are the book's own, so no credits are spent; reading the book
+ * uses the plan's AI allowance like writing a story does.
+ */
+
+/** Pictures smaller than this (logos, page ornaments) are not offered as scene pictures. */
+const MIN_PICTURE_PX = 120;
+
+class ImportRefused extends Error {}
+
+function isPdf(buf: Uint8Array): boolean {
+  return buf.length > 5 && String.fromCharCode(buf[0]!, buf[1]!, buf[2]!, buf[3]!, buf[4]!) === "%PDF-";
+}
+
+function titleFromFile(name: string): string {
+  const base = path.basename(name, path.extname(name)).replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  return (base || "Imported storybook").slice(0, 120);
+}
+
+/** Keeps the uploaded PDF and starts reading it. The story page shows it reading until it is done. */
+export async function startStorybookImport(principal: Principal, file: File, request?: Request): Promise<StoryView> {
+  const organizationId = orgIdOf(principal);
+  if (file.size === 0) throw new ApiError(422, "VALIDATION_FAILED", "That file is empty.");
+  if (file.size > IMPORT_MAX_BYTES) throw new ApiError(422, "VALIDATION_FAILED", `A storybook PDF can be at most ${IMPORT_MAX_BYTES / 1024 / 1024} MB.`);
+  const buf = new Uint8Array(await file.arrayBuffer());
+  if (!isPdf(buf)) throw new ApiError(422, "VALIDATION_FAILED", "Upload the storybook as a PDF.");
+  await assertAiAllowance(organizationId);
+
+  const s = await db.story.create({
+    data: {
+      organizationId,
+      createdById: principal.userId,
+      title: titleFromFile(file.name),
+      idea: `Imported from the storybook ${file.name}`.slice(0, 2000),
+      genres: [GENRES[0]!.key],
+      structure: "three-act",
+      techniques: [],
+      controls: storyControlsSchema.parse({}) as unknown as Prisma.InputJsonValue,
+      format: "short",
+      status: "IMPORTING",
+    },
+  });
+  const key = `stories/${organizationId}/${s.id}/source.pdf`;
+  const full = resolveKey(key);
+  await mkdir(path.dirname(full), { recursive: true });
+  await writeFile(full, buf);
+  await db.story.update({ where: { id: s.id }, data: { sourceKey: key } });
+  await enqueue("story.import", { storyId: s.id, characters: can(principal, "character:write"), fileName: file.name.slice(0, 200) }, { organizationId, dedupeKey: `story.import:${s.id}:0`, maxAttempts: 2 });
+  await auditAs(principal, "CREATE", "Story", s.id, { importedFrom: file.name.slice(0, 200), bytes: buf.length }, request);
+  return getStory(principal, s.id);
+}
+
+/** Reads an imported story's PDF again after it failed. */
+export async function retryStorybookImport(principal: Principal, id: string): Promise<StoryView> {
+  const s = await db.story.findFirst({ where: { id, organizationId: orgIdOf(principal), archivedAt: null } });
+  if (!s) throw new ApiError(404, "NOT_FOUND", "Story not found.");
+  if (!s.sourceKey || s.status !== "FAILED") throw new ApiError(409, "CONFLICT", "Only a storybook that could not be read is read again.");
+  await db.story.update({ where: { id }, data: { status: "IMPORTING", error: null } });
+  await enqueue("story.import", { storyId: id, characters: can(principal, "character:write"), fileName: path.basename(s.title) }, { organizationId: s.organizationId, dedupeKey: `story.import:${id}:${Date.now()}`, maxAttempts: 2 });
+  return getStory(principal, id);
+}
+
+// ── reading the PDF ─────────────────────────────────────────────────────
+
+interface PagePicture {
+  /** The picture's own pixels, as a PNG */
+  png: Uint8Array;
+  /** Where it sits on the page, in page-raster pixels from the top left */
+  box: { left: number; top: number; width: number; height: number };
+}
+
+interface ReadPage {
+  page: number;
+  raster: Buffer | null;
+  rasterSize: { width: number; height: number };
+  view: { width: number; height: number } | null;
+  viewJpeg: Buffer | null;
+  pictures: PagePicture[];
+  forModel: PageForModel;
+}
+
+/** Each page's text and pictures, with a picture of the page as the model will see it. */
+export async function readStorybookPdf(bytes: Uint8Array): Promise<ReadPage[]> {
+  const { extractImages, extractTextItems, getDocumentProxy } = await import("unpdf");
+  let pdf;
+  try {
+    pdf = await getDocumentProxy(new Uint8Array(bytes), { isOffscreenCanvasSupported: false, isImageDecoderSupported: false } as never);
+  } catch {
+    throw new ImportRefused("That PDF could not be opened. Save it again (Print to PDF works) and upload it once more.");
+  }
+  if (pdf.numPages > IMPORT_MAX_PAGES) throw new ImportRefused(`That storybook has ${pdf.numPages} pages; a storybook of at most ${IMPORT_MAX_PAGES} pages can be brought in.`);
+  const { items } = await extractTextItems(pdf);
+  const pages: ReadPage[] = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const vp = (await pdf.getPage(p)).getViewport({ scale: 1 });
+    const W = vp.width;
+    const H = vp.height;
+    const images = (await extractImages(pdf, p, { format: "png" })).filter(
+      (im) => im.width >= MIN_PICTURE_PX && im.height >= MIN_PICTURE_PX && im.bounds.width * im.bounds.height >= 0.02 * W * H,
+    );
+    // The page at about the pictures' own sharpness: the cut-out pictures lose nothing.
+    const scale = images.length ? Math.min(3, Math.max(1.5, ...images.map((im) => im.width / Math.max(1, im.bounds.width)))) : 1;
+    const rasterSize = { width: Math.round(W * scale), height: Math.round(H * scale) };
+    const pictures: PagePicture[] = [];
+    const layers: OverlayOptions[] = [];
+    for (const im of images) {
+      const left = Math.round(im.bounds.x * scale);
+      const top = Math.round((H - im.bounds.y - im.bounds.height) * scale);
+      const width = Math.round(im.bounds.width * scale);
+      const height = Math.round(im.bounds.height * scale);
+      // Only the part on the page.
+      const l = Math.max(0, left);
+      const tp = Math.max(0, top);
+      const r = Math.min(rasterSize.width, left + width);
+      const b = Math.min(rasterSize.height, top + height);
+      if (r - l < 16 || b - tp < 16) continue;
+      const placed = await sharp(Buffer.from(im.data as Uint8Array)).resize(width, height, { fit: "fill" }).extract({ left: l - left, top: tp - top, width: r - l, height: b - tp }).png().toBuffer();
+      layers.push({ input: placed, left: l, top: tp });
+      pictures.push({ png: im.data as Uint8Array, box: { left: l, top: tp, width: r - l, height: b - tp } });
+    }
+    let raster: Buffer | null = null;
+    let view: { width: number; height: number } | null = null;
+    let viewJpeg: Buffer | null = null;
+    if (layers.length) {
+      raster = await sharp({ create: { width: rasterSize.width, height: rasterSize.height, channels: 3, background: "#ffffff" } }).composite(layers).png().toBuffer();
+      view = viewSize(rasterSize.width, rasterSize.height);
+      viewJpeg = await sharp(raster).resize(view.width, view.height, { fit: "fill" }).jpeg({ quality: 82 }).toBuffer();
+    }
+    // The text layer, as lines from the top of the page down.
+    const rows = new Map<number, Array<{ x: number; w: number; str: string }>>();
+    for (const it of items[p - 1] ?? []) {
+      const str = it.str.replace(/\s+/g, " ");
+      if (!str.trim()) continue;
+      const y = Math.round(it.y / 2) * 2;
+      const row = rows.get(y) ?? [];
+      row.push({ x: it.x, w: it.width, str });
+      rows.set(y, row);
+    }
+    const lines = [...rows.entries()]
+      .sort((a, b) => b[0] - a[0])
+      .map(([y, row]) => ({ top: Math.min(1, Math.max(0, 1 - y / H)), text: joinRow(row).replace(/\s+/g, " ").trim().slice(0, 300) }))
+      .filter((l) => l.text)
+      .slice(0, 80);
+    const toView = (bx: PagePicture["box"]): Box => {
+      const sx = view ? view.width / rasterSize.width : 1;
+      const sy = view ? view.height / rasterSize.height : 1;
+      return [bx.left * sx, bx.top * sy, (bx.left + bx.width) * sx, (bx.top + bx.height) * sy];
+    };
+    pages.push({ page: p, raster, rasterSize, view, viewJpeg, pictures, forModel: { page: p, lines, pictures: pictures.map((pic) => toView(pic.box)), view } });
+  }
+  return pages;
+}
+
+/** Words of one line in reading order, with a space where the PDF leaves a gap between pieces. */
+function joinRow(row: Array<{ x: number; w: number; str: string }>): string {
+  const sorted = [...row].sort((a, b) => a.x - b.x);
+  let out = "";
+  let end = -Infinity;
+  for (const r of sorted) {
+    if (out && r.x - end > 1.5 && !/\s$/.test(out) && !/^\s/.test(r.str)) out += " ";
+    out += r.str;
+    end = r.x + r.w;
+  }
+  return out;
+}
+
+/** The picture an answer points at, as a JPEG, or null when it points at nothing usable. */
+async function cutOut(where: PictureWhere, pages: ReadPage[], opts: { preferBox: boolean; grow: number }): Promise<Buffer | null> {
+  if (!where) return null;
+  const page = pages[where.page - 1];
+  if (!page) return null;
+  const listed = where.picture ? page.pictures[where.picture - 1] : undefined;
+  const box = page.raster && page.view ? boxOnPage(where.box, page.view, page.rasterSize, opts.grow) : null;
+  try {
+    if (box && (opts.preferBox || !listed)) return await sharp(page.raster!).extract(box).jpeg({ quality: 90 }).toBuffer();
+    if (listed) return await sharp(Buffer.from(listed.png)).jpeg({ quality: 90 }).toBuffer();
+  } catch (e) {
+    console.warn("[storybook-import] picture not cut out", where, e);
+  }
+  return null;
+}
+
+async function keep(key: string, bytes: Buffer): Promise<void> {
+  const full = resolveKey(key);
+  await mkdir(path.dirname(full), { recursive: true });
+  await writeFile(full, bytes);
+}
+
+const failureText = (e: unknown) =>
+  e instanceof ImportRefused
+    ? e.message
+    : e instanceof Error && e.name === "AiNotConfiguredError"
+      ? "Reading storybooks is not switched on yet. Ask your administrator."
+      : e instanceof Error && e.message === "UNUSABLE_ANSWER"
+        ? "The storybook could not be read into scenes. Try again; a PDF with clearer pages reads better."
+        : e instanceof ApiError
+          ? e.message
+          : "The storybook could not be read just now. Try again in a few minutes.";
+const isRetryable = (e: unknown) => e instanceof Error && (e.name === "AiUnavailableError" || e.message === "UNUSABLE_ANSWER");
+
+/** The worker's step: reads the PDF and saves the story it tells. */
+export async function runStorybookImport(storyId: string, opts: { characters: boolean; fileName?: string }, finalAttempt: boolean): Promise<void> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.status !== "IMPORTING" || s.archivedAt || !s.sourceKey) return;
+  try {
+    const pages = await readStorybookPdf(new Uint8Array(await readFile(resolveKey(s.sourceKey))));
+    const images: ChatImage[] = pages.filter((p) => p.viewJpeg).map((p) => ({ mimeType: "image/jpeg", dataBase64: p.viewJpeg!.toString("base64") }));
+    if (!images.length && pages.every((p) => p.forModel.lines.length === 0)) throw new ImportRefused("That PDF has no text or pictures that can be read.");
+    await assertAiAllowance(s.organizationId);
+    const r = await chatAi({
+      system: importSystem(),
+      messages: [{ role: "user", content: importInput(opts.fileName ?? s.title, pages.map((p) => p.forModel)), images }],
+      provider: "platform",
+      maxTokens: 16000,
+      organizationId: s.organizationId,
+      feature: "story_import",
+      vision: true,
+    });
+    const answer = parseImportAnswer(r.text);
+    if (!answer) {
+      console.warn(`[storybook-import] unusable answer for ${s.id} from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+      throw new Error("UNUSABLE_ANSWER");
+    }
+    await saveImport(s.id, answer, pages, opts.characters);
+  } catch (error) {
+    if (isRetryable(error) && !finalAttempt) throw error;
+    console.error(`[storybook-import] failed for ${s.id}`, error);
+    await db.story.updateMany({ where: { id: s.id, status: "IMPORTING" }, data: { status: "FAILED", error: failureText(error) } });
+  }
+}
+
+/** Saves what the model read: the storybook, each scene with its picture, and the cast with portraits. */
+async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage[], withCharacters: boolean): Promise<void> {
+  const s = await db.story.findUniqueOrThrow({ where: { id: storyId } });
+  const book = importBook(answer);
+  const settings = importSettings(answer);
+  const { scenes, ...meta } = book;
+  const stem = `stories/${s.organizationId}/${s.id}/import`;
+
+  // The cast: a character of the same name in the team's library is used, else one is made.
+  const castIds: string[] = [];
+  let portraits = 0;
+  if (withCharacters) {
+    for (const [i, ch] of answer.characters.slice(0, MAX_STORY_CAST).entries()) {
+      const same = await db.character.findFirst({
+        where: { organizationId: s.organizationId, archivedAt: null, name: { equals: ch.name.trim(), mode: "insensitive" } },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, _count: { select: { images: true } } },
+      });
+      const description = [ch.look, ch.role && `Role: ${ch.role}`, ch.voice && `Voice: ${ch.voice}`].filter(Boolean).join(". ").slice(0, 600);
+      const c =
+        same ??
+        (await db.character.create({
+          data: { organizationId: s.organizationId, brandId: s.brandId, name: ch.name.slice(0, 80), description, createdById: s.createdById },
+          select: { id: true, _count: { select: { images: true } } },
+        }));
+      if (!castIds.includes(c.id)) castIds.push(c.id);
+      if (c._count.images >= MAX_CHARACTER_IMAGES) continue;
+      const face = await cutOut(ch.portrait, pages, { preferBox: true, grow: 0.12 });
+      if (!face) continue;
+      const key = `${stem}/cast-${i + 1}-${crypto.randomBytes(3).toString("hex")}.jpg`;
+      await keep(key, face);
+      await db.characterImage.create({ data: { characterId: c.id, storageKey: key, mimeType: "image/jpeg", fileSizeBytes: face.length, sortOrder: c._count.images } });
+      portraits++;
+    }
+  }
+
+  // Each scene's own picture from the book.
+  const scenePictures: Array<Buffer | null> = [];
+  for (const sc of answer.scenes) scenePictures.push(await cutOut(sc.picture, pages, { preferBox: false, grow: 0 }));
+
+  const controls = storyControlsSchema.parse({ ...storyControlsSchema.parse(s.controls ?? {}), pictureStyle: settings.pictureStyle, culture: settings.culture.slice(0, 200) });
+  const saved = await db.$transaction(async (tx) => {
+    const won = await tx.story.updateMany({
+      where: { id: s.id, status: "IMPORTING" },
+      data: {
+        status: "READY",
+        title: meta.title.slice(0, 120),
+        idea: (answer.logline || meta.premise).slice(0, 2000).padEnd(10, "."),
+        genres: settings.genres,
+        format: settings.format,
+        controls: controls as unknown as Prisma.InputJsonValue,
+        book: meta as unknown as Prisma.InputJsonValue,
+        characterIds: castIds,
+        error: null,
+      },
+    });
+    if (won.count !== 1) return null;
+    await tx.storyScene.deleteMany({ where: { storyId: s.id } });
+    const rows = [];
+    for (const [i, sc] of scenes.entries()) {
+      rows.push(await tx.storyScene.create({ data: { storyId: s.id, organizationId: s.organizationId, position: i + 1, data: sc as unknown as Prisma.InputJsonValue }, select: { id: true } }));
+    }
+    return rows;
+  });
+  if (!saved) return;
+
+  // The scene pictures become finished pictures of their scenes (no credits: they are the book's own).
+  let pictured = 0;
+  for (const [i, row] of saved.entries()) {
+    const bytes = scenePictures[i];
+    if (!bytes) continue;
+    const key = `${stem}/scene-${i + 1}-${crypto.randomBytes(3).toString("hex")}.jpg`;
+    await keep(key, bytes);
+    const dims = await sharp(bytes).metadata();
+    await db.generatedAsset.create({
+      data: {
+        organizationId: s.organizationId,
+        status: "READY",
+        mediaType: "IMAGE",
+        model: "storybook-import",
+        prompt: `${scenes[i]!.title}: ${scenes[i]!.visual}`.slice(0, 2000),
+        requestId: `import_${crypto.randomUUID()}`,
+        createdById: s.createdById,
+        storageKey: key,
+        mimeType: "image/jpeg",
+        fileSizeBytes: bytes.length,
+        readyAt: new Date(),
+        aspectRatio: dims.width && dims.height ? (dims.width >= dims.height ? "16:9" : "3:4") : null,
+        metadata: { mode: "image", source: "storybook-import", attachTo: { kind: "scene", id: row.id, storyId: s.id } } as Prisma.InputJsonObject,
+      },
+    });
+    pictured++;
+  }
+  await audit({
+    organizationId: s.organizationId,
+    userId: s.createdById,
+    action: "STORY_IMPORT",
+    entity: "Story",
+    entityId: s.id,
+    changes: { pages: pages.length, scenes: scenes.length, pictured, characters: castIds.length, portraits },
+  });
+}

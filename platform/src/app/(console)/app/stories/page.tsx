@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { ImportStorybook } from "@/components/stories/import-storybook";
 import { Badge, EmptyState, PageHeader, timeAgo } from "@/components/ui";
 import { byKey, formatOf, GENRES } from "@/lib/narrative";
 import { requirePermission } from "@/lib/session";
@@ -15,6 +16,7 @@ const STATUS: Record<StoryStatus, { label: string; tone: "info" | "warning" | "s
   DIRECTIONS: { label: "Writing directions", tone: "info" },
   CHOOSING: { label: "Pick a direction", tone: "warning" },
   DEVELOPING: { label: "Writing the storybook", tone: "info" },
+  IMPORTING: { label: "Reading the storybook", tone: "info" },
   READY: { label: "Storybook ready", tone: "success" },
   FAILED: { label: "Needs a retry", tone: "danger" },
 };
@@ -30,14 +32,18 @@ export default async function StoriesPage() {
         title="Stories"
         subtitle="Develop an idea into a story, read it as a storybook, then produce it scene by scene."
         actions={
-          <Link href="/app/stories/new" className="btn-primary">
-            <Plus className="h-4 w-4" /> New story
-          </Link>
+          <div className="flex flex-wrap items-start gap-2">
+            <ImportStorybook />
+            <Link href="/app/stories/new" className="btn-primary">
+              <Plus className="h-4 w-4" /> New story
+            </Link>
+          </div>
         }
       />
       <Hint id="stories.intro" title="Idea, directions, storybook, scenes">
         Describe your idea and pick the kinds of story you like. The writer proposes several directions; you choose one and it becomes a
-        storybook with characters, scenes, dialogue and camera notes. Each scene can then be made into a clip in the Studio, with the
+        storybook with characters, scenes, dialogue and camera notes. Already have a storybook or comic as a PDF? Bring it in: its
+        scenes, pictures and characters become a story here, ready to produce. Each scene can then be made into a clip in the Studio, with the
         credits shown before anything is spent.
       </Hint>
 

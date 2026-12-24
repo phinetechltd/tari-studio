@@ -78,6 +78,8 @@ export type AuditAction =
   | "MEMBER_UPDATE"
   | "GENERATION_REQUEST"
   | "GENERATION_READY"
+  /** A storybook PDF read into a story (src/server/storybook-import.ts) */
+  | "STORY_IMPORT"
   | "GENERATION_FAILED"
   | "GENERATION_REFUSED"
   // AI models and the platform's provider credits

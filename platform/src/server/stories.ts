@@ -64,7 +64,8 @@ import type { StoredAttachment } from "./studio-attachments";
  * leaves the story FAILED with a reason the person can act on, never stuck.
  */
 
-export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "READY" | "FAILED";
+/** IMPORTING: a storybook PDF is being read into the story (src/server/storybook-import.ts). */
+export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "IMPORTING" | "READY" | "FAILED";
 
 const DIRECTIONS_TIMEOUT_MS = 120_000;
 const DEVELOP_TIMEOUT_MS = 240_000;
@@ -137,6 +138,8 @@ export interface StoryView {
   idea: string;
   status: StoryStatus;
   error: string | null;
+  /** Read in from a storybook PDF rather than written here */
+  imported: boolean;
   genres: string[];
   structure: string;
   techniques: string[];
@@ -301,6 +304,7 @@ async function storyView(s: Story): Promise<StoryView> {
     idea: s.idea,
     status: s.status as StoryStatus,
     error: s.error,
+    imported: Boolean(s.sourceKey),
     genres: s.genres,
     structure: s.structure,
     techniques: s.techniques,
@@ -593,7 +597,7 @@ export async function saveStoryCharacter(principal: Principal, storyId: string, 
 }
 
 /** A story can draw on up to this many library characters (a book has at most 8). */
-const MAX_STORY_CAST = 8;
+export const MAX_STORY_CAST = 8;
 
 /** The library character for one of the book's characters: the team's own of that name, or a new one. */
 async function libraryCharacterFor(principal: Principal, story: Pick<Story, "id" | "organizationId" | "brandId" | "characterIds">, ch: StoryCharacter, request?: Request): Promise<{ id: string }> {

@@ -1,6 +1,7 @@
 import "server-only";
 import { runAssemble } from "@/server/film";
 import { runDevelop, runDirections } from "@/server/stories";
+import { runStorybookImport } from "@/server/storybook-import";
 
 import type { JobRow } from "@/server/jobs";
 import { pruneFinished } from "@/server/jobs";
@@ -112,6 +113,13 @@ export const handlers: Record<string, JobHandler> = {
     const id = (job.payload as { storyId?: unknown } | null)?.storyId;
     if (typeof id !== "string") throw new Error(`story.develop job ${job.id} has no storyId`);
     await runDevelop(id, job.attempts >= job.maxAttempts);
+  },
+
+  /** Story Studio: reads an uploaded storybook PDF into a story (src/server/storybook-import.ts). */
+  "story.import": async (job) => {
+    const p = (job.payload ?? {}) as { storyId?: unknown; characters?: unknown; fileName?: unknown };
+    if (typeof p.storyId !== "string") throw new Error(`story.import job ${job.id} has no storyId`);
+    await runStorybookImport(p.storyId, { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined }, job.attempts >= job.maxAttempts);
   },
 
   /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */
