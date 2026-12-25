@@ -785,6 +785,8 @@ export interface ChatInput {
   timeoutMs?: number;
   /** false switches a Nemotron model's thinking off: long JSON answers then come back in time */
   thinking?: boolean;
+  /** The model to use with a provider wherever it comes in the chain, also when it is not first */
+  modelFor?: Partial<Record<ChainEntry["provider"], string>>;
 }
 
 type ChatCall = Omit<ChatInput, "provider" | "organizationId" | "feature"> & { model: string };
@@ -972,7 +974,8 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
   const wantsVision = input.vision && input.messages.some((m) => m.images?.length);
   for (const entry of chain) {
     const tiered = defaultModelFor(entry, wantsVision && entry.provider === "nvidia" ? "quick" : input.tier ?? "standard");
-    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || tiered;
+    const named = input.modelFor?.[entry.provider];
+    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || (named ? resolveModel(named) : null) || tiered;
     const started = Date.now();
     try {
       const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, timeoutMs: input.timeoutMs, thinking: input.thinking, model });

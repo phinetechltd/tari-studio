@@ -293,7 +293,7 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
           messages: [{ role: "user", content: importInput(fileName, forModel), images }],
           // Claude reads pictures best whenever its key is set; else NVIDIA's picture model.
           provider: claude ? "anthropic" : "nvidia",
-          model: claude ? undefined : IMPORT_VISION_MODEL,
+          modelFor: { nvidia: IMPORT_VISION_MODEL },
           thinking: false,
           maxTokens: 16000,
           timeoutMs: budgetMs,
@@ -306,7 +306,7 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
           messages: [{ role: "user", content: importInput(fileName, forModel, { textOnly: true }) }],
           // Claude first when its key is set, else NVIDIA's text read with thinking off.
           provider: claude ? "anthropic" : "nvidia",
-          model: claude ? undefined : IMPORT_TEXT_MODEL,
+          modelFor: { nvidia: IMPORT_TEXT_MODEL },
           thinking: false,
           maxTokens: 16000,
           timeoutMs: budgetMs,

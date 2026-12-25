@@ -15,7 +15,7 @@ import type { Principal } from "@/lib/rbac";
 import { setChatTransportForTests, type ChatInput } from "@/server/ai";
 import { resolveKey } from "@/server/storage";
 import { getStory } from "@/server/stories";
-import { retryStorybookImport, runStorybookImport, startStorybookImport } from "@/server/storybook-import";
+import { IMPORT_TEXT_MODEL, IMPORT_VISION_MODEL, retryStorybookImport, runStorybookImport, startStorybookImport } from "@/server/storybook-import";
 
 import { addMember, makeOrg, makeUser, rejection } from "./_helpers";
 
@@ -173,6 +173,9 @@ describe("Storybook PDF import", () => {
     assert.equal(story.status, "READY", story.error ?? "");
     assert.equal(calls.length, 2, "pictures first, then the text");
     assert.equal(calls[1]!.vision, false);
+    assert.equal(calls[0]!.modelFor?.nvidia, IMPORT_VISION_MODEL, "pictures go to NVIDIA's picture model wherever NVIDIA comes in");
+    assert.equal(calls[1]!.modelFor?.nvidia, IMPORT_TEXT_MODEL, "the text read names its NVIDIA model");
+    assert.equal(calls[1]!.thinking, false);
     assert.equal(calls[1]!.messages[0]!.images?.length ?? 0, 0);
     assert.match(calls[1]!.messages[0]!.content, /Pictures on it: 1: from \d+% to \d+% down/);
     // Only the picture named by number is used; the box was a guess at a picture never seen.
