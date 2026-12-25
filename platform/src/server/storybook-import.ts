@@ -57,7 +57,13 @@ import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
 /** NVIDIA's model for reading pages as pictures (the platform's quick model times out on whole books). */
 export const IMPORT_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 /** A whole book's answer is long: one call may take this long. */
-const READ_TIMEOUT_MS = 8 * 60 * 1000;
+/**
+ * The worker stops any job at 5 minutes, so the reads share that: a short try at
+ * the pictures when the text can stand in for them, then the text itself.
+ */
+const PICTURE_TRY_MS = 90 * 1000;
+const PICTURE_ONLY_MS = 4 * 60 * 1000;
+const TEXT_READ_MS = 150 * 1000;
 const WAIT_EVERY_MS = 2 * 60 * 60 * 1000;
 const MAX_WAITS = 12;
 const WAITING_NOTE =
@@ -264,35 +270,46 @@ const isFinal = (e: unknown) => e instanceof ImportRefused || (e instanceof Erro
 type ReadMode = "pictures" | "text";
 
 /** One read of the whole book: as pictures, or from its text alone. */
-async function readBook(organizationId: string, fileName: string, pages: ReadPage[], mode: ReadMode): Promise<{ answer: ImportAnswer; model: string }> {
+/** Gives up on a read that runs past its share of the job's time; it counts as unanswered. */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, rej) => {
+    timer = setTimeout(() => rej(new Error("READ_TIMED_OUT")), ms);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+async function readBook(organizationId: string, fileName: string, pages: ReadPage[], mode: ReadMode, budgetMs: number): Promise<{ answer: ImportAnswer; model: string }> {
   await assertAiAllowance(organizationId);
   const forModel = pages.map((p) => p.forModel);
   const claude = Boolean(env().ANTHROPIC_API_KEY?.trim());
   const images: ChatImage[] = pages.filter((p) => p.viewJpeg).map((p) => ({ mimeType: "image/jpeg", dataBase64: p.viewJpeg!.toString("base64") }));
-  const r =
+  const r = await withDeadline(
     mode === "pictures"
-      ? await chatAi({
+      ? chatAi({
           system: importSystem(),
           messages: [{ role: "user", content: importInput(fileName, forModel), images }],
           // Claude reads pictures best whenever its key is set; else NVIDIA's picture model.
           provider: claude ? "anthropic" : "nvidia",
           model: claude ? undefined : IMPORT_VISION_MODEL,
           maxTokens: 16000,
-          timeoutMs: READ_TIMEOUT_MS,
+          timeoutMs: budgetMs,
           organizationId,
           feature: "story_import",
           vision: true,
         })
-      : await chatAi({
+      : chatAi({
           system: importSystem({ textOnly: true }),
           messages: [{ role: "user", content: importInput(fileName, forModel, { textOnly: true }) }],
           provider: "platform",
           maxTokens: 16000,
-          timeoutMs: READ_TIMEOUT_MS,
+          timeoutMs: budgetMs,
           organizationId,
           feature: "story_import",
           vision: false,
-        });
+        }),
+    budgetMs,
+  );
   const answer = parseImportAnswer(r.text);
   if (!answer) {
     console.warn(`[storybook-import] unusable ${mode} answer from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
@@ -316,14 +333,14 @@ export async function runStorybookImport(storyId: string, opts: { characters: bo
     let pictureError: unknown = null;
     if (pictured) {
       try {
-        read = { ...(await readBook(s.organizationId, fileName, pages, "pictures")), mode: "pictures" };
+        read = { ...(await readBook(s.organizationId, fileName, pages, "pictures", textLayer ? PICTURE_TRY_MS : PICTURE_ONLY_MS)), mode: "pictures" };
       } catch (e) {
         if (e instanceof ImportRefused) throw e;
         pictureError = e;
         console.warn(`[storybook-import] ${s.id}: pages could not be read as pictures${textLayer ? "; reading the text instead" : ""}:`, e instanceof Error ? e.message : e);
       }
     }
-    if (!read && textLayer) read = { ...(await readBook(s.organizationId, fileName, pages, "text")), mode: "text" };
+    if (!read && textLayer) read = { ...(await readBook(s.organizationId, fileName, pages, "text", TEXT_READ_MS)), mode: "text" };
     if (!read) {
       // Drawn pages and no picture reader answering: wait, and try again by itself.
       const waits = opts.waits ?? 0;
