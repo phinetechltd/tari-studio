@@ -56,6 +56,8 @@ import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
 
 /** NVIDIA's model for reading pages as pictures (the platform's quick model times out on whole books). */
 export const IMPORT_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+/** Reads the book's text with thinking off: about 50 seconds for a 10-page book. */
+export const IMPORT_TEXT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 /** A whole book's answer is long: one call may take this long. */
 /**
  * The worker stops any job at 5 minutes, so the reads share that: a short try at
@@ -292,6 +294,7 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
           // Claude reads pictures best whenever its key is set; else NVIDIA's picture model.
           provider: claude ? "anthropic" : "nvidia",
           model: claude ? undefined : IMPORT_VISION_MODEL,
+          thinking: false,
           maxTokens: 16000,
           timeoutMs: budgetMs,
           organizationId,
@@ -301,7 +304,10 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
       : chatAi({
           system: importSystem({ textOnly: true }),
           messages: [{ role: "user", content: importInput(fileName, forModel, { textOnly: true }) }],
-          provider: "platform",
+          // Claude first when its key is set, else NVIDIA's text read with thinking off.
+          provider: claude ? "anthropic" : "nvidia",
+          model: claude ? undefined : IMPORT_TEXT_MODEL,
+          thinking: false,
           maxTokens: 16000,
           timeoutMs: budgetMs,
           organizationId,

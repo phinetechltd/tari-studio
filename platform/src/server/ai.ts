@@ -783,6 +783,8 @@ export interface ChatInput {
   vision: boolean;
   /** How long one call may take; AI_TIMEOUT_SEC when empty. For long answers (reading a whole book). */
   timeoutMs?: number;
+  /** false switches a Nemotron model's thinking off: long JSON answers then come back in time */
+  thinking?: boolean;
 }
 
 type ChatCall = Omit<ChatInput, "provider" | "organizationId" | "feature"> & { model: string };
@@ -823,8 +825,10 @@ async function chatNvidia(call: ChatCall): Promise<ProviderOutput> {
   const apiKey = env().NVIDIA_API_KEY?.trim();
   if (!apiKey) throw new AiNotConfiguredError("NVIDIA_API_KEY is not set.");
   const resolved = resolveModel(call.model);
+  const noThinking = call.thinking === false && /nemotron/i.test(resolved);
   const response = await nvidiaFetch(resolved, {
     model: resolved,
+    ...(noThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     messages: [
       { role: "system", content: call.system },
       ...call.messages.map((m) => ({
@@ -971,7 +975,7 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
     const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || tiered;
     const started = Date.now();
     try {
-      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, timeoutMs: input.timeoutMs, model });
+      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, timeoutMs: input.timeoutMs, thinking: input.thinking, model });
       if (!out.text) throw new AiProviderError(entry.provider, model, null, "The model returned no text.");
       const result: AiResult = { ...out, provider: entry.provider, latencyMs: Date.now() - started };
       await meter(input.organizationId, result, { feature: input.feature });
