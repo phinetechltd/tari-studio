@@ -58,9 +58,14 @@ export function referencedCharacters<T extends { name: string }>(library: readon
 export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, position: number, opts: ScenePictureOptions = {}): string {
   const cast = sceneCast(book, scene);
   const refs = new Set((opts.referenced ?? []).map((n) => n.trim().toLowerCase()));
+  const worn = new Map((scene.wardrobe ?? []).map((w) => [w.name.trim().toLowerCase(), w.outfit]));
+  const outfitOf = (c: (typeof cast)[number]) => worn.get(c.name.trim().toLowerCase()) || c.outfit || "";
   const who = cast.length
     ? `Characters: ${cast
-        .map((c) => `${c.name}${c.look ? ` (${sentence(c.look)})` : ""}${refs.has(c.name.trim().toLowerCase()) ? ", looking exactly as in their reference picture" : ""}`)
+        .map(
+          (c) =>
+            `${c.name}${c.look ? ` (${sentence(c.look)})` : ""}${outfitOf(c) ? `, wearing ${sentence(outfitOf(c))}` : ""}${refs.has(c.name.trim().toLowerCase()) ? (outfitOf(c) ? ", with the face and hair of their reference picture" : ", looking exactly as in their reference picture") : ""}`,
+        )
         .join("; ")}.`
     : "";
   const place = [book.setting.place, book.setting.time].map(sentence).filter(Boolean).join(", ");

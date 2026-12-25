@@ -36,7 +36,7 @@ import { assertAiAllowance, chatAi, type ChatImage } from "./ai";
 import { MAX_CHARACTER_IMAGES } from "./characters";
 import { enqueue } from "./jobs";
 import { removeStored, resolveKey } from "./storage";
-import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
+import { getStory, MAX_STORY_CAST, queueScreenplay, type StoryView } from "./stories";
 
 /**
  * Storybook PDF import (src/lib/storybook-import.ts holds the pure part).
@@ -488,4 +488,7 @@ async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage
     entityId: s.id,
     changes: { pages: pages.length, scenes: scenes.length, pictured, characters: castIds.length, portraits, readFrom },
   });
+  // A book tells its scenes in captions; the film needs people talking and dressed the same
+  // scene to scene. The screenplay pass writes that next, by itself.
+  await queueScreenplay(s.id, s.organizationId).catch((e) => console.warn(`[storybook-import] ${s.id}: screenplay not queued`, e));
 }

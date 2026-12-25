@@ -429,7 +429,29 @@ function fixtureStory(prompt: string, system: string): string | null {
   return null;
 }
 
+/** The screenplay pass (src/lib/screenplay.ts): two lines per scene from its people, one outfit each, carried over. */
+function fixtureScreenplay(prompt: string): string | null {
+  if (prompt.includes("[screenplay-fail]")) return null;
+  const blocks = prompt.split(/\n(?=\d+\. )/).filter((b) => /^\d+\. /.test(b));
+  const names = new Set<string>();
+  const scenes = blocks.map((b, i) => {
+    const cast = (/In it: (.*)/.exec(b)?.[1] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    cast.forEach((n) => names.add(n));
+    return {
+      scene: i + 1,
+      seconds: 8,
+      dialogue: cast.slice(0, 2).map((n, j) => ({ speaker: n, line: j ? "Then we go now." : "Look at this." })),
+      narration: i === 0 ? "It began in Nairobi." : null,
+      wardrobe: i === 0 ? cast.map((n) => ({ name: n, outfit: `${n}'s green field jacket` })) : [],
+      transition: i === blocks.length - 1 ? "fade to black" : i % 2 ? "dissolve" : "cut",
+      audio: "warm ambience",
+    };
+  });
+  return JSON.stringify({ characters: [...names].map((n) => ({ name: n, outfit: `${n}'s green field jacket`, voice: "warm, clear" })), scenes });
+}
+
 function fixtureJson(prompt: string, system: string): string | null {
+  if (/screenwriter and costume supervisor/i.test(system)) return fixtureScreenplay(prompt);
   if (/story developer|head writer/i.test(system)) return fixtureStory(prompt, system);
   if (/script writer/i.test(system)) {
     const idea = tagged(prompt, "idea").replace(/\s+/g, " ");

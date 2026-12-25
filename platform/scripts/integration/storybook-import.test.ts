@@ -14,7 +14,7 @@ import { MODULE_KEYS } from "@/lib/modules";
 import type { Principal } from "@/lib/rbac";
 import { setChatTransportForTests, type ChatInput } from "@/server/ai";
 import { resolveKey } from "@/server/storage";
-import { getStory } from "@/server/stories";
+import { getStory, runScreenplay } from "@/server/stories";
 import { IMPORT_TEXT_MODEL, IMPORT_VISION_MODEL, retryStorybookImport, runStorybookImport, startStorybookImport } from "@/server/storybook-import";
 
 import { addMember, makeOrg, makeUser, rejection } from "./_helpers";
@@ -24,6 +24,8 @@ async function tenant() {
   const { user } = await makeUser();
   await addMember(user.id, org.id, "OWNER");
   const p: Principal = { userId: user.id, organizationId: org.id, role: "OWNER", extraPermissions: [], enabledModules: new Set<string>(MODULE_KEYS), mfa: true };
+  // Story writing (the screenplay pass) needs the AI writing module, as on a real team.
+  await db.organizationModule.create({ data: { organizationId: org.id, moduleKey: "AI_CONTENT", enabled: true } });
   return { org, user, p };
 }
 
@@ -147,6 +149,23 @@ describe("Storybook PDF import", () => {
     assert.equal(after.length, 2, "only the new read's pictures remain");
     assert.ok(pics.every((p) => !existsSync(resolveKey(p.storageKey!))), "the old pictures' files are removed");
     assert.equal(await db.character.count({ where: { organizationId: t.org.id } }), 2, "the cast is reused, not duplicated");
+
+    // The book has captions, not conversations: the screenplay pass is queued by itself, and writes
+    // each scene's lines, wardrobe (carried scene to scene) and transition.
+    assert.equal(reread.screenplay.state, "writing");
+    assert.ok(await db.job.findFirst({ where: { type: "story.screenplay", organizationId: t.org.id, status: "QUEUED" } }));
+    setChatTransportForTests(null);
+    await runScreenplay(started.id);
+    await db.job.updateMany({ where: { type: "story.screenplay", organizationId: t.org.id }, data: { status: "DONE" } });
+    const scripted = await getStory(t.p, started.id);
+    assert.equal(scripted.screenplay.needed, false);
+    assert.equal(scripted.screenplay.state, null);
+    assert.deepEqual(scripted.scenes[0]!.dialogue.map((d) => d.speaker), ["Amara"]);
+    assert.deepEqual(scripted.scenes[1]!.dialogue.map((d) => d.speaker), ["Amara", "Kivuli"]);
+    assert.equal(scripted.scenes[1]!.transition, "fade to black");
+    assert.deepEqual(scripted.scenes[1]!.wardrobe?.find((w) => w.name === "Amara"), { name: "Amara", outfit: "Amara's green field jacket" }, "Amara wears the same in scene 2");
+    assert.equal(scripted.book?.characters.find((c) => c.name === "Amara")?.outfit, "Amara's green field jacket");
+    assert.ok(scripted.scenes.every((sc) => sc.picture?.status === "READY"), "the pictures stay");
   });
 
   it("fails clearly on an unreadable answer, and reads again on request", async () => {

@@ -33,6 +33,7 @@ import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
 import { byKey, GENRES, type PictureStyle } from "@/lib/narrative";
 import { characterPortraitPrompt, referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
+import { applyScreenplay, needsScreenplay, parseScreenplay, screenplayInput, screenplaySystem } from "@/lib/screenplay";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
@@ -70,6 +71,8 @@ export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "IMPORTING"
 const DIRECTIONS_TIMEOUT_MS = 120_000;
 const DEVELOP_TIMEOUT_MS = 240_000;
 const REWRITE_TIMEOUT_MS = 45_000;
+/** The screenplay pass writes every scene's lines in one go; it fits the worker's five minutes. */
+const SCREENPLAY_TIMEOUT_MS = 240_000;
 
 type BookMeta = Omit<StoryBook, "scenes">;
 
@@ -140,6 +143,8 @@ export interface StoryView {
   error: string | null;
   /** Read in from a storybook PDF rather than written here */
   imported: boolean;
+  /** The screenplay pass (src/lib/screenplay.ts): being written, or the last one could not finish */
+  screenplay: { state: "writing" | "failed" | null; needed: boolean };
   genres: string[];
   structure: string;
   techniques: string[];
@@ -305,6 +310,7 @@ async function storyView(s: Story): Promise<StoryView> {
     status: s.status as StoryStatus,
     error: s.error,
     imported: Boolean(s.sourceKey),
+    screenplay: { state: await screenplayState(s.id), needed: needsScreenplay(scenes) },
     genres: s.genres,
     structure: s.structure,
     techniques: s.techniques,
@@ -448,6 +454,61 @@ export async function renameStory(principal: Principal, id: string, title: strin
   const t = title.trim().slice(0, 120);
   if (t.length < 2) throw new ApiError(422, "VALIDATION_FAILED", "Give the story a title.");
   return storyView(await db.story.update({ where: { id: s.id }, data: { title: t } }));
+}
+
+// ── the screenplay ──────────────────────────────────────────────────────
+
+/** Whether a screenplay pass is queued or running for the story, or the last one gave up. */
+async function screenplayState(storyId: string): Promise<"writing" | "failed" | null> {
+  const rows = await db.$queryRaw<Array<{ status: string }>>`select status from "Job" where type = 'story.screenplay' and payload->>'storyId' = ${storyId} order by "createdAt" desc limit 1`;
+  const st = rows[0]?.status;
+  return st === "QUEUED" || st === "RUNNING" ? "writing" : st === "DEAD" ? "failed" : null;
+}
+
+/** Queues the screenplay pass: every scene's conversation, voice-over, length, transition and wardrobe. */
+export async function queueScreenplay(storyId: string, organizationId: string): Promise<void> {
+  if ((await screenplayState(storyId)) === "writing") return;
+  await enqueue("story.screenplay", { storyId }, { organizationId, dedupeKey: `story.screenplay:${storyId}:${Date.now()}`, maxAttempts: 2 });
+}
+
+/** "Write the conversations" on a story. Uses the AI writing allowance; no credits. */
+export async function startScreenplay(principal: Principal, storyId: string, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, storyId);
+  if (s.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  await assertAiAllowance(s.organizationId);
+  await queueScreenplay(s.id, s.organizationId);
+  await auditAs(principal, "AI_GENERATE", "Story", s.id, { screenplay: true }, request);
+  return storyView(s);
+}
+
+/** The worker's step: writes the screenplay and saves it into the story's scenes and cast. */
+export async function runScreenplay(storyId: string): Promise<void> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.status !== "READY" || s.archivedAt) return;
+  const book = s.book as unknown as BookMeta | null;
+  const rows = await db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" } });
+  if (!book || rows.length === 0) return;
+  const scenes = rows.map(sceneOf);
+  const controls = storyControlsSchema.parse(s.controls ?? {});
+  const r = await generateForOrganization(s.organizationId, screenplayInput(book, scenes, { culture: controls.culture }), {
+    feature: "story_screenplay",
+    system: screenplaySystem(s.language),
+    maxTokens: 12000,
+    thinking: false,
+    providerTimeoutMs: SCREENPLAY_TIMEOUT_MS,
+    brandId: s.brandId,
+  });
+  const answer = parseScreenplay(r.text);
+  if (!answer) {
+    console.warn(`[stories] unusable screenplay for ${s.id} from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+    throw new Error("UNUSABLE_ANSWER");
+  }
+  const next = applyScreenplay(book.characters, scenes, answer);
+  // The story may have been read again meanwhile: write only onto the same scenes.
+  const now = await db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" }, select: { id: true } });
+  if (now.length !== rows.length || now.some((x, i) => x.id !== rows[i]!.id)) return;
+  for (const [i, row] of rows.entries()) await saveScene(row, next.scenes[i]!);
+  await db.story.update({ where: { id: s.id }, data: { book: { ...book, characters: next.characters } as unknown as Prisma.InputJsonValue, updatedAt: new Date() } });
 }
 
 // ── the worker ──────────────────────────────────────────────────────────

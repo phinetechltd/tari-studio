@@ -1,6 +1,6 @@
 import "server-only";
 import { runAssemble } from "@/server/film";
-import { runDevelop, runDirections } from "@/server/stories";
+import { runDevelop, runDirections, runScreenplay } from "@/server/stories";
 import { runStorybookImport } from "@/server/storybook-import";
 
 import type { JobRow } from "@/server/jobs";
@@ -124,6 +124,13 @@ export const handlers: Record<string, JobHandler> = {
       { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined, waits: typeof p.waits === "number" ? p.waits : 0 },
       job.attempts >= job.maxAttempts,
     );
+  },
+
+  /** Story Studio: the screenplay pass, each scene's conversation and wardrobe (src/server/stories.ts). */
+  "story.screenplay": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.screenplay job ${job.id} has no storyId`);
+    await runScreenplay(id);
   },
 
   /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */

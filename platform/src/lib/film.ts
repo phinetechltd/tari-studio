@@ -192,6 +192,42 @@ export interface FilmInput {
   still?: boolean;
   /** Faded in and out (inserts), so it blends with the scene around it */
   fade?: boolean;
+  /** Seconds faded in from black at its start, and out to black at its end (scene transitions) */
+  fadeIn?: number;
+  fadeOut?: number;
+}
+
+/** How long each scene transition dips through black, on each side of the join. */
+export const TRANSITION_SECONDS = { cut: 0, dissolve: 0.3, "fade to black": 0.8 } as const;
+/** The film opens from black and ends on black, like a film. */
+export const FILM_EDGE_SECONDS = 0.6;
+
+/**
+ * Scene transitions on the joined inputs: each scene's transition (src/lib/screenplay.ts) dips its
+ * last part out and the next scene's first part in; the film fades in at the start and out at the end.
+ * A fade is never more than a quarter of the part it is on.
+ */
+export function withTransitions(
+  inputs: readonly FilmInput[],
+  scenes: ReadonlyArray<{ first: number; last: number; transition: keyof typeof TRANSITION_SECONDS }>,
+): FilmInput[] {
+  const out = inputs.map((c) => ({ ...c }));
+  const cap = (c: FilmInput, d: number) => Math.round(Math.min(d, c.length / 4) * 100) / 100;
+  scenes.forEach((sc, i) => {
+    const next = scenes[i + 1];
+    const d = TRANSITION_SECONDS[sc.transition];
+    const last = out[sc.last];
+    if (last) last.fadeOut = Math.max(last.fadeOut ?? 0, cap(last, next ? d : FILM_EDGE_SECONDS));
+    const first = next ? out[next.first] : undefined;
+    if (first) first.fadeIn = Math.max(first.fadeIn ?? 0, cap(first, d));
+  });
+  const opening = scenes[0] ? out[scenes[0].first] : undefined;
+  if (opening) opening.fadeIn = Math.max(opening.fadeIn ?? 0, cap(opening, FILM_EDGE_SECONDS));
+  for (const c of out) {
+    if (!c.fadeIn) delete c.fadeIn;
+    if (!c.fadeOut) delete c.fadeOut;
+  }
+  return out;
 }
 
 /** The fade on an insert's edges, never more than a quarter of its length. */
@@ -232,9 +268,11 @@ export function ffmpegArgs(inputs: readonly FilmInput[], frame: FrameSize, outpu
     const frames = Math.max(1, Math.round(c.length * 30));
     const motion = c.still ? `,scale=${W * 2}:${H * 2},zoompan=z='1+0.06*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=30` : "";
     const d = Math.min(FADE_SECONDS, c.length / 4);
-    const fade = c.fade ? `,fade=t=in:st=0:d=${d},fade=t=out:st=${Math.max(0, c.length - d)}:d=${d}` : "";
+    const fin = Math.max(c.fade ? d : 0, c.fadeIn ?? 0);
+    const fout = Math.max(c.fade ? d : 0, c.fadeOut ?? 0);
+    const fade = `${fin ? `,fade=t=in:st=0:d=${fin}` : ""}${fout ? `,fade=t=out:st=${Math.max(0, c.length - fout)}:d=${fout}` : ""}`;
     parts.push(`[${i}:v]${fit}${motion},fps=30,format=yuv420p${fade},trim=duration=${c.length},setpts=PTS-STARTPTS[v${i}]`);
-    const afade = c.fade && c.hasAudio ? `,afade=t=in:st=0:d=${d},afade=t=out:st=${Math.max(0, c.length - d)}:d=${d}` : "";
+    const afade = c.hasAudio ? `${fin ? `,afade=t=in:st=0:d=${fin}` : ""}${fout ? `,afade=t=out:st=${Math.max(0, c.length - fout)}:d=${fout}` : ""}` : "";
     parts.push(`[${audioIndex[i]}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo${afade},atrim=duration=${c.length},asetpts=PTS-STARTPTS[a${i}]`);
   });
   parts.push(`${inputs.map((_, i) => `[v${i}][a${i}]`).join("")}concat=n=${inputs.length}:v=1:a=1[vj][aj]`);

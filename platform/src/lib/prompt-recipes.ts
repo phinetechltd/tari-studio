@@ -198,7 +198,7 @@ export const AFRICAN_CONTEXT = [
 const scene = z.object({
   start: z.number().min(0).max(60),
   end: z.number().min(0).max(60),
-  visual: z.string().trim().min(1).max(600),
+  visual: z.string().trim().min(1).max(1400),
   dialogue: z.array(z.object({ speaker: z.string().trim().max(60), line: z.string().trim().min(1).max(300) })).max(6).optional().default([]),
   voiceover: z.string().trim().max(400).nullable().optional(),
   sfx: z.string().trim().max(200).nullable().optional(),
@@ -406,10 +406,11 @@ function videoRecipe(brief: DirectorBrief): string {
     `2. Action: ${videoBeats(brief.seconds ?? 5)}`,
     "3. Camera: name each movement plainly (slow push-in, orbit, tracking, handheld follow, still camera) and the framing.",
     "4. Lighting, colour and mood. Use the brand colours as accents; never recolour the product.",
+    "Continuity: each person keeps the same face, hair, clothes and accessories in every shot of the clip, as the script describes them; name each person's outfit once and never change it unless the script says they change.",
   ];
   if (sound) {
     lines.push(
-      "5. Sound: ambient sound, the feel of the music, and the script's spoken lines (dialogue and voice-over) quoted in the chosen language with who says them and their accent. Keep each line short enough to say inside its scene.",
+      "5. Sound: ambient sound, the feel of the music, and the script's spoken lines (dialogue and voice-over) quoted in the chosen language with who says them, in their voice and accent, lips moving in sync. Keep every line of the script, in order, each short enough to say inside its scene; a line is spoken aloud, never shown as text.",
     );
   } else lines.push("5. This model makes silent clips: no sound or speech; carry any message as short on-screen text.");
   if (brief.mode === "animate" || brief.startFrame) {

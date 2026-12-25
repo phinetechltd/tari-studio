@@ -171,6 +171,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
         <div className="flex flex-wrap gap-1.5">
           {scene.beat ? <Badge tone="info">{scene.beat}</Badge> : null}
           <Badge tone="neutral">{scene.seconds} s</Badge>
+          {scene.transition && scene.transition !== "cut" ? <Badge tone="neutral">then {scene.transition}</Badge> : null}
         </div>
       </header>
       <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_300px]">
@@ -190,6 +191,12 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
                 <SpeechBubble key={i} speaker={d.speaker} line={d.line} right={speakers.indexOf(d.speaker) % 2 === 1} />
               ))}
             </div>
+          ) : null}
+          {scene.wardrobe?.length ? (
+            <p className="text-sm text-ink/80">
+              <span className="font-semibold">Wearing: </span>
+              {scene.wardrobe.map((w) => `${w.name}: ${w.outfit}`).join(" · ")}
+            </p>
           ) : null}
           {scene.onScreenText.length ? <p className="text-sm"><span className="font-semibold">On screen: </span>{scene.onScreenText.map((t) => `“${t}”`).join(" · ")}</p> : null}
           {editing ? (
@@ -322,8 +329,9 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
   }, [story.id]);
 
   useEffect(() => {
-    if (!busyStatus(story) && !rendering(story)) return;
-    const t = setTimeout(refresh, busyStatus(story) ? 4000 : 10000);
+    const writing = story.screenplay?.state === "writing";
+    if (!busyStatus(story) && !rendering(story) && !writing) return;
+    const t = setTimeout(refresh, busyStatus(story) || writing ? 4000 : 10000);
     return () => clearTimeout(t);
   }, [story, refresh]);
 
@@ -491,7 +499,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
                     ) : null}
                   </div>
                   <dl className="mt-2 space-y-1 text-sm">
-                    {[["Wants", ch.want], ["Flaw", ch.flaw], ["Looks", ch.look], ["Voice", ch.voice], ["Arc", ch.arc]].filter(([, v]) => v).map(([k, v]) => (
+                    {[["Wants", ch.want], ["Flaw", ch.flaw], ["Looks", ch.look], ["Wears", ch.outfit ?? ""], ["Voice", ch.voice], ["Arc", ch.arc]].filter(([, v]) => v).map(([k, v]) => (
                       <div key={k}><dt className="inline font-semibold">{k}: </dt><dd className="inline text-muted">{v}</dd></div>
                     ))}
                   </dl>

@@ -211,6 +211,8 @@ export const sceneSchema = z.object({
   seconds: z.coerce.number().default(10),
   transition: t(120).default("cut"),
   emotion: t(120).default(""),
+  /** What each character in the scene wears, the same all through the clip (src/lib/screenplay.ts) */
+  wardrobe: z.array(z.object({ name: t(60).min(1), outfit: t(300).min(1) })).max(6).optional(),
 });
 export type StoryScene = z.infer<typeof sceneSchema>;
 
@@ -222,6 +224,8 @@ const characterSchema = z.object({
   look: t(500).default(""),
   voice: t(300).default(""),
   arc: t(300).default(""),
+  /** Their main outfit in the story; a scene's wardrobe says when it changes */
+  outfit: t(300).optional(),
 });
 
 export const bookSchema = z.object({
@@ -374,7 +378,7 @@ export function sceneRewriteInput(book: Pick<StoryBook, "title" | "premise" | "c
 
 // ── reading the answers ─────────────────────────────────────────────────
 
-const clampSeconds = (n: number) => Math.min(SCENE_MAX_SECONDS, Math.max(SCENE_MIN_SECONDS, Math.round(Number.isFinite(n) ? n : 10)));
+export const clampSeconds = (n: number) => Math.min(SCENE_MAX_SECONDS, Math.max(SCENE_MIN_SECONDS, Math.round(Number.isFinite(n) ? n : 10)));
 
 /** The directions in a model's answer: the well-formed ones, at most five; null when there are none. */
 export function parseDirections(text: string): StoryDirection[] | null {
@@ -412,10 +416,17 @@ export const bookSeconds = (scenes: ReadonlyArray<{ seconds: number }>): number 
  * One scene as the Studio's video script: the clip follows it, and the prompt
  * director writes the production prompt from it without changing its words.
  */
-export function sceneToScript(scene: StoryScene, characters: ReadonlyArray<{ name: string; look: string }>): VideoScript {
+export function sceneToScript(scene: StoryScene, characters: ReadonlyArray<{ name: string; look: string; voice?: string; outfit?: string }>): VideoScript {
   const cast = characters.filter((x) => scene.characters.some((n) => n.toLowerCase() === x.name.toLowerCase()));
-  const looks = cast.length ? ` Characters: ${cast.map((x) => `${x.name} (${x.look})`).join("; ")}.` : "";
-  const visual = [scene.visual, scene.action, scene.camera && `Camera: ${scene.camera}`, scene.lighting && `Light: ${scene.lighting}`].filter(Boolean).join(" ") + looks;
+  const worn = new Map((scene.wardrobe ?? []).map((w) => [w.name.toLowerCase(), w.outfit]));
+  const outfitOf = (x: (typeof cast)[number]) => worn.get(x.name.toLowerCase()) || x.outfit || "";
+  // Who is in it, how they look and exactly what they wear: the same in every shot of the clip.
+  const looks = cast.length
+    ? ` Characters: ${cast.map((x) => `${x.name} (${[x.look, outfitOf(x) && `wearing ${outfitOf(x)}`].filter(Boolean).join("; ")})`).join("; ")}. Each keeps exactly these clothes, hair and accessories in every shot of this clip.`
+    : "";
+  const speakers = cast.filter((x) => x.voice && scene.dialogue.some((d) => d.speaker.toLowerCase() === x.name.toLowerCase()));
+  const voices = speakers.length ? ` Voices: ${speakers.map((x) => `${x.name}: ${x.voice}`).join("; ")}.` : "";
+  const visual = [scene.visual, scene.action, scene.camera && `Camera: ${scene.camera}`, scene.lighting && `Light: ${scene.lighting}`].filter(Boolean).join(" ").slice(0, 700) + looks + voices;
   const seconds = clampSeconds(scene.seconds);
   return {
     title: scene.title,
@@ -423,7 +434,7 @@ export function sceneToScript(scene: StoryScene, characters: ReadonlyArray<{ nam
       {
         start: 0,
         end: seconds,
-        visual: visual.slice(0, 600),
+        visual: visual.slice(0, 1400),
         dialogue: scene.dialogue.slice(0, 6).map((d) => ({ speaker: d.speaker.slice(0, 60), line: d.line.slice(0, 300) })),
         voiceover: scene.narration ? scene.narration.slice(0, 400) : null,
         sfx: scene.audio ? scene.audio.slice(0, 200) : null,
