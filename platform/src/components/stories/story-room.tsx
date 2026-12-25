@@ -15,7 +15,7 @@ import { StorySteps } from "./story-steps";
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
 const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING" || s.status === "IMPORTING";
 const rendering = (s: StoryView) =>
-  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing);
+  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing) || s.theme?.status === "GENERATING" || s.theme?.status === "DRAFT";
 
 function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink/75">{children}</span>;
@@ -149,6 +149,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
 
   const produce = (opts: { fromPicture?: boolean } = {}) =>
     run("produce", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/produce`, "POST", { again: Boolean(scene.quote?.generated), fromPicture: opts.fromPicture ?? fromPicture }));
+  const themeDrawing = story.theme?.status === "GENERATING" || story.theme?.status === "DRAFT";
   const makePicture = () => run("picture", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/picture`, "POST", {}));
   // Changing the first-frame choice on a waiting quote updates that quote (still nothing charged).
   const toggleFromPicture = (on: boolean) => {
@@ -249,14 +250,16 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
               <img src={scene.picture!.fileUrl!} alt={`Scene ${scene.position}: ${scene.title}`} className="mt-2 w-full rounded-lg" />
             ) : scene.picture?.status === "GENERATING" ? (
               <p className="mt-2 flex items-center gap-2 text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Drawing the scene; about a minute.</p>
+            ) : themeDrawing && !scene.picture ? (
+              <p className="mt-2 flex items-center gap-2 text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Drawing the story&apos;s theme picture first; this scene is drawn to match it.</p>
             ) : scene.picture?.status === "FAILED" ? (
               <p className="mt-2 text-danger">{scene.picture.error ?? "The picture could not be made."} Your credits were returned.</p>
             ) : (
-              <p className="mt-2 text-muted">A still of this moment, with the story&apos;s characters, setting and look. It can start the scene&apos;s clip.</p>
+              <p className="mt-2 text-muted">A still of this moment, drawn to match the story&apos;s theme picture: the same look, light, faces and clothes. It can start the scene&apos;s clip.</p>
             )}
-            <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null || scene.picture?.status === "GENERATING"} onClick={makePicture}>
+            <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null || scene.picture?.status === "GENERATING" || themeDrawing} onClick={makePicture}>
               {busy === "picture" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <ImagePlus className="mr-1 inline h-4 w-4" />}
-              {pictureReady ? "New picture" : "Create picture"} · {scene.pictureCredits} credits
+              {pictureReady ? "New picture" : "Create picture"} · {scene.pictureCredits + (story.theme ? 0 : story.themeCredits)} credits
             </button>
           </div>
           <div className="rounded-xl border border-line p-3">

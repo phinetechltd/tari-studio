@@ -1,6 +1,6 @@
 import "server-only";
 import { runAssemble } from "@/server/film";
-import { runDevelop, runDirections, runScreenplay } from "@/server/stories";
+import { runAfterTheme, runDevelop, runDirections, runScreenplay } from "@/server/stories";
 import { runStorybookImport } from "@/server/storybook-import";
 
 import type { JobRow } from "@/server/jobs";
@@ -131,6 +131,13 @@ export const handlers: Record<string, JobHandler> = {
     const id = (job.payload as { storyId?: unknown } | null)?.storyId;
     if (typeof id !== "string") throw new Error(`story.screenplay job ${job.id} has no storyId`);
     await runScreenplay(id);
+  },
+
+  /** Story Studio: a theme picture finished; the scenes waiting for it are drawn from it (src/server/stories.ts). */
+  "story.after-theme": async (job) => {
+    const p = job.payload as { assetId?: unknown; sceneIds?: unknown } | null;
+    if (typeof p?.assetId !== "string") throw new Error(`story.after-theme job ${job.id} has no assetId`);
+    await runAfterTheme(p.assetId, Array.isArray(p.sceneIds) ? p.sceneIds.filter((x): x is string => typeof x === "string") : undefined);
   },
 
   /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */

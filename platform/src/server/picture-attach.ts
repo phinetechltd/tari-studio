@@ -4,16 +4,18 @@ import { db } from "@/lib/db";
 
 import { MAX_BRAND_ATTACHMENTS } from "./brand-profile";
 import { MAX_CHARACTER_IMAGES } from "./characters";
+import { enqueue } from "./jobs";
 import { copyStored } from "./storage";
 import { MAX_TEMPLATE_IMAGES } from "./templates";
 
 /**
  * When a picture made for a character or a template finishes (src/server/ai-pictures.ts),
- * it is copied into that character's or template's pictures. Runs once, from the
+ * it is copied into that character's or template's pictures. A story's theme picture starts the
+ * scene pictures that wait for it. Runs once, from the
  * worker step that marks the asset READY; a full character or template keeps the
  * result in the media library instead.
  */
-export async function attachGeneratedPicture(assetId: string): Promise<"character" | "template" | "brand" | null> {
+export async function attachGeneratedPicture(assetId: string): Promise<"character" | "template" | "brand" | "story" | null> {
   const asset = await db.generatedAsset.findUnique({
     where: { id: assetId },
     select: { id: true, organizationId: true, status: true, mediaType: true, storageKey: true, metadata: true },
@@ -22,6 +24,11 @@ export async function attachGeneratedPicture(assetId: string): Promise<"characte
   const target = (asset?.metadata as { attachTo?: { kind?: string; id?: string; platform?: boolean } } | null)?.attachTo;
   if (!asset || asset.status !== "READY" || asset.mediaType !== "IMAGE" || !asset.storageKey || !target?.id) return null;
 
+  if (target.kind === "story") {
+    // A story's theme picture: the scenes waiting for it are drawn from it now (src/server/stories.ts).
+    await enqueue("story.after-theme", { assetId: asset.id }, { organizationId: asset.organizationId, dedupeKey: `story.after-theme:${asset.id}`, maxAttempts: 3 });
+    return "story";
+  }
   if (target.kind === "character") {
     const c = await db.character.findFirst({ where: { id: target.id, organizationId: asset.organizationId }, include: { images: { select: { assetId: true } } } });
     if (!c || c.images.some((i) => i.assetId === asset.id) || c.images.length >= MAX_CHARACTER_IMAGES) return null;

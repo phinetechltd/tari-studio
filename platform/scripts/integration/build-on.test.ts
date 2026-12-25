@@ -15,7 +15,7 @@ import { applyProposal, runToolCall, type ToolContext } from "@/server/assistant
 import { grantCredits, wallet } from "@/server/credits";
 import { assetView, pollGeneration, submitGeneration } from "@/server/generation";
 import { unavailableModes } from "@/server/higgsfield";
-import { chooseDirection, createScenePicture, createStory, getStory, produceScene, runDevelop, runDirections } from "@/server/stories";
+import { chooseDirection, createScenePicture, createStory, getStory, produceScene, runAfterTheme, runDevelop, runDirections } from "@/server/stories";
 import { createThread, deriveQuote, generateFromQuote, postMessage, threadDetail, updateQuote, type QuoteMeta } from "@/server/studio";
 
 import { addMember, makeOrg, makeUser, rejection } from "./_helpers";
@@ -231,9 +231,18 @@ describe("building on results, assistant hand-offs, scene and brand pictures", (
     assert.ok(scene.pictureCredits > 0);
 
     const before = await credits(t.org.id);
-    const drawing = await createScenePicture(t.p, created.id, scene.id);
+    // The first picture of a story draws its theme picture first; the scene is drawn to match it.
+    const first = await createScenePicture(t.p, created.id, scene.id);
+    assert.equal(first.scenes[0]!.picture, null, "the scene waits for the theme picture");
+    assert.equal(first.theme?.status, "GENERATING");
+    const theme = await db.generatedAsset.findUniqueOrThrow({ where: { id: first.theme!.id } });
+    assert.match(theme.prompt, /key art of/);
+    await finish(theme.id);
+    await runAfterTheme(theme.id);
+    const drawing = await getStory(t.p, created.id);
     assert.equal(drawing.scenes[0]!.picture?.status, "GENERATING");
-    assert.equal(await credits(t.org.id), before - scene.pictureCredits, "one click, the price on the button");
+    assert.equal(drawing.scenes[1]!.picture, null, "only the scene that was asked for");
+    assert.equal(await credits(t.org.id), before - first.themeCredits - drawing.scenes[0]!.pictureCredits, "the price on the button: the theme picture and the scene");
     const asset = await db.generatedAsset.findUniqueOrThrow({ where: { id: drawing.scenes[0]!.picture!.id } });
     assert.match(asset.prompt, /A single cinematic still from scene 1 of/);
     assert.equal(asset.aspectRatio, "9:16", "the story's shape");
