@@ -88,6 +88,33 @@ describe("screenplay", () => {
     assert.equal(c!.audio, "wind");
   });
 
+  it("takes an answer that lists everyone's clothes in every scene, keeping only who is there", () => {
+    const everyone = Array.from({ length: 9 }, (_, i) => ({ name: i < 3 ? characters[i]!.name : `Extra ${i}`, outfit: `outfit ${i}`, why: "Not present" }));
+    const answer = parseScreenplay(
+      JSON.stringify({ characters: [], scenes: scenes.map((_, i) => ({ scene: i + 1, seconds: 10, dialogue: [], narration: null, wardrobe: everyone, transition: "cut", audio: "" })) }),
+    );
+    assert.ok(answer, "an overfilled wardrobe still reads");
+    const out = applyScreenplay(characters, scenes, answer!);
+    assert.deepEqual(out.scenes[0]!.wardrobe!.map((w) => w.name), ["Amara", "Ekaru"]);
+    assert.deepEqual(out.scenes[2]!.wardrobe!.map((w) => w.name), ["Amara"]);
+  });
+
+  it("casts a scene the book named no one in from its speakers, and replaces placeholder voices", () => {
+    const placeholder = characters.map((c) => ({ ...c, voice: "Not specified" }));
+    const bare = [scene("The hall", [])];
+    const answer = parseScreenplay(
+      JSON.stringify({
+        characters: [{ name: "Amara", outfit: "red dress", voice: "bright, quick" }],
+        scenes: [{ scene: 1, seconds: 10, dialogue: [{ speaker: "amara", line: "We made it." }], narration: null, wardrobe: [{ name: "Ekaru", outfit: "blue shirt" }, { name: "KITO", outfit: "chrome", why: "Not present" }], transition: "cut", audio: "" }],
+      }),
+    )!;
+    const out = applyScreenplay(placeholder, bare, answer);
+    assert.equal(out.characters[0]!.voice, "bright, quick");
+    assert.deepEqual(out.scenes[0]!.characters, ["Amara", "Ekaru"]);
+    assert.deepEqual(out.scenes[0]!.wardrobe!.map((w) => w.name), ["Amara", "Ekaru"]);
+    assert.equal(out.scenes[0]!.dialogue[0]!.speaker, "Amara");
+  });
+
   it("knows when a story still needs its conversations", () => {
     assert.equal(needsScreenplay(scenes), true);
     assert.equal(needsScreenplay([{ dialogue: [{ speaker: "A", line: "Hi" }] }, { dialogue: [] }]), false);

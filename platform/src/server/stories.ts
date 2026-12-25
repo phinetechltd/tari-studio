@@ -72,6 +72,8 @@ const DIRECTIONS_TIMEOUT_MS = 120_000;
 const DEVELOP_TIMEOUT_MS = 240_000;
 const REWRITE_TIMEOUT_MS = 45_000;
 /** The screenplay pass writes every scene's lines in one go; it fits the worker's five minutes. */
+/** NVIDIA's model for long story writing: it reads a whole book and answers in under a minute. */
+export const STORY_TEXT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 const SCREENPLAY_TIMEOUT_MS = 240_000;
 
 type BookMeta = Omit<StoryBook, "scenes">;
@@ -495,6 +497,7 @@ export async function runScreenplay(storyId: string): Promise<void> {
     system: screenplaySystem(s.language),
     maxTokens: 12000,
     thinking: false,
+    modelFor: { nvidia: STORY_TEXT_MODEL },
     providerTimeoutMs: SCREENPLAY_TIMEOUT_MS,
     brandId: s.brandId,
   });

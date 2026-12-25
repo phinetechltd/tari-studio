@@ -36,7 +36,7 @@ import { assertAiAllowance, chatAi, type ChatImage } from "./ai";
 import { MAX_CHARACTER_IMAGES } from "./characters";
 import { enqueue } from "./jobs";
 import { removeStored, resolveKey } from "./storage";
-import { getStory, MAX_STORY_CAST, queueScreenplay, type StoryView } from "./stories";
+import { getStory, MAX_STORY_CAST, queueScreenplay, STORY_TEXT_MODEL, type StoryView } from "./stories";
 
 /**
  * Storybook PDF import (src/lib/storybook-import.ts holds the pure part).
@@ -57,7 +57,7 @@ import { getStory, MAX_STORY_CAST, queueScreenplay, type StoryView } from "./sto
 /** NVIDIA's model for reading pages as pictures (the platform's quick model times out on whole books). */
 export const IMPORT_VISION_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 /** Reads the book's text with thinking off: about 50 seconds for a 10-page book. */
-export const IMPORT_TEXT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+export const IMPORT_TEXT_MODEL = STORY_TEXT_MODEL;
 /** A whole book's answer is long: one call may take this long. */
 /**
  * The worker stops any job at 5 minutes, so the reads share that: a short try at

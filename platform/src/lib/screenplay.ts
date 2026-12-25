@@ -33,16 +33,18 @@ export function transitionOf(raw: string | null | undefined): Transition {
 }
 
 const s = (n: number) => z.string().trim().max(n);
-const answerSchema = z.object({
-  characters: z.array(z.object({ name: s(60).min(1), outfit: s(300).default(""), voice: s(300).default("") })).max(8).default([]),
+/** A list the writer may overfill (every cast member in every scene, say): kept, then cut to n. */
+const upTo = <T extends z.ZodTypeAny>(item: T, n: number) => z.array(item).transform((a) => a.slice(0, n));
+export const answerSchema = z.object({
+  characters: upTo(z.object({ name: s(60).min(1), outfit: s(300).default(""), voice: s(300).default("") }), 16).default([]),
   scenes: z
     .array(
       z.object({
         scene: z.coerce.number().int().min(1),
         seconds: z.coerce.number().catch(10),
-        dialogue: z.array(z.object({ speaker: s(60).min(1), line: s(300).min(1) })).max(8).default([]),
+        dialogue: upTo(z.object({ speaker: s(60).min(1), line: s(300).min(1) }), 8).default([]),
         narration: s(400).nullable().optional().catch(null),
-        wardrobe: z.array(z.object({ name: s(60).min(1), outfit: s(300).min(1), why: s(200).optional().catch(undefined) })).max(6).default([]),
+        wardrobe: upTo(z.object({ name: s(60).min(1), outfit: s(300).min(1), why: s(200).optional().catch(undefined) }), 16).default([]),
         transition: s(60).default("cut"),
         audio: s(300).default(""),
       }),
@@ -110,6 +112,10 @@ export function parseScreenplay(text: string): ScreenplayAnswer | null {
   return r.success ? r.data : null;
 }
 
+/** A placeholder an import left ("Not specified") counts as nothing said. */
+const given = (x: string | undefined) => (x && !/^(not specified|unspecified|unknown|none|n\/?a|tbd|-)\.?$/i.test(x.trim()) ? x : "");
+const absent = /not (present|in (the|this) scene)|absent|off[- ]?screen/i;
+
 const words = (x: string) => x.split(/\s+/).filter(Boolean).length;
 const norm = (x: string) => x.trim().toLowerCase();
 
@@ -140,7 +146,7 @@ export function applyScreenplay<C extends Pick<StoryCharacter, "name" | "voice">
   const told = new Map(answer.characters.map((c) => [norm(c.name), c]));
   const cast = characters.map((c) => {
     const t = told.get(norm(c.name));
-    return { ...c, outfit: t?.outfit || c.outfit || "", voice: c.voice || t?.voice || "" };
+    return { ...c, outfit: t?.outfit || given(c.outfit), voice: given(c.voice) || t?.voice || "" };
   });
   const known = new Map(cast.map((c) => [norm(c.name), c]));
   const byScene = new Map(answer.scenes.map((x) => [x.scene, x]));
@@ -148,12 +154,19 @@ export function applyScreenplay<C extends Pick<StoryCharacter, "name" | "voice">
   const wearing = new Map<string, string>(cast.filter((c) => c.outfit).map((c) => [norm(c.name), c.outfit!]));
   const out = scenes.map((sc, i) => {
     const a = byScene.get(i + 1);
-    const inScene = new Set(sc.characters.map(norm));
-    for (const w of a?.wardrobe ?? []) if (known.has(norm(w.name))) wearing.set(norm(w.name), w.outfit);
-    const wardrobe = sc.characters
+    // A scene the book named no one in takes its people from who speaks and who the writer dressed.
+    const people = sc.characters.length
+      ? sc.characters
+      : [...new Set([...(a?.dialogue ?? []).map((d) => d.speaker), ...(a?.wardrobe ?? []).filter((w) => !absent.test(w.why ?? "")).map((w) => w.name)]
+          .filter((n) => known.has(norm(n)))
+          .map((n) => known.get(norm(n))!.name))].slice(0, 6);
+    const inScene = new Set(people.map(norm));
+    for (const w of a?.wardrobe ?? []) if (known.has(norm(w.name)) && !absent.test(w.outfit)) wearing.set(norm(w.name), w.outfit);
+    const wardrobe = people
       .filter((n) => known.has(norm(n)) && wearing.get(norm(n)))
-      .map((n) => ({ name: known.get(norm(n))!.name, outfit: wearing.get(norm(n))! }));
-    if (!a) return { ...sc, wardrobe };
+      .map((n) => ({ name: known.get(norm(n))!.name, outfit: wearing.get(norm(n))! }))
+      .slice(0, 6);
+    if (!a) return { ...sc, characters: people, wardrobe };
     const seconds = Math.min(15, Math.max(6, clampSeconds(a.seconds)));
     // Lines only from people in the scene (or in the story, when the scene names no one).
     const speaking = a.dialogue
@@ -167,6 +180,7 @@ export function applyScreenplay<C extends Pick<StoryCharacter, "name" | "voice">
       narration: fitted.narration,
       transition: transitionOf(a.transition),
       audio: a.audio || sc.audio,
+      characters: people,
       wardrobe,
     };
   });

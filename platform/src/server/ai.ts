@@ -69,6 +69,8 @@ export interface AiGenerateOptions {
    * model that thinks at length spends the whole budget before it writes the answer.
    */
   thinking?: boolean;
+  /** The model to use with a provider wherever it comes in the chain, by provider */
+  modelFor?: Partial<Record<ChainEntry["provider"], string>>;
 }
 
 export class AiNotConfiguredError extends Error {
@@ -548,10 +550,13 @@ async function runChain(prompt: string, options: AiGenerateOptions): Promise<AiR
   const chain = aiChain();
   const failures: string[] = [];
   for (const entry of chain) {
+    const named = options.modelFor?.[entry.provider];
     const model =
       options.model && entry === chain[0]
         ? resolveModel(options.model)
-        : defaultModelFor(entry, options.tier ?? "standard");
+        : named
+          ? resolveModel(named)
+          : defaultModelFor(entry, options.tier ?? "standard");
     const started = Date.now();
     try {
       const out = await CALLERS[entry.provider]({
