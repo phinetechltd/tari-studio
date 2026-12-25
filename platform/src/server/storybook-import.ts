@@ -35,7 +35,7 @@ import { orgIdOf } from "@/lib/tenant";
 import { assertAiAllowance, chatAi, type ChatImage } from "./ai";
 import { MAX_CHARACTER_IMAGES } from "./characters";
 import { enqueue } from "./jobs";
-import { resolveKey } from "./storage";
+import { removeStored, resolveKey } from "./storage";
 import { getStory, MAX_STORY_CAST, type StoryView } from "./stories";
 
 /**
@@ -435,6 +435,23 @@ async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage
     return rows;
   });
   if (!saved) return;
+
+  // A book read again replaces its scenes, so the pictures of the scenes it had go too
+  // (unless something else already uses one: a submission, or a picture made from it).
+  const earlier = await db.generatedAsset.findMany({
+    where: {
+      organizationId: s.organizationId,
+      model: "storybook-import",
+      metadata: { path: ["attachTo", "storyId"], equals: s.id },
+      submissions: { none: {} },
+      children: { none: {} },
+    },
+    select: { id: true, storageKey: true },
+  });
+  if (earlier.length) {
+    await db.generatedAsset.deleteMany({ where: { id: { in: earlier.map((a) => a.id) } } });
+    for (const a of earlier) if (a.storageKey) await removeStored(a.storageKey);
+  }
 
   // The scene pictures become finished pictures of their scenes (no credits: they are the book's own).
   let pictured = 0;

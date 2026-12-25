@@ -136,6 +136,17 @@ describe("Storybook PDF import", () => {
     assert.equal(kivuli.images.length, 0);
     assert.equal(await db.character.count({ where: { organizationId: t.org.id } }), 2);
     assert.ok(story.cast.some((c) => c.name === "Amara" && c.characterId === existing.id && c.picture));
+
+    // Read again, the book's scenes are replaced along with their pictures: none are left behind.
+    await db.story.update({ where: { id: started.id }, data: { status: "IMPORTING" } });
+    await runStorybookImport(started.id, { characters: true, fileName: "The Lab Map.pdf" }, false);
+    const reread = await getStory(t.p, started.id);
+    assert.equal(reread.status, "READY");
+    assert.ok(reread.scenes.every((sc) => sc.picture?.status === "READY"));
+    const after = await db.generatedAsset.findMany({ where: { organizationId: t.org.id, model: "storybook-import" } });
+    assert.equal(after.length, 2, "only the new read's pictures remain");
+    assert.ok(pics.every((p) => !existsSync(resolveKey(p.storageKey!))), "the old pictures' files are removed");
+    assert.equal(await db.character.count({ where: { organizationId: t.org.id } }), 2, "the cast is reused, not duplicated");
   });
 
   it("fails clearly on an unreadable answer, and reads again on request", async () => {
