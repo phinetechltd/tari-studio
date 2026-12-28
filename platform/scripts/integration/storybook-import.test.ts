@@ -226,6 +226,7 @@ describe("Storybook PDF import", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.vision, true);
     assert.equal(calls[0]!.modelFor?.nvidia, IMPORT_VISION_MODEL);
+    assert.equal(calls[0]!.seedBackup, true, "BytePlus Seed reads the pictures when the others cannot");
     assert.equal(calls[0]!.messages[0]!.images?.length, 1, "the one scene picture the book has");
     assert.match(calls[0]!.messages[0]!.content, /Picture 1 \(768x432\), scene 1: The Lab; the scene names Amara/);
     assert.match(calls[0]!.messages[0]!.content, /- Kivuli: A black drongo/);
@@ -242,6 +243,12 @@ describe("Storybook PDF import", () => {
     setChatTransportForTests(async (call) => (calls.push(call), { text: "{}" }));
     assert.deepEqual(await runCastFaces(started.id), { found: 0, wanted: 1 });
     assert.match(calls[0]!.messages[0]!.content, /Characters to find:\n- Kivuli/);
+    // Seed answers on its 0-1000 grid: the same box as Amara's, once moved to the 768x432 view.
+    setChatTransportForTests(async () => ({ provider: "byteplus", text: '{"faces":[{"name":"Kivuli","picture":1,"box":[130,116,521,694]}]}' }));
+    assert.deepEqual(await runCastFaces(started.id), { found: 1, wanted: 1 });
+    const crow = await db.characterImage.findFirstOrThrow({ where: { characterId: kivuli!.id } });
+    const seen = await sharp(resolveKey(crow.storageKey)).metadata();
+    assert.ok(seen.width! > 300 && seen.width! < 420 && seen.height! > 250 && seen.height! < 360, `${seen.width}x${seen.height}`);
     setChatTransportForTests(null);
   });
 

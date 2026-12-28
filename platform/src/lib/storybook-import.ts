@@ -100,6 +100,26 @@ export const importAnswerSchema = z.object({
 });
 export type ImportAnswer = z.infer<typeof importAnswerSchema>;
 
+type Size = { width: number; height: number };
+
+/** A box Seed (BytePlus) gave on its 0–1000 grid of a picture, in pixels of that picture as sent. */
+export function fromSeedGrid(box: readonly number[], view: Size): number[] {
+  return box.map((v, i) => Math.round((v * (i % 2 ? view.height : view.width)) / 1000));
+}
+
+/** A whole storybook answer from Seed, with every box moved from its 0–1000 grid to page-view pixels. */
+export function importAnswerFromSeedGrid(answer: ImportAnswer, views: ReadonlyArray<Size | null | undefined>): ImportAnswer {
+  const fix = (w: PictureWhere): PictureWhere => {
+    const view = w?.box ? views[w.page - 1] : null;
+    return w && w.box && view ? { ...w, box: fromSeedGrid(w.box, view) } : w;
+  };
+  return {
+    ...answer,
+    characters: answer.characters.map((c) => ({ ...c, portrait: fix(c.portrait) })),
+    scenes: answer.scenes.map((sc) => ({ ...sc, picture: fix(sc.picture) })),
+  };
+}
+
 /** The model's answer, or null when it is not one. */
 export function parseImportAnswer(raw: string): ImportAnswer | null {
   const match = /\{[\s\S]*\}/.exec(raw);
@@ -246,7 +266,8 @@ export function castFacesSystem(): string {
     "You find the characters of an illustrated story in its own pictures, so each can be drawn the same way again.",
     "You are given the story's pictures in order, who each scene names, and the characters to find with how the book describes them.",
     "For each character, pick the one picture where they are seen largest and clearest, and give a box tight around their head and shoulders in pixels of that picture as sent: [left, top, right, bottom].",
-    "Only answer for a character when you are sure which person in the picture they are (the scene names them and the description fits). Leave out anyone you are unsure of; a wrong face is worse than none.",
+    "Tell people apart by what the book says: the clothes each one wears, their age, hair and build, and who the scene names. When a scene names only a few characters, the people in its picture are those characters.",
+    "Answer for every character you can match that way. Leave out only someone you cannot tell apart from the others; a wrong face is worse than none.",
     'Answer with one JSON object and nothing else: {"faces":[{"name":"...","picture":1,"box":[0,0,0,0]}]}',
   ].join("\n");
 }

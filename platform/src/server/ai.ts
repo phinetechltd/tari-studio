@@ -814,6 +814,12 @@ export interface ChatInput {
   thinking?: boolean;
   /** The model to use with a provider wherever it comes in the chain, also when it is not first */
   modelFor?: Partial<Record<ChainEntry["provider"], string>>;
+  /**
+   * When every provider fails on a turn that carries pictures, ask BytePlus's Seed picture model last
+   * (needs BYTEPLUS_API_KEY). Its answer comes back with provider "byteplus": Seed gives boxes on a
+   * 0–1000 grid of each picture, not in pixels, so a caller that reads boxes converts them.
+   */
+  seedBackup?: boolean;
 }
 
 type ChatCall = Omit<ChatInput, "provider" | "organizationId" | "feature"> & { model: string };
@@ -955,6 +961,59 @@ async function chatFixtures(call: ChatCall): Promise<ProviderOutput> {
   return { text, requestId: `fixtures_${crypto.randomUUID()}`, model: call.model, inputTokens: Math.ceil((call.system.length + said.length) / 4), outputTokens: Math.ceil(text.length / 4), cacheReadTokens: 0, cacheWriteTokens: 0 };
 }
 
+/** BytePlus ModelArk's Seed picture model: the backup reader of pictures when the chain fails. */
+export const SEED_VISION_MODEL = "dola-seed-2-1-turbo-260628";
+
+async function chatSeed(call: ChatCall): Promise<ProviderOutput> {
+  const apiKey = env().BYTEPLUS_API_KEY?.trim();
+  if (!apiKey) throw new AiNotConfiguredError("BYTEPLUS_API_KEY is not set.");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), call.timeoutMs ?? env().AI_TIMEOUT_SEC * 1000);
+  let response: Response;
+  try {
+    response = await fetch(`${env().BYTEPLUS_BASE_URL.replace(/\/+$/, "")}/chat/completions`, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        model: call.model,
+        max_tokens: call.maxTokens,
+        thinking: { type: "disabled" },
+        messages: [
+          { role: "system", content: call.system },
+          ...call.messages.map((m) => ({
+            role: m.role,
+            content: m.images?.length
+              ? [
+                  ...m.images.map((img) => ({ type: "image_url", image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}` } })),
+                  { type: "text", text: m.content || "(picture attached)" },
+                ]
+              : m.content,
+          })),
+        ],
+      }),
+    });
+  } catch (e) {
+    throw new AiProviderError("byteplus", call.model, null, controller.signal.aborted ? `No answer within ${Math.round((call.timeoutMs ?? 0) / 1000)} s.` : describe(e));
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) {
+    throw new AiProviderError("byteplus", call.model, response.status, `BytePlus API error ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
+  }
+  const json = (await response.json()) as { id?: string; model?: string; choices?: Array<{ message?: { content?: string | null } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+  const reply = (json.choices?.[0]?.message?.content ?? "").trim();
+  return {
+    text: reply,
+    requestId: json.id ?? `byteplus_${crypto.randomUUID()}`,
+    model: json.model ?? call.model,
+    inputTokens: json.usage?.prompt_tokens ?? 0,
+    outputTokens: json.usage?.completion_tokens ?? approxTokens(reply),
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+}
+
 const CHAT_CALLERS: Record<ChainEntry["provider"], (call: ChatCall) => Promise<ProviderOutput>> = {
   anthropic: chatAnthropic,
   nvidia: chatNvidia,
@@ -962,7 +1021,7 @@ const CHAT_CALLERS: Record<ChainEntry["provider"], (call: ChatCall) => Promise<P
 };
 
 /** Replaces the model in tests (a scripted answer), or null to go back to the real providers. */
-let chatTransportOverride: ((call: ChatInput) => Promise<{ text: string; model?: string }>) | null = null;
+let chatTransportOverride: ((call: ChatInput) => Promise<{ text: string; model?: string; provider?: string }>) | null = null;
 export function setChatTransportForTests(fn: typeof chatTransportOverride): void {
   chatTransportOverride = fn;
 }
@@ -979,7 +1038,7 @@ export function setChatTransportForTests(fn: typeof chatTransportOverride): void
 export async function chatAi(input: ChatInput): Promise<AiResult> {
   if (chatTransportOverride) {
     const out = await chatTransportOverride(input);
-    return { text: out.text, requestId: `test_${crypto.randomUUID()}`, provider: "fixtures", model: out.model ?? "test", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, latencyMs: 0 };
+    return { text: out.text, requestId: `test_${crypto.randomUUID()}`, provider: out.provider ?? "fixtures", model: out.model ?? "test", inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, latencyMs: 0 };
   }
   let envChain: ChainEntry[];
   try {
@@ -1033,6 +1092,21 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
         organizationId: input.organizationId,
         reason: meta.reason,
       });
+    }
+  }
+  if (wantsVision && input.seedBackup && env().BYTEPLUS_API_KEY?.trim()) {
+    const started = Date.now();
+    try {
+      const out = await chatSeed({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: true, timeoutMs: input.timeoutMs, thinking: false, model: SEED_VISION_MODEL });
+      if (!out.text) throw new AiProviderError("byteplus", SEED_VISION_MODEL, null, "The model returned no text.");
+      const result: AiResult = { ...out, provider: "byteplus", latencyMs: Date.now() - started };
+      await meter(input.organizationId, result, { feature: input.feature });
+      logAiEvent({ level: "info", feature: input.feature, provider: "byteplus", model: out.model, latencyMs: result.latencyMs, requestId: out.requestId, organizationId: input.organizationId });
+      return result;
+    } catch (error) {
+      const meta = failureMeta(error);
+      failures.push(`byteplus:${SEED_VISION_MODEL}${meta.httpStatus ? ` (HTTP ${meta.httpStatus})` : ""}: ${meta.reason}`);
+      logAiEvent({ level: "error", feature: input.feature, provider: "byteplus", model: SEED_VISION_MODEL, httpStatus: meta.httpStatus, latencyMs: Date.now() - started, organizationId: input.organizationId, reason: meta.reason });
     }
   }
   const message = `No AI provider answered. ${failures.join(" | ")}`;

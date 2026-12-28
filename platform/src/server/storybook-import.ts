@@ -17,9 +17,11 @@ import {
   boxOnPage,
   castFacesInput,
   castFacesSystem,
+  fromSeedGrid,
   hasTextLayer,
   IMPORT_MAX_BYTES,
   IMPORT_MAX_PAGES,
+  importAnswerFromSeedGrid,
   importBook,
   importInput,
   importSettings,
@@ -304,6 +306,7 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
           organizationId,
           feature: "story_import",
           vision: true,
+          seedBackup: true,
         })
       : chatAi({
           system: importSystem({ textOnly: true }),
@@ -325,7 +328,9 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
     console.warn(`[storybook-import] unusable ${mode} answer from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
     throw new Error("UNUSABLE_ANSWER");
   }
-  return { answer: mode === "text" ? textOnlyAnswer(answer) : answer, model: r.model };
+  // Seed (the BytePlus backup) gives its boxes on a 0–1000 grid of each page view.
+  const read = r.provider === "byteplus" ? importAnswerFromSeedGrid(answer, pages.map((p) => p.view ?? null)) : answer;
+  return { answer: mode === "text" ? textOnlyAnswer(read) : read, model: r.model };
 }
 
 /** The worker's step: reads the PDF and saves the story it tells. */
@@ -584,8 +589,12 @@ export async function runCastFaces(storyId: string): Promise<{ found: number; wa
     organizationId: s.organizationId,
     feature: "story_import",
     vision: true,
+    seedBackup: true,
   });
-  const faces = parseCastFaces(r.text, wanted.map((w) => w.name), pictures.length);
+  const faces = parseCastFaces(r.text, wanted.map((w) => w.name), pictures.length).map((f) =>
+    // Seed (the BytePlus backup) gives its boxes on a 0–1000 grid of each picture.
+    r.provider === "byteplus" ? { ...f, box: fromSeedGrid(f.box, shown[f.picture - 1]!.view) as typeof f.box } : f,
+  );
   let found = 0;
   for (const f of faces) {
     const c = missing.find((m) => m.name === f.name)!;
