@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { sceneSchema } from "./narrative";
-import { characterPortraitPrompt, referencedCharacters, sceneCast, scenePicturePrompt, type ScenePictureBook } from "./story-visuals";
+import { characterPortraitPrompt, referencedCharacters, sceneCast, scenePicturePrompt, THEME_REFERENCE_WORDS, themePicturePrompt, type ScenePictureBook } from "./story-visuals";
 
 const book: ScenePictureBook = {
   title: "The Last Matatu",
@@ -80,5 +80,24 @@ describe("a picture for a story scene", () => {
     // Elsewhere, no assumption about who the people are.
     const away = characterPortraitPrompt({ ...book, setting: { place: "Oslo", time: "", world: "" } }, { name: "Ola", role: "", look: "" }, { culture: "Norway" });
     assert.doesNotMatch(away, /African/);
+  });
+
+  it("draws the theme picture: the whole cast in their clothes, in the place, setting the story's look", () => {
+    const dressed = { ...book, characters: book.characters.map((c, i) => (i === 0 ? { ...c, outfit: "yellow raincoat over a kitenge dress" } : c)) };
+    const p = themePicturePrompt(dressed, { culture: "Contemporary Kenya", referenced: ["Otieno"] });
+    assert.match(p, /key art of "The Last Matatu" and sets the look of every scene/);
+    assert.match(p, /Wanjiru \(late 20s, braids, yellow raincoat\), wearing yellow raincoat over a kitenge dress/);
+    assert.match(p, /Otieno \(teen, red cap\), with the face and hair of their reference picture/);
+    assert.match(p, /Baraka/);
+    assert.match(p, /Nairobi CBD/);
+    assert.match(p, /full length/);
+    assert.ok(p.length <= 1900);
+  });
+
+  it("tells a scene picture to match the theme picture, and keeps that line however long the scene is", () => {
+    const long = sceneSchema.parse({ ...scene, visual: "a wide street ".repeat(55), action: "she turns ".repeat(40), camera: "slow push ".repeat(20), lighting: "neon ".repeat(40) });
+    const p = scenePicturePrompt(book, long, 3, { theme: true });
+    assert.ok(p.includes(THEME_REFERENCE_WORDS), "the theme line survives the length limit");
+    assert.doesNotMatch(scenePicturePrompt(book, scene, 3), /theme picture/);
   });
 });

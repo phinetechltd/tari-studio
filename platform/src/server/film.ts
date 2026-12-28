@@ -10,8 +10,9 @@ import type { Prisma } from "@prisma/client";
 import { ApiError } from "@/lib/api";
 import { auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
-import { captionCues, editOf, ffmpegArgs, frameFor, MAX_INSERTS, sceneEditSchema, sceneSegments, toSrt, toVtt, type CaptionScene, type FilmInput, type SceneEdit, type SceneInsert } from "@/lib/film";
+import { captionCues, editOf, ffmpegArgs, withTransitions, frameFor, MAX_INSERTS, sceneEditSchema, sceneSegments, toSrt, toVtt, type CaptionScene, type FilmInput, type SceneEdit, type SceneInsert } from "@/lib/film";
 import { formatOf, sceneSchema } from "@/lib/narrative";
+import { transitionOf } from "@/lib/screenplay";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
 
@@ -183,8 +184,11 @@ export async function runAssemble(storyId: string, finalAttempt: boolean): Promi
 
     const inputs: FilmInput[] = [];
     const captionScenes: CaptionScene[] = [];
+    // Where each scene's parts start and end among the inputs, for its transition into the next.
+    const joins: Array<{ first: number; last: number; transition: ReturnType<typeof transitionOf> }> = [];
     let at = 0;
     for (const x of scenes) {
+      const firstInput = inputs.length;
       const clipFile = x.clip ? resolveKey(x.clip.storageKey!) : null;
       const clip = clipFile ? await probe(clipFile) : null;
       // Each insert's file and length (a picture has none of its own), read from this organisation's files only.
@@ -209,6 +213,7 @@ export async function runAssemble(storyId: string, finalAttempt: boolean): Promi
         });
         sceneLength += seg.length;
       }
+      if (inputs.length > firstInput) joins.push({ first: firstInput, last: inputs.length - 1, transition: transitionOf(x.scene.transition) });
       captionScenes.push({ at, length: sceneLength, narration: x.scene.narration ?? null, dialogue: x.scene.dialogue });
       at += sceneLength;
     }
@@ -228,7 +233,7 @@ export async function runAssemble(storyId: string, finalAttempt: boolean): Promi
 
     const frame = frameFor(formatOf(s.format).aspectRatio);
     const burn = Boolean(state.burnCaptions) && cues.length > 0;
-    await run(FFMPEG, ffmpegArgs(inputs, frame, out, { captionsPath: burn ? resolveKey(keys.srt) : null }), ASSEMBLE_TIMEOUT_MS);
+    await run(FFMPEG, ffmpegArgs(withTransitions(inputs, joins), frame, out, { captionsPath: burn ? resolveKey(keys.srt) : null }), ASSEMBLE_TIMEOUT_MS);
     const size = (await stat(out)).size;
     const seconds = Math.round(at * 10) / 10;
 

@@ -91,8 +91,8 @@ export interface GenerationRequest {
   attachments?: StoredAttachment[];
   /** A script the person approved; the director writes the prompt from it */
   script?: VideoScript | null;
-  /** A finished picture is added to this character, template or brand, or kept as a story scene's picture */
-  attachTo?: { kind: "character" | "template" | "brand" | "scene"; id: string; platform?: boolean; storyId?: string } | null;
+  /** A finished picture is added to this character, template or brand, or kept as a story scene's (or the story's theme) picture; a theme picture then draws thenScenes */
+  attachTo?: { kind: "character" | "template" | "brand" | "scene" | "story"; id: string; platform?: boolean; storyId?: string; thenScenes?: string[] } | null;
   /** What the picture is for (the director's recipe) */
   purpose?: "studio" | "character" | "template";
 }
@@ -257,7 +257,7 @@ export async function requestGeneration(
           ...(req.revision ? { revision: { fromAssetId: req.revision.fromAssetId, change: req.revision.change.slice(0, 500) } } : {}),
           ...(attached.length ? { attachments: attached.map((a) => ({ key: a.key, mimeType: a.mimeType, kind: a.kind, durationSeconds: a.durationSeconds ?? null })) } : {}),
           ...(req.script ? { script: JSON.parse(JSON.stringify(req.script)) as Prisma.InputJsonObject } : {}),
-          ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}), ...(req.attachTo.storyId ? { storyId: req.attachTo.storyId } : {}) } } : {}),
+          ...(req.attachTo ? { attachTo: { kind: req.attachTo.kind, id: req.attachTo.id, ...(req.attachTo.platform ? { platform: true } : {}), ...(req.attachTo.storyId ? { storyId: req.attachTo.storyId } : {}), ...(req.attachTo.thenScenes?.length ? { thenScenes: req.attachTo.thenScenes } : {}) } } : {}),
           ...(req.purpose && req.purpose !== "studio" ? { purpose: req.purpose } : {}),
         } satisfies Prisma.InputJsonValue,
       },

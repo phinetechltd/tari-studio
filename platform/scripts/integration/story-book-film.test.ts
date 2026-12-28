@@ -12,7 +12,7 @@ import type { Principal } from "@/lib/rbac";
 import { grantCredits, wallet } from "@/server/credits";
 import { addSceneInsert, requestFilm, runAssemble, updateSceneEdit } from "@/server/film";
 import { pollGeneration, submitGeneration } from "@/server/generation";
-import { chooseDirection, createStory, drawAllScenes, generateAllScenes, getStory, produceAllScenes, runDevelop, runDirections } from "@/server/stories";
+import { chooseDirection, createStory, drawAllScenes, generateAllScenes, getStory, produceAllScenes, runAfterTheme, runDevelop, runDirections } from "@/server/stories";
 import { storybookFile } from "@/server/storybook-export";
 import { threadDetail } from "@/server/studio";
 
@@ -76,13 +76,31 @@ describe("Story Studio: storybook first, every scene at once, your own media in 
     assert.equal(Buffer.from(docx.bytes.subarray(0, 2)).toString(), "PK", "a Word file is a zip");
     assert.equal(docx.mimeType, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
 
-    // 2. Draw every scene: one check, each charged as it starts.
+    // 2. Draw every scene: one check; the theme picture first, then every scene drawn from it.
     const before = await credits(t.org.id);
     const drawn = await drawAllScenes(t.p, story.id);
-    assert.equal(drawn.started, n);
-    const pictureIds = drawn.story.scenes.map((s) => s.picture!.id);
-    assert.equal(await credits(t.org.id), before - drawn.story.scenes.reduce((a, s) => a + s.pictureCredits, 0));
+    assert.equal(drawn.started, 1, "the theme picture starts first");
+    assert.match(drawn.note ?? "", /theme picture is drawn first/);
+    assert.ok(drawn.story.theme && drawn.story.theme.source === "made" && drawn.story.scenes.every((s) => !s.picture), "the scenes wait for it");
+    const themeId = drawn.story.theme!.id;
+    await finishAll([themeId]);
+    const job = await db.job.findFirst({ where: { type: "story.after-theme", organizationId: t.org.id } });
+    assert.deepEqual((job?.payload as { assetId?: string } | null)?.assetId, themeId, "a finished theme picture starts the scenes");
+    await runAfterTheme(themeId);
+    const following = await getStory(t.p, story.id);
+    assert.equal(following.theme?.status, "READY");
+    assert.ok(following.scenes.every((s) => s.picture?.status === "GENERATING"), "every waiting scene is being drawn");
+    assert.equal(await credits(t.org.id), before - drawn.story.themeCredits - following.scenes.reduce((a, s) => a + s.pictureCredits, 0));
+    const themeAsset = await db.generatedAsset.findUniqueOrThrow({ where: { id: themeId } });
+    for (const s of following.scenes) {
+      const pic = await db.generatedAsset.findUniqueOrThrow({ where: { id: s.picture!.id } });
+      const m = pic.metadata as { mode?: string; attachments?: Array<{ key: string }> };
+      if (m.mode === "image-edit") assert.equal(m.attachments?.at(-1)?.key, themeAsset.storageKey, "the theme picture goes last, as the look to match");
+    }
+    const pictureIds = following.scenes.map((s) => s.picture!.id);
     await finishAll(pictureIds);
+    await runAfterTheme(themeId); // a second run draws nothing new
+    assert.ok((await getStory(t.p, story.id)).scenes.every((s) => s.picture?.id && pictureIds.includes(s.picture.id)));
     const again = await drawAllScenes(t.p, story.id);
     assert.equal(again.started, 0, "every scene already has a picture");
 

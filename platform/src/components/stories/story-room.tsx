@@ -13,9 +13,9 @@ import { FilmPanel } from "./film-panel";
 import { StorySteps } from "./story-steps";
 
 const label = (list: ReadonlyArray<{ key: string; label: string }>, k: string) => byKey(list, k)?.label ?? k;
-const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING";
+const busyStatus = (s: StoryView) => s.status === "DIRECTIONS" || s.status === "DEVELOPING" || s.status === "IMPORTING";
 const rendering = (s: StoryView) =>
-  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing);
+  s.scenes.some((x) => x.asset?.status === "GENERATING" || x.picture?.status === "GENERATING") || s.film?.status === "ASSEMBLING" || s.cast.some((c) => c.drawing) || s.theme?.status === "GENERATING" || s.theme?.status === "DRAFT";
 
 function Chip({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-line px-2 py-0.5 text-xs text-ink/75">{children}</span>;
@@ -149,6 +149,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
 
   const produce = (opts: { fromPicture?: boolean } = {}) =>
     run("produce", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/produce`, "POST", { again: Boolean(scene.quote?.generated), fromPicture: opts.fromPicture ?? fromPicture }));
+  const themeDrawing = story.theme?.status === "GENERATING" || story.theme?.status === "DRAFT";
   const makePicture = () => run("picture", () => callApi<{ story: StoryView }>(`/api/stories/${story.id}/scenes/${scene.id}/picture`, "POST", {}));
   // Changing the first-frame choice on a waiting quote updates that quote (still nothing charged).
   const toggleFromPicture = (on: boolean) => {
@@ -171,6 +172,7 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
         <div className="flex flex-wrap gap-1.5">
           {scene.beat ? <Badge tone="info">{scene.beat}</Badge> : null}
           <Badge tone="neutral">{scene.seconds} s</Badge>
+          {scene.transition && scene.transition !== "cut" ? <Badge tone="neutral">then {scene.transition}</Badge> : null}
         </div>
       </header>
       <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_300px]">
@@ -190,6 +192,12 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
                 <SpeechBubble key={i} speaker={d.speaker} line={d.line} right={speakers.indexOf(d.speaker) % 2 === 1} />
               ))}
             </div>
+          ) : null}
+          {scene.wardrobe?.length ? (
+            <p className="text-sm text-ink/80">
+              <span className="font-semibold">Wearing: </span>
+              {scene.wardrobe.map((w) => `${w.name}: ${w.outfit}`).join(" · ")}
+            </p>
           ) : null}
           {scene.onScreenText.length ? <p className="text-sm"><span className="font-semibold">On screen: </span>{scene.onScreenText.map((t) => `“${t}”`).join(" · ")}</p> : null}
           {editing ? (
@@ -242,14 +250,16 @@ function ScenePanel({ scene, story, onStory, setError }: { scene: SceneView; sto
               <img src={scene.picture!.fileUrl!} alt={`Scene ${scene.position}: ${scene.title}`} className="mt-2 w-full rounded-lg" />
             ) : scene.picture?.status === "GENERATING" ? (
               <p className="mt-2 flex items-center gap-2 text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Drawing the scene; about a minute.</p>
+            ) : themeDrawing && !scene.picture ? (
+              <p className="mt-2 flex items-center gap-2 text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Drawing the story&apos;s theme picture first; this scene is drawn to match it.</p>
             ) : scene.picture?.status === "FAILED" ? (
               <p className="mt-2 text-danger">{scene.picture.error ?? "The picture could not be made."} Your credits were returned.</p>
             ) : (
-              <p className="mt-2 text-muted">A still of this moment, with the story&apos;s characters, setting and look. It can start the scene&apos;s clip.</p>
+              <p className="mt-2 text-muted">A still of this moment, drawn to match the story&apos;s theme picture: the same look, light, faces and clothes. It can start the scene&apos;s clip.</p>
             )}
-            <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null || scene.picture?.status === "GENERATING"} onClick={makePicture}>
+            <button type="button" className="btn-quiet mt-2 w-full" disabled={busy !== null || scene.picture?.status === "GENERATING" || themeDrawing} onClick={makePicture}>
               {busy === "picture" ? <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> : <ImagePlus className="mr-1 inline h-4 w-4" />}
-              {pictureReady ? "New picture" : "Create picture"} · {scene.pictureCredits} credits
+              {pictureReady ? "New picture" : "Create picture"} · {scene.pictureCredits + (story.theme ? 0 : story.themeCredits)} credits
             </button>
           </div>
           <div className="rounded-xl border border-line p-3">
@@ -322,8 +332,9 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
   }, [story.id]);
 
   useEffect(() => {
-    if (!busyStatus(story) && !rendering(story)) return;
-    const t = setTimeout(refresh, busyStatus(story) ? 4000 : 10000);
+    const writing = story.screenplay?.state === "writing";
+    if (!busyStatus(story) && !rendering(story) && !writing) return;
+    const t = setTimeout(refresh, busyStatus(story) || writing ? 4000 : 10000);
     return () => clearTimeout(t);
   }, [story, refresh]);
 
@@ -368,16 +379,17 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
 
       {story.status === "DIRECTIONS" ? <Waiting title="The writer is proposing directions" body="Three to five different ways to tell your story, usually in under a minute. You can leave this page." /> : null}
       {story.status === "DEVELOPING" ? <Waiting title="Writing the storybook" body="Characters, setting, every scene with dialogue and camera notes. Usually one to three minutes; you can leave this page." /> : null}
+      {story.status === "IMPORTING" ? <Waiting title={story.error ? "Your storybook is waiting to be read" : "Reading your storybook"} body={story.error ?? "Every page is read for its scenes, pictures and characters; the cast goes into your characters with their portraits. Usually one to three minutes; you can leave this page."} /> : null}
 
       {story.status === "FAILED" ? (
         <section className="card p-6" role="alert">
-          <h2 className="font-display text-lg font-bold">The writer could not finish</h2>
+          <h2 className="font-display text-lg font-bold">{story.imported ? "The storybook could not be read" : "The writer could not finish"}</h2>
           <p className="mt-1 text-sm text-muted">{story.error ?? "Something went wrong."}</p>
           <button
             type="button"
             className="btn-primary mt-4"
             disabled={busy !== null}
-            onClick={() => (story.directions.length && story.chosen !== null ? act("develop", `/api/stories/${story.id}/develop`, { index: story.chosen, note: story.chosenNote }) : act("redo", `/api/stories/${story.id}/directions`, {}))}
+            onClick={() => (story.imported ? act("import", `/api/stories/${story.id}/import`, {}) : story.directions.length && story.chosen !== null ? act("develop", `/api/stories/${story.id}/develop`, { index: story.chosen, note: story.chosenNote }) : act("redo", `/api/stories/${story.id}/directions`, {}))}
           >
             <RefreshCw className="mr-1.5 inline h-4 w-4" /> Try again
           </button>
@@ -490,7 +502,7 @@ export function StoryRoom({ initial, canSaveCharacters }: { initial: StoryView; 
                     ) : null}
                   </div>
                   <dl className="mt-2 space-y-1 text-sm">
-                    {[["Wants", ch.want], ["Flaw", ch.flaw], ["Looks", ch.look], ["Voice", ch.voice], ["Arc", ch.arc]].filter(([, v]) => v).map(([k, v]) => (
+                    {[["Wants", ch.want], ["Flaw", ch.flaw], ["Looks", ch.look], ["Wears", ch.outfit ?? ""], ["Voice", ch.voice], ["Arc", ch.arc]].filter(([, v]) => v).map(([k, v]) => (
                       <div key={k}><dt className="inline font-semibold">{k}: </dt><dd className="inline text-muted">{v}</dd></div>
                     ))}
                   </dl>

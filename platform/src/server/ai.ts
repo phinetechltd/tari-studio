@@ -69,6 +69,8 @@ export interface AiGenerateOptions {
    * model that thinks at length spends the whole budget before it writes the answer.
    */
   thinking?: boolean;
+  /** The model to use with a provider wherever it comes in the chain, by provider */
+  modelFor?: Partial<Record<ChainEntry["provider"], string>>;
 }
 
 export class AiNotConfiguredError extends Error {
@@ -429,7 +431,29 @@ function fixtureStory(prompt: string, system: string): string | null {
   return null;
 }
 
+/** The screenplay pass (src/lib/screenplay.ts): two lines per scene from its people, one outfit each, carried over. */
+function fixtureScreenplay(prompt: string): string | null {
+  if (prompt.includes("[screenplay-fail]")) return null;
+  const blocks = prompt.split(/\n(?=\d+\. )/).filter((b) => /^\d+\. /.test(b));
+  const names = new Set<string>();
+  const scenes = blocks.map((b, i) => {
+    const cast = (/In it: (.*)/.exec(b)?.[1] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    cast.forEach((n) => names.add(n));
+    return {
+      scene: i + 1,
+      seconds: 8,
+      dialogue: cast.slice(0, 2).map((n, j) => ({ speaker: n, line: j ? "Then we go now." : "Look at this." })),
+      narration: i === 0 ? "It began in Nairobi." : null,
+      wardrobe: i === 0 ? cast.map((n) => ({ name: n, outfit: `${n}'s green field jacket` })) : [],
+      transition: i === blocks.length - 1 ? "fade to black" : i % 2 ? "dissolve" : "cut",
+      audio: "warm ambience",
+    };
+  });
+  return JSON.stringify({ characters: [...names].map((n) => ({ name: n, outfit: `${n}'s green field jacket`, voice: "warm, clear" })), scenes });
+}
+
 function fixtureJson(prompt: string, system: string): string | null {
+  if (/screenwriter and costume supervisor/i.test(system)) return fixtureScreenplay(prompt);
   if (/story developer|head writer/i.test(system)) return fixtureStory(prompt, system);
   if (/script writer/i.test(system)) {
     const idea = tagged(prompt, "idea").replace(/\s+/g, " ");
@@ -526,10 +550,13 @@ async function runChain(prompt: string, options: AiGenerateOptions): Promise<AiR
   const chain = aiChain();
   const failures: string[] = [];
   for (const entry of chain) {
+    const named = options.modelFor?.[entry.provider];
     const model =
       options.model && entry === chain[0]
         ? resolveModel(options.model)
-        : defaultModelFor(entry, options.tier ?? "standard");
+        : named
+          ? resolveModel(named)
+          : defaultModelFor(entry, options.tier ?? "standard");
     const started = Date.now();
     try {
       const out = await CALLERS[entry.provider]({
@@ -781,6 +808,12 @@ export interface ChatInput {
   feature: string;
   /** Whether pictures may be sent to this model */
   vision: boolean;
+  /** How long one call may take; AI_TIMEOUT_SEC when empty. For long answers (reading a whole book). */
+  timeoutMs?: number;
+  /** false switches a Nemotron model's thinking off: long JSON answers then come back in time */
+  thinking?: boolean;
+  /** The model to use with a provider wherever it comes in the chain, also when it is not first */
+  modelFor?: Partial<Record<ChainEntry["provider"], string>>;
 }
 
 type ChatCall = Omit<ChatInput, "provider" | "organizationId" | "feature"> & { model: string };
@@ -803,7 +836,7 @@ async function chatAnthropic(call: ChatCall): Promise<ProviderOutput> {
             ]
           : m.content,
     })),
-  });
+  }, call.timeoutMs ? { timeout: call.timeoutMs } : undefined);
   if (response.stop_reason === "refusal") throw new AiRefusedError();
   const text = response.content.map((b) => (b.type === "text" ? b.text : "")).join("").trim();
   return {
@@ -821,8 +854,10 @@ async function chatNvidia(call: ChatCall): Promise<ProviderOutput> {
   const apiKey = env().NVIDIA_API_KEY?.trim();
   if (!apiKey) throw new AiNotConfiguredError("NVIDIA_API_KEY is not set.");
   const resolved = resolveModel(call.model);
+  const noThinking = call.thinking === false && /nemotron/i.test(resolved);
   const response = await nvidiaFetch(resolved, {
     model: resolved,
+    ...(noThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
     messages: [
       { role: "system", content: call.system },
       ...call.messages.map((m) => ({
@@ -838,7 +873,7 @@ async function chatNvidia(call: ChatCall): Promise<ProviderOutput> {
     ],
     max_tokens: call.maxTokens,
     stream: false,
-  });
+  }, call.timeoutMs);
   if (!response.ok) {
     throw new AiProviderError("nvidia", resolved, response.status, `NVIDIA API error ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
   }
@@ -966,10 +1001,11 @@ export async function chatAi(input: ChatInput): Promise<AiResult> {
   const wantsVision = input.vision && input.messages.some((m) => m.images?.length);
   for (const entry of chain) {
     const tiered = defaultModelFor(entry, wantsVision && entry.provider === "nvidia" ? "quick" : input.tier ?? "standard");
-    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || tiered;
+    const named = input.modelFor?.[entry.provider];
+    const model = (entry === chain[0] && input.model ? resolveModel(input.model) : null) || (named ? resolveModel(named) : null) || tiered;
     const started = Date.now();
     try {
-      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, model });
+      const out = await CHAT_CALLERS[entry.provider]({ system: input.system, messages: input.messages, maxTokens: input.maxTokens, vision: input.vision, timeoutMs: input.timeoutMs, thinking: input.thinking, model });
       if (!out.text) throw new AiProviderError(entry.provider, model, null, "The model returned no text.");
       const result: AiResult = { ...out, provider: entry.provider, latencyMs: Date.now() - started };
       await meter(input.organizationId, result, { feature: input.feature });
