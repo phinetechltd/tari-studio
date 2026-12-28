@@ -23,6 +23,29 @@ export interface ScenePictureOptions {
   pictureStyle?: PictureStyle;
   /** The story's theme picture goes as the last reference: the scene is drawn to match its look */
   theme?: boolean;
+  /** The scene's own picture from the storybook goes as the first reference: it is redrawn, not invented */
+  bookPicture?: boolean;
+}
+
+/** What the model is told about the scene's own picture from the storybook, sent as the first reference. */
+export const BOOK_PICTURE_WORDS =
+  "The first reference picture is this scene as the storybook draws it: keep its people with their faces, hair and clothes, the place and the art style, and redraw it as one clean full-frame picture with no page text, borders or speech bubbles.";
+
+/**
+ * Which reference pictures a scene picture sends, in order, when the model takes `room` of them:
+ * the scene's own book picture first (the closest match there is), the story's theme picture last
+ * (unless it is that same picture), and the cast's faces between. With room for one, the book
+ * picture wins, then the theme. `faces` is how many of the faces were kept, in order.
+ */
+export function fitReferences<T extends { key: string }>(book: T | null, faces: readonly T[], theme: T | null, room: number): { refs: T[]; book: boolean; faces: number; theme: boolean } {
+  const themeRef = theme && (!book || theme.key !== book.key) ? theme : null;
+  let left = Math.max(0, Math.floor(room));
+  const first = book && left > 0 ? book : null;
+  if (first) left--;
+  const last = themeRef && left > 0 ? themeRef : null;
+  if (last) left--;
+  const kept = faces.slice(0, left);
+  return { refs: [...(first ? [first] : []), ...kept, ...(last ? [last] : [])], book: Boolean(first), faces: kept.length, theme: Boolean(last) };
 }
 
 /** What the model is told about the story's theme picture, sent as the last reference. */
@@ -81,7 +104,8 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
   const style = [book.blueprint.look, opts.genre && `${opts.genre} ${opts.pictureStyle === "comic" ? "story" : "film"}`, opts.culture, words.look].map(sentence).filter(Boolean).join(", ");
   const parts = [
     `${words.what} from scene ${position} of "${sentence(book.title)}"${scene.beat ? ` (${sentence(scene.beat)})` : ""}: ${sentence(scene.visual)}.`,
-    // Second, so it is never cut for length: without it the reference is read as a scene to copy.
+    // Early, so they are never cut for length: without them the references are read as scenes to copy.
+    opts.bookPicture ? BOOK_PICTURE_WORDS : "",
     opts.theme ? THEME_REFERENCE_WORDS : "",
     scene.action ? `In this moment: ${sentence(scene.action)}.` : "",
     who,

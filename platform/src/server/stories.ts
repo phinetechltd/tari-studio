@@ -32,7 +32,7 @@ import {
 import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
 import { byKey, GENRES, type PictureStyle } from "@/lib/narrative";
-import { characterPortraitPrompt, referencedCharacters, scenePicturePrompt, themePicturePrompt } from "@/lib/story-visuals";
+import { characterPortraitPrompt, fitReferences, referencedCharacters, scenePicturePrompt, themePicturePrompt } from "@/lib/story-visuals";
 import { applyScreenplay, needsScreenplay, parseScreenplay, screenplayInput, screenplaySystem } from "@/lib/screenplay";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
@@ -47,7 +47,7 @@ import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
 import { promptFacts } from "./prompt-context";
 import { wallet } from "./credits";
-import { createThread, generateFromQuote, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
+import { createThread, generateFromQuote, quoteFromScript, referenceQuote, startQuoteFrom, type ScriptMeta } from "./studio";
 import type { StoredAttachment } from "./studio-attachments";
 
 /**
@@ -774,13 +774,16 @@ export async function produceScene(principal: Principal, storyId: string, sceneI
   }
 
   const script = sceneToScript(scene, book?.characters ?? []);
+  // Who is in this scene (not the story's first three): their names and library notes go with the clip.
+  const cast = await castWithPictures(story, scene);
+  const sceneCastIds = cast.length ? cast.map((c) => c.id) : await sceneCharacterIds(story, scene);
   const choices: StudioChoices = { language: story.language as StudioChoices["language"], platform: format.aspectRatio === "9:16" ? "tiktok" : format.aspectRatio === "1:1" ? "square" : "youtube" };
   const meta: ScriptMeta = {
     prompt: `${story.title}, scene ${row.position}: ${scene.summary || scene.title}`.slice(0, 2000),
     seconds: scene.seconds,
     aspectRatio: format.aspectRatio,
     templateId: null,
-    characterIds: story.characterIds.slice(0, 3),
+    characterIds: sceneCastIds.slice(0, 3),
     campaignId: null,
     brandId: story.brandId,
     productId: null,
@@ -793,12 +796,29 @@ export async function produceScene(principal: Principal, storyId: string, sceneI
   });
   const quote = await quoteFromScript(organizationId, scriptMessage.id);
   if (picture) await startQuoteFrom(organizationId, quote.id, picture.id);
+  else {
+    // No picture to start from: the cast's pictures and the story's theme picture go as references,
+    // so the faces, clothes and look match the scene pictures.
+    const theme = (await themeOf(story)).ready;
+    const files = [
+      ...cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ storageKey: i.storageKey, mimeType: i.mimeType, name: c.name }))),
+      ...(theme?.storageKey ? [{ storageKey: theme.storageKey, mimeType: theme.mimeType ?? "image/png", name: "Story theme picture" }] : []),
+    ];
+    if (files.length) await referenceQuote(organizationId, quote.id, files);
+  }
   await db.storyScene.update({ where: { id: row.id }, data: { quoteMessageId: quote.id } });
   // Read again: the Studio project may have been created just now.
   return { story: await storyView(await db.story.findUniqueOrThrow({ where: { id: story.id } })), quoteMessageId: quote.id };
 }
 
 // ── scene pictures ──────────────────────────────────────────────────────
+
+/** The story's library characters named in the scene, pictures or not (all of them when it names none). */
+async function sceneCharacterIds(story: Pick<Story, "organizationId" | "characterIds">, scene: Pick<StoryScene, "characters">): Promise<string[]> {
+  if (!story.characterIds.length) return [];
+  const library = await db.character.findMany({ where: { id: { in: story.characterIds }, organizationId: story.organizationId, archivedAt: null }, select: { id: true, name: true } });
+  return referencedCharacters(library, scene).map((c) => c.id);
+}
 
 /** The scene's newest finished picture, if any. */
 async function finishedPicture(story: Pick<Story, "id" | "organizationId">, sceneId: string) {
@@ -815,13 +835,26 @@ async function finishedPicture(story: Pick<Story, "id" | "organizationId">, scen
  * How a scene's picture is made: from the cast's library pictures when there are any and a model that
  * works from pictures is on (faces stay the same), otherwise from words. Credits on that model.
  */
-async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; credits: number }> {
+async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; room: number; credits: number }> {
   let mode: GenerationMode = "image";
   if (refs.length && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
   const model = await resolveModel(mode, null);
-  const sent = mode === "image-edit" ? refs.slice(0, FAMILIES[model.family].refs?.images ?? 1) : [];
+  // How many reference pictures the model takes (none when it draws from words only).
+  const room = mode === "image-edit" ? (FAMILIES[model.family].refs?.images ?? 1) : 0;
   void story;
-  return { mode, modelKey: model.key, refs: sent, credits: creditsFor(await getPricing(), mode, undefined, model) };
+  return { mode, modelKey: model.key, refs: refs.slice(0, room), room, credits: creditsFor(await getPricing(), mode, undefined, model) };
+}
+
+/** The scene's own picture from the storybook it was read from, if it has one. */
+async function bookPictureOf(story: Pick<Story, "id" | "organizationId">, sceneId: string): Promise<StoredAttachment | null> {
+  const rows = await db.generatedAsset.findMany({
+    where: { organizationId: story.organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null, storageKey: { not: null }, metadata: { path: ["attachTo", "id"], equals: sceneId } },
+    orderBy: { createdAt: "asc" },
+    take: 20,
+    select: { storageKey: true, mimeType: true, metadata: true },
+  });
+  const own = rows.find((r) => metaOf(r.metadata).source === "storybook-import" && metaOf(r.metadata).attachTo?.storyId === story.id);
+  return own ? themeAttachment(own) : null;
 }
 
 // ── the theme picture ────────────────────────────────────────────────
@@ -897,7 +930,8 @@ async function drawTheme(story: Story, userId: string, thenScenes: string[]) {
     aspectRatio: formatOf(story.format).aspectRatio,
     brandId: story.brandId,
     modelKey: plan.modelKey,
-    choices: { language: story.language as StudioChoices["language"] },
+    // The words are built from the whole storybook (cast, outfits, theme, style): sent as they are, never rewritten.
+    choices: { language: story.language as StudioChoices["language"], exact: true },
     context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
     attachments: plan.refs,
     attachTo: { kind: "story", id: story.id, storyId: story.id, thenScenes: thenScenes.slice(0, 60) },
@@ -936,17 +970,20 @@ async function drawScene(story: Story, row: SceneRow, userId: string, theme: { s
   const scene = sceneOf(row);
   const cast = await castWithPictures(story, scene);
   const faces = facesOf(cast);
-  const plan = await picturePlan(story, theme ? [...faces, themeAttachment(theme)] : faces);
-  const withTheme = Boolean(theme && plan.mode === "image-edit" && plan.refs.length > 0);
-  const sentFaces = withTheme ? faces.slice(0, plan.refs.length - 1) : plan.refs;
-  const refs = withTheme ? [...sentFaces, themeAttachment(theme!)] : sentFaces;
+  // In order: the scene as the book draws it, the cast's faces, the story's theme picture.
+  const own = await bookPictureOf(story, row.id);
+  const themeRef = theme ? themeAttachment(theme) : null;
+  const plan = await picturePlan(story, [...(own ? [own] : []), ...faces, ...(themeRef ? [themeRef] : [])]);
+  const fit = fitReferences(own, faces, themeRef, plan.room);
+  const refs = fit.refs;
   const controls = storyControlsSchema.parse(story.controls ?? {});
   const prompt = scenePicturePrompt(book, scene, row.position, {
     genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
     culture: controls.culture,
-    referenced: cast.slice(0, sentFaces.length).map((c) => c.name),
+    referenced: cast.slice(0, fit.faces).map((c) => c.name),
     pictureStyle: controls.pictureStyle,
-    theme: withTheme,
+    theme: fit.theme,
+    bookPicture: fit.book,
   });
   await requestGeneration({
     organizationId: story.organizationId,
@@ -957,12 +994,13 @@ async function drawScene(story: Story, row: SceneRow, userId: string, theme: { s
     aspectRatio: formatOf(story.format).aspectRatio,
     brandId: story.brandId,
     modelKey: plan.modelKey,
-    choices: { language: story.language as StudioChoices["language"] },
+    // Sent as built: the rewriter only sees a one-line summary and would drop the cast, outfits and theme.
+    choices: { language: story.language as StudioChoices["language"], exact: true },
     context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
     attachments: refs,
     attachTo: { kind: "scene", id: row.id, storyId: story.id },
   });
-  return { credits: plan.credits, references: refs.length, theme: withTheme };
+  return { credits: plan.credits, references: refs.length, theme: fit.theme, bookPicture: fit.book };
 }
 
 /**

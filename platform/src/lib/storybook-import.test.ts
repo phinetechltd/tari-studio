@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { boxOnPage, hasTextLayer, importBook, importInput, importSettings, importSystem, parseImportAnswer, textOnlyAnswer, viewSize, VIEW_MAX, type PageForModel } from "./storybook-import";
+import { boxOnPage, castFacesInput, castFacesSystem, hasTextLayer, importBook, importInput, importSettings, importSystem, parseCastFaces, parseImportAnswer, textOnlyAnswer, viewSize, VIEW_MAX, type PageForModel } from "./storybook-import";
 
 const answer = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -99,5 +99,23 @@ describe("storybook import", () => {
     assert.doesNotMatch(input, /attached view/);
     assert.match(importSystem({ textOnly: true }), /Never give a box/);
     assert.match(importSystem(), /attached in page order/);
+  });
+
+  it("asks for the cast's faces in the book's pictures and keeps only sure answers for known characters", () => {
+    const input = castFacesInput(
+      [{ n: 1, view: { width: 768, height: 432 }, scene: "scene 1: The Hologram", people: ["Amara", "Ekaru"] }],
+      [{ name: "Amara", look: "17, braids", outfit: "a crimson Ankara dress" }],
+    );
+    assert.match(input, /Picture 1 \(768x432\), scene 1: The Hologram; the scene names Amara, Ekaru/);
+    assert.match(input, /- Amara: 17, braids; wears a crimson Ankara dress/);
+    assert.match(castFacesSystem(), /Leave out anyone you are unsure of/);
+
+    const raw = `Here: {"faces":[{"name":"amara","picture":1,"box":[10,20,200,240]},{"name":"Amara","picture":1,"box":[0,0,9,9]},{"name":"Stranger","picture":1,"box":[1,2,3,4]},{"name":"Ekaru","picture":4,"box":[1,2,3,4]},{"name":"Ekaru","picture":"1","box":["5","6","70","80"]}]}`;
+    assert.deepEqual(parseCastFaces(raw, ["Amara", "Ekaru"], 2), [
+      { name: "Amara", picture: 1, box: [10, 20, 200, 240] },
+      { name: "Ekaru", picture: 1, box: [5, 6, 70, 80] },
+    ]);
+    assert.deepEqual(parseCastFaces("no json here", ["Amara"], 1), []);
+    assert.deepEqual(parseCastFaces('{"faces":"none"}', ["Amara"], 1), []);
   });
 });
