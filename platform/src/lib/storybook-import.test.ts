@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { boxOnPage, hasTextLayer, importBook, importInput, importSettings, importSystem, parseImportAnswer, textOnlyAnswer, viewSize, VIEW_MAX, type PageForModel } from "./storybook-import";
+import { boxOnPage, castFacesInput, castFacesSystem, fromSeedGrid, hasTextLayer, importAnswerFromSeedGrid, importBook, importInput, importSettings, importSystem, parseCastFaces, parseImportAnswer, textOnlyAnswer, viewSize, VIEW_MAX, type PageForModel } from "./storybook-import";
 
 const answer = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -99,5 +99,41 @@ describe("storybook import", () => {
     assert.doesNotMatch(input, /attached view/);
     assert.match(importSystem({ textOnly: true }), /Never give a box/);
     assert.match(importSystem(), /attached in page order/);
+  });
+
+  it("asks for the cast's faces in the book's pictures and keeps only sure answers for known characters", () => {
+    const input = castFacesInput(
+      [{ n: 1, view: { width: 768, height: 432 }, scene: "scene 1: The Hologram", people: ["Amara", "Ekaru"] }],
+      [{ name: "Amara", look: "17, braids", outfit: "a crimson Ankara dress" }],
+    );
+    assert.match(input, /Picture 1 \(768x432\), scene 1: The Hologram; the scene names Amara, Ekaru/);
+    assert.match(input, /- Amara: 17, braids; wears a crimson Ankara dress/);
+    assert.match(castFacesSystem(), /clothes each one wears/);
+    assert.match(castFacesSystem(), /Leave out only someone you cannot tell apart/);
+
+    const raw = `Here: {"faces":[{"name":"amara","picture":1,"box":[10,20,200,240]},{"name":"Amara","picture":1,"box":[0,0,9,9]},{"name":"Stranger","picture":1,"box":[1,2,3,4]},{"name":"Ekaru","picture":4,"box":[1,2,3,4]},{"name":"Ekaru","picture":"1","box":["5","6","70","80"]}]}`;
+    assert.deepEqual(parseCastFaces(raw, ["Amara", "Ekaru"], 2), [
+      { name: "Amara", picture: 1, box: [10, 20, 200, 240] },
+      { name: "Ekaru", picture: 1, box: [5, 6, 70, 80] },
+    ]);
+    assert.deepEqual(parseCastFaces("no json here", ["Amara"], 1), []);
+    assert.deepEqual(parseCastFaces('{"faces":"none"}', ["Amara"], 1), []);
+  });
+
+  it("moves Seed's 0-1000 grid boxes to pixels of each picture as sent", () => {
+    assert.deepEqual(fromSeedGrid([0, 0, 1000, 1000], { width: 768, height: 432 }), [0, 0, 768, 432]);
+    assert.deepEqual(fromSeedGrid([262, 652, 382, 873], { width: 768, height: 432 }), [201, 282, 293, 377]);
+    const answer = parseImportAnswer(
+      JSON.stringify({
+        title: "T",
+        characters: [{ name: "Amara", portrait: { page: 2, box: [500, 500, 1000, 1000] } }, { name: "Ekaru", portrait: { page: 1, picture: 1 } }],
+        scenes: [{ title: "S", picture: { page: 1, box: [0, 0, 500, 500] } }, { title: "S2", picture: { page: 3, box: [1, 2, 3, 4] } }],
+      }),
+    )!;
+    const moved = importAnswerFromSeedGrid(answer, [{ width: 800, height: 600 }, { width: 400, height: 1000 }]);
+    assert.deepEqual(moved.characters[0]!.portrait, { page: 2, box: [200, 500, 400, 1000] });
+    assert.deepEqual(moved.characters[1]!.portrait, { page: 1, picture: 1 }, "a numbered picture has no box to move");
+    assert.deepEqual(moved.scenes[0]!.picture, { page: 1, box: [0, 0, 400, 300] });
+    assert.deepEqual(moved.scenes[1]!.picture, { page: 3, box: [1, 2, 3, 4] }, "a page without a view keeps its box");
   });
 });

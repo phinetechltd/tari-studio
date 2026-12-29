@@ -15,17 +15,23 @@ import { GENRES, storyControlsSchema } from "@/lib/narrative";
 import { can, type Principal } from "@/lib/rbac";
 import {
   boxOnPage,
+  castFacesInput,
+  castFacesSystem,
+  fromSeedGrid,
   hasTextLayer,
   IMPORT_MAX_BYTES,
   IMPORT_MAX_PAGES,
+  importAnswerFromSeedGrid,
   importBook,
   importInput,
   importSettings,
   importSystem,
+  parseCastFaces,
   parseImportAnswer,
   textOnlyAnswer,
   viewSize,
   type Box,
+  type FacePicture,
   type ImportAnswer,
   type PageForModel,
   type PictureWhere,
@@ -300,6 +306,7 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
           organizationId,
           feature: "story_import",
           vision: true,
+          seedBackup: true,
         })
       : chatAi({
           system: importSystem({ textOnly: true }),
@@ -321,7 +328,9 @@ async function readBook(organizationId: string, fileName: string, pages: ReadPag
     console.warn(`[storybook-import] unusable ${mode} answer from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
     throw new Error("UNUSABLE_ANSWER");
   }
-  return { answer: mode === "text" ? textOnlyAnswer(answer) : answer, model: r.model };
+  // Seed (the BytePlus backup) gives its boxes on a 0–1000 grid of each page view.
+  const read = r.provider === "byteplus" ? importAnswerFromSeedGrid(answer, pages.map((p) => p.view ?? null)) : answer;
+  return { answer: mode === "text" ? textOnlyAnswer(read) : read, model: r.model };
 }
 
 /** The worker's step: reads the PDF and saves the story it tells. */
@@ -491,4 +500,117 @@ async function saveImport(storyId: string, answer: ImportAnswer, pages: ReadPage
   // A book tells its scenes in captions; the film needs people talking and dressed the same
   // scene to scene. The screenplay pass writes that next, by itself.
   await queueScreenplay(s.id, s.organizationId).catch((e) => console.warn(`[storybook-import] ${s.id}: screenplay not queued`, e));
+  // A book read from its text has no faces for its cast: they are found in its own pictures next.
+  if (withCharacters && pictured > 0 && portraits < castIds.length) {
+    await enqueue("story.cast-faces", { storyId: s.id }, { organizationId: s.organizationId, dedupeKey: `story.cast-faces:${s.id}`, maxAttempts: 2 }).catch((e) =>
+      console.warn(`[storybook-import] ${s.id}: cast faces not queued`, e),
+    );
+  }
+}
+
+/** The most scene pictures shown to the face finder at once, and their longest side as sent. */
+const FACE_PICTURES = 10;
+const FACE_VIEW = 768;
+
+/**
+ * The worker's step after a book is read: each character with no picture yet gets their face cut
+ * from the book's own scene pictures (the picture reader says where they are seen best), so every
+ * picture and clip after this draws them as the book does. Free: it uses the AI allowance like the
+ * read. A character the reader is unsure of is left without one.
+ */
+export async function runCastFaces(storyId: string): Promise<{ found: number; wanted: number }> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.archivedAt || s.status !== "READY" || !s.characterIds.length) return { found: 0, wanted: 0 };
+  const book = (s.book ?? {}) as { characters?: Array<{ name: string; look?: string; outfit?: string }> };
+  const library = await db.character.findMany({
+    where: { id: { in: s.characterIds }, organizationId: s.organizationId, archivedAt: null },
+    select: { id: true, name: true, description: true, _count: { select: { images: true } } },
+  });
+  const missing = library.filter((c) => c._count.images === 0);
+  if (!missing.length) return { found: 0, wanted: 0 };
+  const told = new Map((book.characters ?? []).map((c) => [c.name.trim().toLowerCase(), c]));
+  const wanted = missing.map((c) => {
+    const b = told.get(c.name.trim().toLowerCase());
+    return { name: c.name, look: (b?.look || c.description || "").slice(0, 300), outfit: (b?.outfit ?? "").slice(0, 200) };
+  });
+
+  const [assets, scenes] = await Promise.all([
+    db.generatedAsset.findMany({
+      where: { organizationId: s.organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null, model: "storybook-import", storageKey: { not: null }, metadata: { path: ["attachTo", "storyId"], equals: s.id } },
+      select: { storageKey: true, metadata: true },
+    }),
+    db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" }, select: { id: true, position: true, data: true } }),
+  ]);
+  const sceneOfId = new Map(scenes.map((x) => [x.id, x]));
+  const names = new Set(wanted.map((w) => w.name.toLowerCase()));
+  // Pictures whose scenes name the most of the characters still to find come first, then in story order.
+  const candidates = assets
+    .map((a) => {
+      const sc = sceneOfId.get(((a.metadata ?? {}) as { attachTo?: { id?: string } }).attachTo?.id ?? "");
+      const d = (sc?.data ?? {}) as { title?: string; characters?: unknown[] };
+      const people = (d.characters ?? []).filter((n): n is string => typeof n === "string");
+      return { key: a.storageKey!, position: sc?.position ?? 1e9, title: d.title ?? "", people, hits: people.filter((n) => names.has(n.toLowerCase())).length };
+    })
+    .filter((c) => c.position < 1e9)
+    .sort((a, b) => b.hits - a.hits || a.position - b.position)
+    .slice(0, FACE_PICTURES)
+    .sort((a, b) => a.position - b.position);
+  if (!candidates.length) return { found: 0, wanted: wanted.length };
+
+  await assertAiAllowance(s.organizationId);
+  const shown: Array<{ full: Buffer; size: { width: number; height: number }; view: { width: number; height: number }; jpeg: Buffer }> = [];
+  const pictures: FacePicture[] = [];
+  for (const c of candidates) {
+    try {
+      const full = await readFile(resolveKey(c.key));
+      const meta = await sharp(full).metadata();
+      if (!meta.width || !meta.height) continue;
+      const k = Math.min(1, FACE_VIEW / Math.max(meta.width, meta.height));
+      const view = { width: Math.round(meta.width * k), height: Math.round(meta.height * k) };
+      const jpeg = await sharp(full).resize(view.width, view.height, { fit: "fill" }).jpeg({ quality: 82 }).toBuffer();
+      shown.push({ full, size: { width: meta.width, height: meta.height }, view, jpeg });
+      pictures.push({ n: pictures.length + 1, view, scene: `scene ${c.position}${c.title ? `: ${c.title}` : ""}`, people: c.people });
+    } catch (e) {
+      console.warn(`[cast-faces] ${s.id}: picture not read`, c.key, e);
+    }
+  }
+  if (!pictures.length) return { found: 0, wanted: wanted.length };
+
+  const claude = Boolean(env().ANTHROPIC_API_KEY?.trim());
+  const r = await chatAi({
+    system: castFacesSystem(),
+    messages: [{ role: "user", content: castFacesInput(pictures, wanted), images: shown.map((p) => ({ mimeType: "image/jpeg", dataBase64: p.jpeg.toString("base64") })) }],
+    // As the read: Claude when its key is set, else NVIDIA's picture model.
+    provider: claude ? "anthropic" : "nvidia",
+    modelFor: { nvidia: IMPORT_VISION_MODEL },
+    thinking: false,
+    maxTokens: 2000,
+    timeoutMs: 180_000,
+    organizationId: s.organizationId,
+    feature: "story_import",
+    vision: true,
+    seedBackup: true,
+  });
+  const faces = parseCastFaces(r.text, wanted.map((w) => w.name), pictures.length).map((f) =>
+    // Seed (the BytePlus backup) gives its boxes on a 0–1000 grid of each picture.
+    r.provider === "byteplus" ? { ...f, box: fromSeedGrid(f.box, shown[f.picture - 1]!.view) as typeof f.box } : f,
+  );
+  let found = 0;
+  for (const f of faces) {
+    const c = missing.find((m) => m.name === f.name)!;
+    const pic = shown[f.picture - 1]!;
+    const box = boxOnPage(f.box, pic.view, pic.size, 0.15);
+    if (!box) continue;
+    const bytes = await sharp(pic.full).extract(box).jpeg({ quality: 90 }).toBuffer();
+    // Checked again: a picture the person added meanwhile stays the character's first.
+    const now = await db.characterImage.count({ where: { characterId: c.id } });
+    if (now > 0) continue;
+    const key = `stories/${s.organizationId}/${s.id}/import/face-${crypto.randomBytes(4).toString("hex")}.jpg`;
+    await keep(key, bytes);
+    await db.characterImage.create({ data: { characterId: c.id, storageKey: key, mimeType: "image/jpeg", fileSizeBytes: bytes.length, sortOrder: 0 } });
+    found++;
+  }
+  console.log(`[cast-faces] ${s.id}: ${found} of ${wanted.length} faces from ${pictures.length} pictures (${r.model})`);
+  await audit({ organizationId: s.organizationId, userId: s.createdById, action: "STORY_IMPORT", entity: "Story", entityId: s.id, changes: { castFaces: found, wanted: wanted.length, pictures: pictures.length } });
+  return { found, wanted: wanted.length };
 }

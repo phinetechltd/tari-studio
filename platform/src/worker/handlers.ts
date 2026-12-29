@@ -1,7 +1,7 @@
 import "server-only";
 import { runAssemble } from "@/server/film";
 import { runAfterTheme, runDevelop, runDirections, runScreenplay } from "@/server/stories";
-import { runStorybookImport } from "@/server/storybook-import";
+import { runCastFaces, runStorybookImport } from "@/server/storybook-import";
 
 import type { JobRow } from "@/server/jobs";
 import { pruneFinished } from "@/server/jobs";
@@ -124,6 +124,13 @@ export const handlers: Record<string, JobHandler> = {
       { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined, waits: typeof p.waits === "number" ? p.waits : 0 },
       job.attempts >= job.maxAttempts,
     );
+  },
+
+  /** Story Studio: after a book is read, its cast's faces are cut from its own pictures (src/server/storybook-import.ts). */
+  "story.cast-faces": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.cast-faces job ${job.id} has no storyId`);
+    await runCastFaces(id);
   },
 
   /** Story Studio: the screenplay pass, each scene's conversation and wardrobe (src/server/stories.ts). */

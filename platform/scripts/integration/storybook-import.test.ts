@@ -15,7 +15,7 @@ import type { Principal } from "@/lib/rbac";
 import { setChatTransportForTests, type ChatInput } from "@/server/ai";
 import { resolveKey } from "@/server/storage";
 import { getStory, runScreenplay } from "@/server/stories";
-import { IMPORT_TEXT_MODEL, IMPORT_VISION_MODEL, retryStorybookImport, runStorybookImport, startStorybookImport } from "@/server/storybook-import";
+import { IMPORT_TEXT_MODEL, IMPORT_VISION_MODEL, retryStorybookImport, runCastFaces, runStorybookImport, startStorybookImport } from "@/server/storybook-import";
 
 import { addMember, makeOrg, makeUser, rejection } from "./_helpers";
 
@@ -214,6 +214,42 @@ describe("Storybook PDF import", () => {
     // The cast arrives, without portraits.
     assert.equal(story.characterIds.length, 2);
     assert.equal(await db.characterImage.count({ where: { characterId: { in: story.characterIds } } }), 0);
+
+    // Their faces are found in the book's own pictures next, by themselves.
+    assert.ok(await db.job.findFirst({ where: { type: "story.cast-faces", organizationId: t.org.id, status: "QUEUED" } }));
+    calls = [];
+    setChatTransportForTests(async (call) => {
+      calls.push(call);
+      return { text: '{"faces":[{"name":"Amara","picture":1,"box":[100,50,400,300]},{"name":"Nobody","picture":1,"box":[1,1,90,90]}]}' };
+    });
+    assert.deepEqual(await runCastFaces(started.id), { found: 1, wanted: 2 });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.vision, true);
+    assert.equal(calls[0]!.modelFor?.nvidia, IMPORT_VISION_MODEL);
+    assert.equal(calls[0]!.seedBackup, true, "BytePlus Seed reads the pictures when the others cannot");
+    assert.equal(calls[0]!.messages[0]!.images?.length, 1, "the one scene picture the book has");
+    assert.match(calls[0]!.messages[0]!.content, /Picture 1 \(768x432\), scene 1: The Lab; the scene names Amara/);
+    assert.match(calls[0]!.messages[0]!.content, /- Kivuli: A black drongo/);
+    const [amara, kivuli] = await Promise.all(
+      ["Amara", "Kivuli"].map((name) => db.character.findFirstOrThrow({ where: { id: { in: story.characterIds }, name }, include: { images: true } })),
+    );
+    assert.equal(amara!.images.length, 1);
+    assert.equal(kivuli!.images.length, 0, "a character the reader did not find stays without a face");
+    const face = await sharp(resolveKey(amara!.images[0]!.storageKey)).metadata();
+    // The box on the 768-wide view, grown 15% each side, as pixels of the 800-wide picture.
+    assert.ok(face.width! > 300 && face.width! < 420 && face.height! > 250 && face.height! < 360, `${face.width}x${face.height}`);
+    // Only those still without a face are looked for again.
+    calls = [];
+    setChatTransportForTests(async (call) => (calls.push(call), { text: "{}" }));
+    assert.deepEqual(await runCastFaces(started.id), { found: 0, wanted: 1 });
+    assert.match(calls[0]!.messages[0]!.content, /Characters to find:\n- Kivuli/);
+    // Seed answers on its 0-1000 grid: the same box as Amara's, once moved to the 768x432 view.
+    setChatTransportForTests(async () => ({ provider: "byteplus", text: '{"faces":[{"name":"Kivuli","picture":1,"box":[130,116,521,694]}]}' }));
+    assert.deepEqual(await runCastFaces(started.id), { found: 1, wanted: 1 });
+    const crow = await db.characterImage.findFirstOrThrow({ where: { characterId: kivuli!.id } });
+    const seen = await sharp(resolveKey(crow.storageKey)).metadata();
+    assert.ok(seen.width! > 300 && seen.width! < 420 && seen.height! > 250 && seen.height! < 360, `${seen.width}x${seen.height}`);
+    setChatTransportForTests(null);
   });
 
   it("waits and tries again by itself when drawn pages cannot be read yet", async () => {

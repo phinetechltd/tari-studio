@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import crypto from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+
+import sharp from "sharp";
 
 import { ApiError } from "@/lib/api";
 import { db } from "@/lib/db";
@@ -12,7 +15,8 @@ import type { Principal } from "@/lib/rbac";
 import { grantCredits, wallet } from "@/server/credits";
 import { addSceneInsert, requestFilm, runAssemble, updateSceneEdit } from "@/server/film";
 import { pollGeneration, submitGeneration } from "@/server/generation";
-import { chooseDirection, createStory, drawAllScenes, generateAllScenes, getStory, produceAllScenes, runAfterTheme, runDevelop, runDirections } from "@/server/stories";
+import { chooseDirection, createScenePicture, createStory, drawAllScenes, generateAllScenes, getStory, produceAllScenes, produceScene, runAfterTheme, runDevelop, runDirections } from "@/server/stories";
+import { resolveKey } from "@/server/storage";
 import { storybookFile } from "@/server/storybook-export";
 import { threadDetail } from "@/server/studio";
 
@@ -92,9 +96,11 @@ describe("Story Studio: storybook first, every scene at once, your own media in 
     assert.ok(following.scenes.every((s) => s.picture?.status === "GENERATING"), "every waiting scene is being drawn");
     assert.equal(await credits(t.org.id), before - drawn.story.themeCredits - following.scenes.reduce((a, s) => a + s.pictureCredits, 0));
     const themeAsset = await db.generatedAsset.findUniqueOrThrow({ where: { id: themeId } });
+    assert.equal((themeAsset.metadata as { choices?: { exact?: boolean } }).choices?.exact, true, "the theme picture's words are sent as built");
     for (const s of following.scenes) {
       const pic = await db.generatedAsset.findUniqueOrThrow({ where: { id: s.picture!.id } });
-      const m = pic.metadata as { mode?: string; attachments?: Array<{ key: string }> };
+      const m = pic.metadata as { mode?: string; attachments?: Array<{ key: string }>; choices?: { exact?: boolean } };
+      assert.equal(m.choices?.exact, true, "a scene picture's words are never rewritten from a summary");
       if (m.mode === "image-edit") assert.equal(m.attachments?.at(-1)?.key, themeAsset.storageKey, "the theme picture goes last, as the look to match");
     }
     const pictureIds = following.scenes.map((s) => s.picture!.id);
@@ -159,6 +165,63 @@ describe("Story Studio: storybook first, every scene at once, your own media in 
     const filmMessage = studio.messages.find((m) => m.asset?.id === edited.film!.asset!.id);
     assert.ok(filmMessage, "the film is in the Studio project");
     assert.equal(filmMessage!.asset!.canDerive, true, "and can be built on there");
+  });
+
+  it("redraws a read-in book's scene from its own picture, and gives a clip with no picture the cast's and theme's pictures", async () => {
+    const t = await tenant();
+    const story = await readyStory(t);
+    const [one, two] = story.scenes;
+    // A storybook read in: each of the first two scenes has the book's own picture, and one
+    // character of scene 2 is in the library with a picture.
+    const png = await sharp({ create: { width: 640, height: 360, channels: 3, background: "#d35400" } }).png().toBuffer();
+    const stored = async (key: string) => {
+      await mkdir(path.dirname(resolveKey(key)), { recursive: true });
+      await writeFile(resolveKey(key), png);
+      return key;
+    };
+    const bookPicture = async (sceneId: string, n: number) =>
+      db.generatedAsset.create({
+        data: {
+          organizationId: t.org.id, status: "READY", mediaType: "IMAGE", model: "storybook-import", prompt: `scene ${n}`, requestId: `import_${crypto.randomUUID()}`, createdById: t.user.id,
+          storageKey: await stored(`stories/${t.org.id}/${story.id}/import/scene-${n}.png`), mimeType: "image/png", readyAt: new Date(),
+          metadata: { mode: "image", source: "storybook-import", attachTo: { kind: "scene", id: sceneId, storyId: story.id } },
+        },
+      });
+    const first = await bookPicture(one!.id, 1);
+    const second = await bookPicture(two!.id, 2);
+    const name = two!.characters[0] ?? "Wanjiru";
+    if (!two!.characters.length) await db.storyScene.update({ where: { id: two!.id }, data: { data: { ...((await db.storyScene.findUniqueOrThrow({ where: { id: two!.id } })).data as object), characters: [name] } } });
+    const character = await db.character.create({ data: { organizationId: t.org.id, name, createdById: t.user.id } });
+    const faceKey = await stored(`characters/${t.org.id}/${character.id}/face.png`);
+    await db.characterImage.create({ data: { characterId: character.id, storageKey: faceKey, mimeType: "image/png", fileSizeBytes: png.length } });
+    await db.story.update({ where: { id: story.id }, data: { characterIds: [character.id] } });
+
+    // The book's first picture is the theme: scene 2 is redrawn from its own picture, the face, then the theme.
+    const redrawn = await createScenePicture(t.p, story.id, two!.id);
+    assert.equal(redrawn.theme?.source, "book");
+    const pic = await db.generatedAsset.findFirstOrThrow({ where: { organizationId: t.org.id, model: { not: "storybook-import" }, metadata: { path: ["attachTo", "id"], equals: two!.id } } });
+    const m = pic.metadata as { mode?: string; attachments?: Array<{ key: string }>; choices?: { exact?: boolean } };
+    assert.equal(m.mode, "image-edit");
+    assert.deepEqual(m.attachments?.map((a) => a.key), [second.storageKey, faceKey, first.storageKey], "own picture first, the face, the theme last");
+    assert.match(pic.prompt, /The first reference picture is this scene as the storybook draws it/);
+    assert.match(pic.prompt, /The last reference picture is the story's theme picture/);
+    assert.equal(m.choices?.exact, true);
+    // Scene 1's own picture is the theme too: it is sent once, as the book picture.
+    await createScenePicture(t.p, story.id, one!.id);
+    const pic1 = await db.generatedAsset.findFirstOrThrow({ where: { organizationId: t.org.id, model: { not: "storybook-import" }, metadata: { path: ["attachTo", "id"], equals: one!.id } } });
+    assert.deepEqual((pic1.metadata as { attachments?: Array<{ key: string }> }).attachments?.map((a) => a.key)[0], first.storageKey);
+    assert.doesNotMatch(pic1.prompt, /theme picture/);
+
+    // A clip asked for without its picture gets the scene's cast and pictures as references.
+    const made = await produceScene(t.p, story.id, two!.id, { fromPicture: false });
+    const quote = await db.studioMessage.findUniqueOrThrow({ where: { id: made.quoteMessageId } });
+    const q = quote.meta as { mode?: string; characterIds?: string[]; attachments?: Array<{ id: string; name: string }> };
+    assert.equal(q.mode, "reference", "a reference video: the people and look come from the pictures");
+    assert.deepEqual(q.characterIds, [character.id], "the scene's own cast, not the story's first three");
+    assert.deepEqual(q.attachments?.map((a) => a.name), [name, "Story theme picture"]);
+    // Asked again, the same pictures are not copied in twice.
+    await produceScene(t.p, story.id, two!.id, { fromPicture: false, again: true });
+    assert.equal(await db.studioAttachment.count({ where: { organizationId: t.org.id, threadId: (await getStory(t.p, story.id)).threadId! } }), 2);
   });
 
   it("makes a scene from your own media alone, and refuses a batch the credits cannot cover", async () => {

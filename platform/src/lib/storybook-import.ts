@@ -100,6 +100,26 @@ export const importAnswerSchema = z.object({
 });
 export type ImportAnswer = z.infer<typeof importAnswerSchema>;
 
+type Size = { width: number; height: number };
+
+/** A box Seed (BytePlus) gave on its 0–1000 grid of a picture, in pixels of that picture as sent. */
+export function fromSeedGrid(box: readonly number[], view: Size): number[] {
+  return box.map((v, i) => Math.round((v * (i % 2 ? view.height : view.width)) / 1000));
+}
+
+/** A whole storybook answer from Seed, with every box moved from its 0–1000 grid to page-view pixels. */
+export function importAnswerFromSeedGrid(answer: ImportAnswer, views: ReadonlyArray<Size | null | undefined>): ImportAnswer {
+  const fix = (w: PictureWhere): PictureWhere => {
+    const view = w?.box ? views[w.page - 1] : null;
+    return w && w.box && view ? { ...w, box: fromSeedGrid(w.box, view) } : w;
+  };
+  return {
+    ...answer,
+    characters: answer.characters.map((c) => ({ ...c, portrait: fix(c.portrait) })),
+    scenes: answer.scenes.map((sc) => ({ ...sc, picture: fix(sc.picture) })),
+  };
+}
+
 /** The model's answer, or null when it is not one. */
 export function parseImportAnswer(raw: string): ImportAnswer | null {
   const match = /\{[\s\S]*\}/.exec(raw);
@@ -222,4 +242,68 @@ export function importInput(fileName: string, pages: PageForModel[], opts: { tex
     return `${head}\n${pics}\nText:\n${lines}`;
   });
   return [`The storybook "${fileName}", ${pages.length} pages.`, ...blocks, "Read the whole book, then answer with the JSON."].join("\n\n");
+}
+
+// ── the cast's faces from the book's own pictures ─────────────────────────
+
+/** A scene picture shown to the face finder: its number, size as sent, and who the scene names. */
+export interface FacePicture {
+  n: number;
+  view: { width: number; height: number };
+  scene: string;
+  people: readonly string[];
+}
+
+/** A character the face finder looks for, with how the book describes them. */
+export interface FaceWanted {
+  name: string;
+  look: string;
+  outfit: string;
+}
+
+export function castFacesSystem(): string {
+  return [
+    "You find the characters of an illustrated story in its own pictures, so each can be drawn the same way again.",
+    "You are given the story's pictures in order, who each scene names, and the characters to find with how the book describes them.",
+    "For each character, pick the one picture where they are seen largest and clearest, and give a box tight around their head and shoulders in pixels of that picture as sent: [left, top, right, bottom].",
+    "Tell people apart by what the book says: the clothes each one wears, their age, hair and build, and who the scene names. When a scene names only a few characters, the people in its picture are those characters.",
+    "Answer for every character you can match that way. Leave out only someone you cannot tell apart from the others; a wrong face is worse than none.",
+    'Answer with one JSON object and nothing else: {"faces":[{"name":"...","picture":1,"box":[0,0,0,0]}]}',
+  ].join("\n");
+}
+
+export function castFacesInput(pictures: readonly FacePicture[], cast: readonly FaceWanted[]): string {
+  const pics = pictures.map((p) => `Picture ${p.n} (${p.view.width}x${p.view.height}), ${p.scene}${p.people.length ? `; the scene names ${p.people.join(", ")}` : ""}`);
+  const who = cast.map((c) => `- ${c.name}: ${[c.look, c.outfit && `wears ${c.outfit}`].filter(Boolean).join("; ") || "no description"}`);
+  return [`Pictures, in the order attached:`, ...pics, "", "Characters to find:", ...who].join("\n").slice(0, 12000);
+}
+
+const faceAnswerSchema = z.object({
+  faces: z
+    .array(z.object({ name: z.string().trim().min(1).max(80), picture: z.coerce.number().int().min(1), box: z.array(z.coerce.number()).length(4) }).nullable().catch(null))
+    .default([])
+    .catch([]),
+});
+
+/** The face finder's answer: one face per known character (the first given), on a picture that was sent. */
+export function parseCastFaces(raw: string, names: readonly string[], pictureCount: number): Array<{ name: string; picture: number; box: Box }> {
+  const match = /\{[\s\S]*\}/.exec(raw);
+  if (!match) return [];
+  let parsed: z.infer<typeof faceAnswerSchema>;
+  try {
+    const r = faceAnswerSchema.safeParse(JSON.parse(match[0]));
+    if (!r.success) return [];
+    parsed = r.data;
+  } catch {
+    return [];
+  }
+  const known = new Map(names.map((n) => [n.trim().toLowerCase(), n]));
+  const out: Array<{ name: string; picture: number; box: Box }> = [];
+  for (const f of parsed.faces) {
+    if (!f || f.picture > pictureCount) continue;
+    const name = known.get(f.name.toLowerCase());
+    if (!name || out.some((o) => o.name === name)) continue;
+    out.push({ name, picture: f.picture, box: f.box as unknown as Box });
+  }
+  return out;
 }
