@@ -7,7 +7,7 @@ import { BUILDER_NAME, OPERATOR_ADDRESS, OPERATOR_NAME, OPERATOR_REG_NO, OPERATO
 
 export const metadata: Metadata = pageMetadata({
   title: "Privacy policy",
-  description: `How ${PRODUCT_NAME}, sold and operated by ${OPERATOR_NAME}, collects, uses and protects personal data under the Kenya Data Protection Act, 2019.`,
+  description: `How ${PRODUCT_NAME}, sold and operated by ${OPERATOR_NAME}, collects, uses and protects personal data under the Kenya Data Protection Act, 2019 and the laws of the other countries we serve.`,
   path: "/privacy",
   siteName: PRODUCT_NAME,
 });
@@ -21,14 +21,14 @@ export const dynamic = "force-static";
  */
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy policy" updated="18 December 2026">
+    <LegalPage title="Privacy policy" updated="30 December 2026">
       <p>
         {PRODUCT_NAME} (&ldquo;we&rdquo;, &ldquo;the service&rdquo;) is sold and operated by{" "}
         <a href={OPERATOR_URL} target="_blank" rel="noopener noreferrer">
           {OPERATOR_NAME}
         </a>
         , a company incorporated in Kenya (Registration No. {OPERATOR_REG_NO}, {OPERATOR_ADDRESS}). This policy explains what personal data we handle, why, who we share it with, how long we keep it, how we protect it and the rights you have. We
-        follow the Kenya Data Protection Act, 2019 (the &ldquo;Act&rdquo;) and its regulations and, for people in the United Kingdom and the European Union, the GDPR.
+        follow the Kenya Data Protection Act, 2019 (the &ldquo;Act&rdquo;) and its regulations. Where they apply to you, we also follow the data protection laws of your own country: see &ldquo;If you live outside Kenya&rdquo;.
       </p>
 
       <Section title="Who is responsible">
@@ -111,9 +111,9 @@ export default function PrivacyPage() {
       <Section title="Who we share it with">
         <p>We use service providers (sub-processors) only to run the service. Each receives just what it needs, under contract terms that require them to protect it:</p>
         <ul>
-          <li>Higgsfield, to generate images and video from your requests and attached files.</li>
+          <li>BytePlus and Higgsfield, to generate images and video from your requests and attached files.</li>
           <li>Text AI providers (Anthropic and NVIDIA), for scripts, prompts, captions, the assistant and summaries.</li>
-          <li>Safaricom (M-Pesa) and Paystack, to collect payments.</li>
+          <li>Safaricom (M-Pesa) and Paystack, to collect payments, including card payments from other countries.</li>
           <li>Meta (Facebook, Instagram, WhatsApp), TikTok and Pinterest, only for the accounts you connect and the posts you publish.</li>
           <li>Bonga SMS and our email provider, to send one-time codes and notifications.</li>
           <li>Google and TikTok, if you choose to sign in with them.</li>
@@ -127,6 +127,25 @@ export default function PrivacyPage() {
           Some providers, including the AI providers, process data outside Kenya. We transfer data only as section 48 of the Act allows: where there are appropriate safeguards
           (such as contractual protections) for the security and protection of the data, or with your consent where that is the basis.
         </p>
+      </Section>
+
+      <Section title="If you live outside Kenya">
+        <p>The rights below are yours wherever you live. In addition:</p>
+        <ul>
+          <li>
+            <strong>Uganda:</strong> we follow the Data Protection and Privacy Act, 2019. You may complain to the Personal Data Protection Office.
+          </li>
+          <li>
+            <strong>Tanzania:</strong> we follow the Personal Data Protection Act, 2022. You may complain to the Personal Data Protection Commission.
+          </li>
+          <li>
+            <strong>United Kingdom and European Union:</strong> we follow the GDPR. You may complain to your local data protection authority.
+          </li>
+          <li>
+            <strong>United States:</strong> we do not sell your personal information or share it for targeted advertising, and we do not treat you differently for using your
+            privacy rights. You may ask to see, correct or delete your information, and ask us to look again if we refuse.
+          </li>
+        </ul>
       </Section>
 
       <Section title="How long we keep it">
@@ -148,7 +167,7 @@ export default function PrivacyPage() {
         </ul>
         <p>
           No system is perfectly secure. If a personal data breach puts you at risk, we will notify the Data Commissioner within 72 hours of becoming aware of it, as section 43 of
-          the Act requires, and tell you without undue delay, with what happened and what you can do.
+          the Act requires, notify the regulator in your country where its law requires it, and tell you without undue delay, with what happened and what you can do.
         </p>
       </Section>
 

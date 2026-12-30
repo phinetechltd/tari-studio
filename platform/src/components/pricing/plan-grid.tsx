@@ -4,16 +4,16 @@ import { Check, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { formatKES } from "@/lib/money";
+import { CurrencyChoice, usePayCurrency } from "@/components/payments/currency-choice";
+import { formatMoney } from "@/lib/money";
 import {
-  annualSavingCents,
   creditsBuy,
   isPaidPlan,
   maxAnnualSavingPercent,
   type BillingCycle,
   type BillingPlan,
   type BillingPlanKey,
-  type PaidPlanKey,
+  type PayCurrency,
   type Pricing,
 } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
@@ -75,6 +75,9 @@ export function PlanGrid({
   current,
   onChoose,
   compact,
+  usd = false,
+  currency: controlled,
+  onCurrency,
 }: {
   /** The price list in force (src/server/pricing-store.ts) */
   pricing: Pricing;
@@ -82,20 +85,34 @@ export function PlanGrid({
   current?: { plan: BillingPlanKey; cycle: BillingCycle | null } | null;
   onChoose?: (plan: BillingPlanKey, cycle: BillingCycle) => void;
   compact?: boolean;
+  /** Dollars are switched on: public pages get their own KES / USD choice */
+  usd?: boolean;
+  /** Billing keeps the currency itself, so the cards and the payment dialog agree */
+  currency?: PayCurrency;
+  onCurrency?: (c: PayCurrency) => void;
 }) {
   const [cycle, setCycle] = useState<BillingCycle>(initialCycle);
+  const [own, setOwn] = usePayCurrency(usd);
+  const currency = controlled ?? own;
+  const choose = onCurrency ?? (usd ? setOwn : null);
+  const money = (cents: number) => formatMoney(cents, currency);
   const plans = Object.values(pricing.plans);
 
   return (
     <div>
-      <div className="flex justify-center">
+      <div className="flex flex-wrap justify-center gap-3">
         <CycleToggle cycle={cycle} onChange={setCycle} saving={maxAnnualSavingPercent(pricing)} />
+        {choose ? <CurrencyChoice currency={currency} onChange={choose} /> : null}
       </div>
       <ul className={cn("mt-8 grid gap-4", compact ? "sm:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-2 xl:grid-cols-4")}>
         {plans.map((plan) => {
           const paid = isPaidPlan(plan.key);
-          const perMonth = cycle === "ANNUAL" ? plan.annualPerMonthCents : plan.monthlyCents;
-          const discounted = paid && cycle === "ANNUAL" && plan.annualPerMonthCents < plan.monthlyCents;
+          const dollars = currency === "USD";
+          const monthly = dollars ? plan.monthlyUsdCents : plan.monthlyCents;
+          const annualPerMonth = dollars ? plan.annualPerMonthUsdCents : plan.annualPerMonthCents;
+          const annual = dollars ? plan.annualUsdCents : plan.annualCents;
+          const perMonth = cycle === "ANNUAL" ? annualPerMonth : monthly;
+          const discounted = paid && cycle === "ANNUAL" && annualPerMonth < monthly;
           const featured = plan.key === "PRO";
           const isCurrent = current?.plan === plan.key && (plan.key === "FREE" || current?.cycle === cycle);
           const label = isCurrent ? "Your plan" : paid ? (current && current.plan === plan.key ? "Switch billing" : `Get ${plan.name}`) : "Start free";
@@ -126,7 +143,7 @@ export function PlanGrid({
               <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
 
               <div className="mt-6 flex items-end gap-2">
-                <span className={cn("whitespace-nowrap font-poppins font-bold tracking-tight text-ink", compact ? "text-3xl" : "text-4xl")}>{paid ? formatKES(perMonth) : "KES 0"}</span>
+                <span className={cn("whitespace-nowrap font-poppins font-bold tracking-tight text-ink", compact ? "text-3xl" : "text-4xl")}>{money(paid ? perMonth : 0)}</span>
                 <span className="whitespace-nowrap pb-1 text-sm text-muted">/ month</span>
               </div>
               <p className="mt-1 min-h-[20px] text-xs text-muted">
@@ -135,12 +152,12 @@ export function PlanGrid({
                   : discounted
                     ? (
                         <>
-                          <s className="mr-1">{formatKES(plan.monthlyCents)}</s>
-                          {formatKES(plan.annualCents)} billed yearly · save {formatKES(annualSavingCents(pricing, plan.key as PaidPlanKey))}
+                          <s className="mr-1">{money(monthly)}</s>
+                          {money(annual)} billed yearly · save {money(monthly * 12 - annual)}
                         </>
                       )
                     : cycle === "ANNUAL"
-                      ? `${formatKES(plan.annualCents)} billed yearly`
+                      ? `${money(annual)} billed yearly`
                       : "Billed monthly"}
               </p>
 

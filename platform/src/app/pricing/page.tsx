@@ -8,6 +8,7 @@ import { PlanGrid } from "@/components/pricing/plan-grid";
 import { JsonLd } from "@/components/seo/json-ld";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { formatKES } from "@/lib/money";
+import { usdCheckoutAvailable } from "@/lib/payments";
 import { creditsBuy, creditsToCents, maxAnnualSavingPercent, PAID_PLAN_KEYS, videoCreditsFor } from "@/lib/pricing";
 import { faqFor } from "@/lib/showcase";
 import { absoluteUrl, breadcrumbLd, faqLd, pageMetadata, softwareApplicationLd } from "@/lib/seo";
@@ -96,7 +97,7 @@ export default async function PricingPage() {
               Create more, <span className="text-brand-gradient">pay less</span>
             </h1>
             <p className="mx-auto mt-5 max-w-xl text-lg text-muted">
-              Plans in Kenyan shillings with monthly credits.{saving > 0 ? ` Pay yearly and save up to ${saving}%.` : ""} M-Pesa or card, change any time.
+              Plans in Kenyan shillings{usdCheckoutAvailable() ? " or US dollars" : ""} with monthly credits.{saving > 0 ? ` Pay yearly and save up to ${saving}%.` : ""} M-Pesa or card, change any time.
             </p>
             <p className="mt-5 flex justify-center">
               <AcceptedPayments />
@@ -106,7 +107,7 @@ export default async function PricingPage() {
 
         <section className="px-4 pb-16 sm:px-6">
           <div className="mx-auto max-w-[1400px]">
-            <PlanGrid pricing={pricing} />
+            <PlanGrid pricing={pricing} usd={usdCheckoutAvailable()} />
           </div>
         </section>
 

@@ -1,7 +1,7 @@
 import { fail, handler } from "@/lib/api";
 import { env } from "@/lib/env";
 import { verifyPaystackSignature } from "@/lib/payments/paystack";
-import { intentByReference, settleIntent } from "@/server/payments";
+import { intentByReference, isReversalEvent, recordReversal, settleIntent } from "@/server/payments";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
  * HMAC-SHA512 of the raw body). Even then the body is only a hint: it names a
  * reference, and settleIntent asks Paystack for the verdict before anything is
  * marked paid. Unknown references and events are acknowledged and ignored, so
- * Paystack stops retrying them.
+ * Paystack stops retrying them. Refunds and disputes only alert the platform
+ * admins: they never change a plan or credits by themselves.
  */
 export const POST = handler({ public: true }, async ({ request }) => {
   const raw = await request.text();
@@ -22,7 +23,7 @@ export const POST = handler({ public: true }, async ({ request }) => {
     return fail(401, "BAD_SIGNATURE", "Signature check failed.");
   }
 
-  let event: { event?: unknown; data?: { reference?: unknown } };
+  let event: { event?: unknown; data?: { reference?: unknown; transaction_reference?: unknown; transaction?: { reference?: unknown } | null } | null };
   try {
     event = JSON.parse(raw);
   } catch {
@@ -33,6 +34,11 @@ export const POST = handler({ public: true }, async ({ request }) => {
   if (reference && (event.event === "charge.success" || event.event === "charge.failed")) {
     const intent = await intentByReference(reference);
     if (intent) await settleIntent(intent.id);
+  }
+  if (isReversalEvent(event.event)) {
+    // Refunds name the payment as transaction_reference, disputes as transaction.reference.
+    const original = event.data?.transaction_reference ?? event.data?.transaction?.reference;
+    if (typeof original === "string") await recordReversal(event.event, original);
   }
   return { received: true };
 });

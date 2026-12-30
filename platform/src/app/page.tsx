@@ -42,7 +42,7 @@ import { JsonLd } from "@/components/seo/json-ld";
 import { OPERATOR_NAME, OPERATOR_URL, PRODUCT_NAME, SUPPORT_EMAIL } from "@/lib/brand";
 import { db } from "@/lib/db";
 import { formatKES } from "@/lib/money";
-import { mpesaAvailable } from "@/lib/payments";
+import { mpesaAvailable, usdCheckoutAvailable } from "@/lib/payments";
 import { VIDEO_MAX_SECONDS, videoCreditsFor } from "@/lib/pricing";
 import { AD_LANGUAGES, AFRICAN_MODEL_CARDS, CLIENT_CASE, faqFor, FEATURED_STORY, HOW_IT_WORKS, SHOWREEL, TARI_CLIPS, type Clip } from "@/lib/showcase";
 import { absoluteUrl, faqLd, organizationLd, pageMetadata, softwareApplicationLd, videoLd, websiteLd } from "@/lib/seo";
@@ -629,7 +629,7 @@ export default async function Home() {
               </SectionHead>
             </Reveal>
             <div className="mt-10">
-              <PlanGrid pricing={pricing} />
+              <PlanGrid pricing={pricing} usd={usdCheckoutAvailable()} />
             </div>
             <p className="mt-8 flex justify-center">
               <AcceptedPayments label="Pay for any plan or top-up with" />

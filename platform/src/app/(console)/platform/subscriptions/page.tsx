@@ -5,7 +5,7 @@ import { Hint } from "@/components/hints/hint";
 import { Pagination } from "@/components/pagination";
 import { RevenueBreakdown, RevenueCards, SubscriptionStatus } from "@/components/platform/billing-bits";
 import { Badge, EmptyState, PageHeader, TableWrap, formatDate } from "@/components/ui";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { pageRequest } from "@/lib/pagination";
 import { requirePlatform } from "@/lib/session";
 import { listSubscriptions, revenueSummary } from "@/server/platform-admin";
@@ -109,7 +109,7 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
                       {s.source}
                       {s.autoRenew ? <span className="text-xs text-muted"> · auto-renews</span> : null}
                     </td>
-                    <td className="px-4 py-2 text-right tabular-nums">{s.priceCents ? formatKES(s.priceCents) : "—"}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{s.priceCents ? formatMoney(s.priceCents, s.currency) : "—"}</td>
                     <td className="px-4 py-2 text-right tabular-nums">{s.creditsPerMonth.toLocaleString("en-KE")}</td>
                     <td className="px-4 py-2 text-muted">{formatDate(s.currentPeriodEnd)}</td>
                   </tr>

@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { usePayCurrency } from "@/components/payments/currency-choice";
 import { PayPanel, type PayMethods } from "@/components/payments/pay-panel";
-import { formatKES } from "@/lib/money";
-import type { Pricing } from "@/lib/pricing";
+import { formatMoney } from "@/lib/money";
+import { packPriceCents, type Pricing } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 import type { Balances } from "./types";
@@ -37,6 +38,7 @@ export function BuyCredits({
 }) {
   const [pack, setPack] = useState<string | null>(null);
   const [info, setInfo] = useState<WalletResponse | null>(null);
+  const [currency, setCurrency] = usePayCurrency(info?.methods.usd ?? false);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -105,7 +107,7 @@ export function BuyCredits({
               <span className="flex items-center gap-1 text-lg font-semibold text-ink">
                 <Sparkles className="h-4 w-4 text-primary" aria-hidden /> {p.credits.toLocaleString("en-KE")}
               </span>
-              <span className="block text-xs text-muted">{formatKES(p.cents)}</span>
+              <span className="block text-xs text-muted">{formatMoney(packPriceCents(p, currency), currency)}</span>
             </button>
           ))}
         </div>
@@ -122,7 +124,9 @@ export function BuyCredits({
             key={chosen.key}
             endpoint="/api/billing/topup"
             body={{ pack: chosen.key }}
-            amountCents={chosen.cents}
+            amountCents={packPriceCents(chosen, currency)}
+            currency={currency}
+            onCurrency={setCurrency}
             methods={info.methods}
             defaultEmail={info.billingEmail}
             onPaid={() => void refresh()}

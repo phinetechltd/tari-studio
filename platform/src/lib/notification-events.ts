@@ -223,6 +223,15 @@ export const EVENTS = [
     defaults: on(true, false),
   },
   {
+    key: "platform.payment_reversal",
+    label: "Refund or payment dispute",
+    description: "Paystack returned a payment, or a customer's bank questioned one. Disputes have a deadline.",
+    group: "Platform",
+    audience: "platform",
+    essential: true,
+    defaults: on(true, false),
+  },
+  {
     key: "ai.credits_low",
     label: "AI credits running low",
     description: "The Higgsfield balance fell below the alert level.",

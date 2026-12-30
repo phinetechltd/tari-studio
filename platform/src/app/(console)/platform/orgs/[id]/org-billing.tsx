@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 
 import { callApi } from "@/components/json-form";
 import { Badge } from "@/components/ui";
-import { formatKES } from "@/lib/money";
+import { formatMoney, formatTotals } from "@/lib/money";
 
 interface Sub {
   plan: string;
@@ -19,6 +19,7 @@ interface Sub {
   cardLabel: string | null;
   paymentMethod: "PAYSTACK" | "MPESA" | "COMP" | null;
   priceCents: number;
+  currency: string;
   creditsPerMonth: number;
 }
 
@@ -35,6 +36,7 @@ export function OrgBilling({
   credits,
   unmetered,
   paidTotalCents,
+  paidTotalUsdCents,
   plans,
 }: {
   orgId: string;
@@ -42,6 +44,7 @@ export function OrgBilling({
   credits: number;
   unmetered: boolean;
   paidTotalCents: number;
+  paidTotalUsdCents: number;
   plans: Array<{ key: string; name: string; creditsPerMonth: number }>;
 }) {
   const router = useRouter();
@@ -137,7 +140,7 @@ export function OrgBilling({
             <ul className="mt-3 space-y-1 text-sm text-muted">
               <li>
                 {sub.autoRenew ? "Renews" : "Ends"} on <span className="text-ink">{day(sub.currentPeriodEnd)}</span>
-                {sub.priceCents ? ` at ${formatKES(sub.priceCents)}` : ""}
+                {sub.priceCents ? ` at ${formatMoney(sub.priceCents, sub.currency)}` : ""}
               </li>
               <li>{sub.creditsPerMonth.toLocaleString("en-KE")} credits a month</li>
               <li>
@@ -148,7 +151,7 @@ export function OrgBilling({
             <p className="mt-3 text-sm text-muted">No running plan: they pay as they go with top-ups.</p>
           )}
           <p className="mt-3 text-sm text-muted">
-            Paid to date: <span className="font-medium text-ink">{formatKES(paidTotalCents)}</span>
+            Paid to date: <span className="font-medium text-ink">{formatTotals(paidTotalCents, paidTotalUsdCents)}</span>
           </p>
 
           {running ? (

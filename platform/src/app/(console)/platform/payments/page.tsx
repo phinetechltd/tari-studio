@@ -6,7 +6,7 @@ import { Hint } from "@/components/hints/hint";
 import { PaymentStatus } from "@/components/platform/billing-bits";
 import { EmptyState, PageHeader, TableWrap, formatDateTime } from "@/components/ui";
 import { db } from "@/lib/db";
-import { formatKES } from "@/lib/money";
+import { formatMoney, formatTotals } from "@/lib/money";
 import { requirePlatform } from "@/lib/session";
 import { listPayments, type PaymentFilters } from "@/server/platform-admin";
 
@@ -107,7 +107,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
 
       <p className="mt-4 text-sm text-muted">
         {result.total.toLocaleString("en-KE")} payment{result.total === 1 ? "" : "s"}
-        {filtered ? " match" : ""} · <span className="font-medium text-ink">{formatKES(result.collectedCents)}</span> collected from{" "}
+        {filtered ? " match" : ""} · <span className="font-medium text-ink">{formatTotals(result.collectedCents, result.collectedUsdCents)}</span> collected from{" "}
         {result.collectedCount.toLocaleString("en-KE")} paid
       </p>
 
@@ -143,7 +143,7 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
                     </td>
                     <td className="px-4 py-2">{p.description}</td>
                     <td className="px-4 py-2 text-muted">{p.method}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{formatKES(p.amountCents)}</td>
+                    <td className="px-4 py-2 text-right tabular-nums">{formatMoney(p.amountCents, p.currency)}</td>
                     <td className="px-4 py-2">
                       <PaymentStatus status={p.status} />
                       {p.status === "FAILED" && p.failureReason ? (

@@ -275,6 +275,17 @@ export const PLATFORM_SETTINGS: PlatformSettingSpec[] = [
     placeholder: "pk_live_…",
     help: "Paystack's public key (pk_…), from the same API Keys page. Safe to show in browsers; the secret key alone charges and signs.",
   },
+  {
+    key: "PAYSTACK_USD_ENABLED",
+    label: "US dollar checkout",
+    group: "paystack",
+    secret: false,
+    options: [
+      { value: "false", label: "Off (charge shillings only)" },
+      { value: "true", label: "On (customers may choose dollars)" },
+    ],
+    help: "Switch on only after Paystack has enabled USD for this business and a US dollar bank account is added in the Paystack dashboard. Dollar prices come from the exchange rate in Platform admin, Pricing.",
+  },
 
   {
     key: "EMAIL_PROVIDER",

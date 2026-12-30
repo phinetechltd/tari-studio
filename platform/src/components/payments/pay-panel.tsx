@@ -4,9 +4,11 @@ import { LoaderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { CurrencyChoice } from "@/components/payments/currency-choice";
 import { MpesaMark, PaystackMethods } from "@/components/payments/payment-marks";
 import { StkStatus, type StkPhase } from "@/components/payments/stk-status";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
+import type { PayCurrency } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
 const PHONE_KEY = "tari-mpesa-phone";
@@ -17,6 +19,8 @@ export type PayMethod = "MPESA" | "PAYSTACK";
 export interface PayMethods {
   mpesa: boolean;
   paystack: boolean;
+  /** Card payments in US dollars are switched on */
+  usd?: boolean;
 }
 
 interface StartResult {
@@ -57,27 +61,36 @@ function recall(key: string): string {
  * own page, which sends the customer back to Billing). The server works out the
  * price; `amountCents` is only shown. When a platform admin switches the prompt
  * off, Paystack is the only choice and carries the M-PESA mark, since M-Pesa is
- * one of its options.
+ * one of its options. Dollars are card only, so choosing USD hides M-Pesa.
  */
 export function PayPanel({
   endpoint,
   body,
   amountCents,
-  methods,
+  currency = "KES",
+  onCurrency,
+  methods: offered,
   defaultEmail,
   onPaid,
   cta,
 }: {
   endpoint: string;
   body: Record<string, unknown>;
+  /** In `currency`'s cents */
   amountCents: number;
+  currency?: PayCurrency;
+  /** Shows the KES / USD choice when dollars are switched on */
+  onCurrency?: (c: PayCurrency) => void;
   methods: PayMethods;
   defaultEmail?: string | null;
   onPaid?: () => void;
   /** Button text before the amount, e.g. "Start Pro" */
   cta?: string;
 }) {
-  const [method, setMethod] = useState<PayMethod>(methods.mpesa ? "MPESA" : "PAYSTACK");
+  const usd = currency === "USD";
+  const methods = { mpesa: offered.mpesa && !usd, paystack: offered.paystack };
+  const [picked, setMethod] = useState<PayMethod>(offered.mpesa ? "MPESA" : "PAYSTACK");
+  const method: PayMethod = usd ? "PAYSTACK" : picked;
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState(defaultEmail ?? "");
   const [busy, setBusy] = useState(false);
@@ -111,7 +124,7 @@ export function PayPanel({
     setError(null);
     const r = await callApi<StartResult>(endpoint, {
       method: "POST",
-      body: JSON.stringify({ ...body, method, phone: method === "MPESA" ? phone : undefined, email: method === "PAYSTACK" ? email : undefined }),
+      body: JSON.stringify({ ...body, currency, method, phone: method === "MPESA" ? phone : undefined, email: method === "PAYSTACK" ? email : undefined }),
     });
     if (r.error || !r.data) {
       setBusy(false);
@@ -153,6 +166,13 @@ export function PayPanel({
     cn("flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-colors", method === id ? "border-primary/70 bg-primary/10" : "border-line hover:border-wash/25");
   return (
     <div className="space-y-3">
+      {offered.usd && onCurrency ? (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-muted">Pay in</span>
+          <CurrencyChoice currency={currency} onChange={onCurrency} />
+        </div>
+      ) : null}
+
       {both && (
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How to pay">
           <button type="button" role="radio" aria-checked={method === "MPESA"} onClick={() => setMethod("MPESA")} className={choice("MPESA")}>
@@ -169,8 +189,8 @@ export function PayPanel({
 
       {paystackOnly && (
         <div className="rounded-xl border border-line bg-wash/[0.03] p-3">
-          <p className="text-sm font-medium text-ink">Pay by M-Pesa, card or Apple Pay</p>
-          <PaystackMethods className="mt-1.5" />
+          <p className="text-sm font-medium text-ink">{usd ? "Pay by card or Apple Pay" : "Pay by M-Pesa, card or Apple Pay"}</p>
+          {usd ? <p className="mt-1 text-xs text-muted">Charged in US dollars through Paystack. Your bank may add its own fees.</p> : <PaystackMethods className="mt-1.5" />}
         </div>
       )}
 
@@ -202,7 +222,7 @@ export function PayPanel({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
-          <p className="mt-1 text-[11px] text-muted">You choose M-Pesa, card or Apple Pay on Paystack&apos;s secure page, then come straight back.</p>
+          <p className="mt-1 text-[11px] text-muted">{usd ? "You pay" : "You choose M-Pesa, card or Apple Pay"} on Paystack&apos;s secure page, then come straight back.</p>
         </div>
       )}
 
@@ -220,8 +240,8 @@ export function PayPanel({
       >
         {busy && <LoaderIcon className="h-4 w-4 animate-spin" />}
         {cta ? `${cta} · ` : "Pay "}
-        {formatKES(amountCents)}
-        {method === "MPESA" ? " with M-Pesa" : paystackOnly ? " · M-Pesa or card" : " with Paystack"}
+        {formatMoney(amountCents, currency)}
+        {method === "MPESA" ? " with M-Pesa" : usd ? " by card" : paystackOnly ? " · M-Pesa or card" : " with Paystack"}
       </button>
     </div>
   );

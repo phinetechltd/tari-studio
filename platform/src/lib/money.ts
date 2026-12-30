@@ -34,6 +34,10 @@ export function formatMoney(
 export const formatKES = (cents: number, opts?: { decimals?: boolean }): string =>
   formatMoney(cents, "KES", opts);
 
+/** "KES 214,500", or "KES 214,500 + USD 95" when there are dollars too: the two are never added together. */
+export const formatTotals = (kesCents: number, usdCents: number): string =>
+  usdCents > 0 ? (kesCents > 0 ? `${formatKES(kesCents)} + ${formatMoney(usdCents, "USD")}` : formatMoney(usdCents, "USD")) : formatKES(kesCents);
+
 /**
  * "1,250.50" or "1250" typed by a person into whole minor units, without floating point.
  * Returns null for an empty box (no price) and undefined for anything that is not an amount.

@@ -65,7 +65,20 @@ export function purposeLabel(p: { purpose: string; planKey: string | null; billi
 // ---------------------------------------------------------------------------
 // Revenue
 
+/** Splits sums grouped by currency into shillings and dollars. */
+function totalsByCurrency(rows: Array<{ currency: string; _sum: { amountCents: number | null } }>): { cents: number; usdCents: number } {
+  let cents = 0;
+  let usdCents = 0;
+  for (const r of rows) {
+    if (r.currency === "USD") usdCents += r._sum.amountCents ?? 0;
+    else cents += r._sum.amountCents ?? 0;
+  }
+  return { cents, usdCents };
+}
+
+/** Shilling totals; dollar payments are counted apart in `usd`, never added to shillings. */
 export interface RevenueSummary {
+  usd: { monthCents: number; last30Cents: number; mrrCents: number };
   monthCents: number;
   monthCount: number;
   last30Cents: number;
@@ -75,8 +88,8 @@ export interface RevenueSummary {
   pastDue: number;
   failed7d: number;
   processing: number;
-  byPurpose: Array<{ purpose: string; cents: number; count: number }>;
-  byMethod: Array<{ method: string; cents: number; count: number }>;
+  byPurpose: Array<{ purpose: string; currency: string; cents: number; count: number }>;
+  byMethod: Array<{ method: string; currency: string; cents: number; count: number }>;
 }
 
 export async function revenueSummary(now = new Date()): Promise<RevenueSummary> {
@@ -84,46 +97,49 @@ export async function revenueSummary(now = new Date()): Promise<RevenueSummary> 
   const since7 = new Date(now.getTime() - 7 * 86_400_000);
   const paidThisMonth = { status: "SUCCEEDED", completedAt: { gte: monthStart(now) } } satisfies Prisma.PaymentIntentWhereInput;
 
-  const [month, last30, subs, failed7d, processing, byPurpose, byProvider] = await Promise.all([
-    db.paymentIntent.aggregate({ where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
-    db.paymentIntent.aggregate({ where: { status: "SUCCEEDED", completedAt: { gte: since30 } }, _sum: { amountCents: true } }),
-    db.subscription.findMany({ where: { status: { in: ["ACTIVE", "PAST_DUE"] } }, select: { plan: true, cycle: true, status: true, priceCents: true, paymentMethod: true } }),
+  const [months, last30s, subs, failed7d, processing, byPurpose, byProvider] = await Promise.all([
+    db.paymentIntent.groupBy({ by: ["currency"], where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
+    db.paymentIntent.groupBy({ by: ["currency"], where: { status: "SUCCEEDED", completedAt: { gte: since30 } }, _sum: { amountCents: true } }),
+    db.subscription.findMany({ where: { status: { in: ["ACTIVE", "PAST_DUE"] } }, select: { plan: true, cycle: true, status: true, priceCents: true, currency: true, paymentMethod: true } }),
     db.paymentIntent.count({ where: { status: "FAILED", createdAt: { gte: since7 } } }),
     db.paymentIntent.count({ where: { status: "PROCESSING" } }),
-    db.paymentIntent.groupBy({ by: ["purpose"], where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
-    db.paymentIntent.groupBy({ by: ["provider"], where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
+    db.paymentIntent.groupBy({ by: ["purpose", "currency"], where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
+    db.paymentIntent.groupBy({ by: ["provider", "currency"], where: paidThisMonth, _sum: { amountCents: true }, _count: true }),
   ]);
 
   const activePlans: Record<PaidPlanKey, number> = { BASIC: 0, PRO: 0, MAX: 0 };
-  let mrr = 0;
+  const mrr = { KES: 0, USD: 0 };
   let complimentary = 0;
   let pastDue = 0;
   for (const s of subs) {
     if (s.status === "PAST_DUE") pastDue += 1;
     if (s.paymentMethod === "COMP") complimentary += 1;
     if (isPaidPlan(s.plan)) activePlans[s.plan] += 1;
-    mrr += s.cycle === "ANNUAL" ? Math.round(s.priceCents / 12) : s.priceCents;
+    mrr[s.currency === "USD" ? "USD" : "KES"] += s.cycle === "ANNUAL" ? Math.round(s.priceCents / 12) : s.priceCents;
   }
 
-  const methods = new Map<string, { cents: number; count: number }>();
+  const methods = new Map<string, { method: string; currency: string; cents: number; count: number }>();
   for (const row of byProvider) {
     const m = row.provider.startsWith("PAYSTACK") ? "Paystack" : "M-Pesa";
-    const cur = methods.get(m) ?? { cents: 0, count: 0 };
-    methods.set(m, { cents: cur.cents + (row._sum.amountCents ?? 0), count: cur.count + row._count });
+    const key = `${m} ${row.currency}`;
+    const cur = methods.get(key) ?? { method: m, currency: row.currency, cents: 0, count: 0 };
+    methods.set(key, { ...cur, cents: cur.cents + (row._sum.amountCents ?? 0), count: cur.count + row._count });
   }
 
+  const usd = totalsByCurrency(months).usdCents;
   return {
-    monthCents: month._sum.amountCents ?? 0,
-    monthCount: month._count,
-    last30Cents: last30._sum.amountCents ?? 0,
-    mrrCents: mrr,
+    usd: { monthCents: usd, last30Cents: totalsByCurrency(last30s).usdCents, mrrCents: mrr.USD },
+    monthCents: totalsByCurrency(months).cents,
+    monthCount: months.reduce((n, r) => n + r._count, 0),
+    last30Cents: totalsByCurrency(last30s).cents,
+    mrrCents: mrr.KES,
     activePlans,
     complimentary,
     pastDue,
     failed7d,
     processing,
-    byPurpose: byPurpose.map((r) => ({ purpose: r.purpose, cents: r._sum.amountCents ?? 0, count: r._count })).sort((a, b) => b.cents - a.cents),
-    byMethod: [...methods.entries()].map(([method, v]) => ({ method, ...v })).sort((a, b) => b.cents - a.cents),
+    byPurpose: byPurpose.map((r) => ({ purpose: r.purpose, currency: r.currency, cents: r._sum.amountCents ?? 0, count: r._count })).sort((a, b) => b.cents - a.cents),
+    byMethod: [...methods.values()].sort((a, b) => b.cents - a.cents),
   };
 }
 
@@ -177,6 +193,7 @@ export interface PaymentRow {
   description: string;
   method: string;
   amountCents: number;
+  currency: string;
   status: string;
   reference: string | null;
   failureReason: string | null;
@@ -194,7 +211,7 @@ export async function listPayments(f: PaymentFilters, page = 1, pageSize = 50) {
       include: { organization: { select: { name: true } } },
     }),
     db.paymentIntent.count({ where }),
-    db.paymentIntent.aggregate({ where: { AND: [where, { status: "SUCCEEDED" }] }, _sum: { amountCents: true }, _count: true }),
+    db.paymentIntent.groupBy({ by: ["currency"], where: { AND: [where, { status: "SUCCEEDED" }] }, _sum: { amountCents: true }, _count: true }),
   ]);
   return {
     rows: rows.map(
@@ -207,6 +224,7 @@ export async function listPayments(f: PaymentFilters, page = 1, pageSize = 50) {
         description: purposeLabel(p),
         method: methodLabel(p.provider, p.channel),
         amountCents: p.amountCents,
+        currency: p.currency,
         status: p.status,
         reference: p.receiptRef ?? p.providerRef,
         failureReason: p.failureReason,
@@ -214,8 +232,9 @@ export async function listPayments(f: PaymentFilters, page = 1, pageSize = 50) {
       }),
     ),
     total,
-    collectedCents: collected._sum.amountCents ?? 0,
-    collectedCount: collected._count,
+    collectedCents: totalsByCurrency(collected).cents,
+    collectedUsdCents: totalsByCurrency(collected).usdCents,
+    collectedCount: collected.reduce((n, r) => n + r._count, 0),
     pages: Math.max(1, Math.ceil(total / pageSize)),
   };
 }
@@ -238,7 +257,7 @@ export async function paymentsCsv(f: PaymentFilters): Promise<string> {
     take: 10_000,
     include: { organization: { select: { name: true } } },
   });
-  const header = ["Created (EAT)", "Completed (EAT)", "Organisation", "For", "Method", "Amount (KES)", "Status", "Receipt / reference", "Failure reason", "Automatic", "Payment ID"];
+  const header = ["Created (EAT)", "Completed (EAT)", "Organisation", "For", "Method", "Amount", "Currency", "Status", "Receipt / reference", "Failure reason", "Automatic", "Payment ID"];
   const lines = rows.map((p) =>
     [
       eat(p.createdAt),
@@ -247,6 +266,7 @@ export async function paymentsCsv(f: PaymentFilters): Promise<string> {
       purposeLabel(p),
       methodLabel(p.provider, p.channel),
       (p.amountCents / 100).toFixed(2),
+      p.currency,
       p.status,
       p.receiptRef ?? p.providerRef ?? "",
       p.failureReason ?? "",
@@ -324,6 +344,7 @@ export async function listSubscriptions(f: SubscriptionFilters, req: PageRequest
     source: s.paymentMethod === "COMP" ? "Complimentary" : s.paymentMethod === "PAYSTACK" ? (s.cardLabel ?? "Paystack") : "M-Pesa",
     autoRenew: s.autoRenew,
     priceCents: s.priceCents,
+    currency: s.currency,
     creditsPerMonth: s.creditsPerMonth,
     currentPeriodEnd: s.currentPeriodEnd,
     renewalAttempts: s.renewalAttempts,
@@ -340,19 +361,21 @@ export async function organizationBilling(organizationId: string) {
     wallet(organizationId),
     recentLedger(organizationId, 15),
     db.paymentIntent.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 10 }),
-    db.paymentIntent.aggregate({ where: { organizationId, status: "SUCCEEDED" }, _sum: { amountCents: true } }),
+    db.paymentIntent.groupBy({ by: ["currency"], where: { organizationId, status: "SUCCEEDED" }, _sum: { amountCents: true } }),
   ]);
   return {
     subscription,
     balance,
     ledger,
-    paidTotalCents: paidTotal._sum.amountCents ?? 0,
+    paidTotalCents: totalsByCurrency(paidTotal).cents,
+    paidTotalUsdCents: totalsByCurrency(paidTotal).usdCents,
     payments: payments.map((p) => ({
       id: p.id,
       createdAt: p.createdAt,
       description: purposeLabel(p),
       method: methodLabel(p.provider, p.channel),
       amountCents: p.amountCents,
+      currency: p.currency,
       status: p.status,
     })),
   };

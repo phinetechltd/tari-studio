@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { PaymentStatus } from "@/components/platform/billing-bits";
 import { PageHeader, formatDateTime } from "@/components/ui";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { requirePlatform } from "@/lib/session";
 import { methodLabel, paymentDetail, purposeLabel } from "@/server/platform-admin";
 
@@ -24,7 +24,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
   const rows: Array<[string, ReactNode]> = [
     ["Organisation", <Link key="o" href={`/platform/orgs/${p.organization.id}`} className="text-primary hover:underline">{p.organization.name}</Link>],
     ["For", purposeLabel(p)],
-    ["Amount", formatKES(p.amountCents, { decimals: true })],
+    ["Amount", formatMoney(p.amountCents, p.currency, { decimals: true })],
     ["Method", methodLabel(p.provider, p.channel)],
     ["Payer", p.phone ? `+${p.phone}` : (p.email ?? "—")],
     ["Started", formatDateTime(p.createdAt)],
@@ -39,7 +39,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <PageHeader
-        title={`${formatKES(p.amountCents)} · ${purposeLabel(p)}`}
+        title={`${formatMoney(p.amountCents, p.currency)} · ${purposeLabel(p)}`}
         subtitle={`Payment ${p.id}`}
         back={{ href: "/platform/payments", label: "All payments" }}
         actions={<PaymentStatus status={p.status} />}
