@@ -5,18 +5,21 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { callApi } from "@/components/landing/order-events";
+import { usePayCurrency } from "@/components/payments/currency-choice";
 import { MpesaMark } from "@/components/payments/payment-marks";
 import { PayPanel, type PayMethods } from "@/components/payments/pay-panel";
 import { PlanGrid } from "@/components/pricing/plan-grid";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import {
   creditsToCents,
   isPaidPlan,
+  packPriceCents,
   planPriceCents,
   type Pricing,
   type BillingCycle,
   type BillingPlanKey,
+  type PayCurrency,
 } from "@/lib/pricing";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +35,8 @@ export interface BillingSubscription {
   paymentMethod: "PAYSTACK" | "MPESA" | "COMP" | null;
   cancelled: boolean;
   priceCents: number;
+  /** What priceCents is in, and what renewals charge */
+  currency: PayCurrency;
   creditsPerMonth: number;
 }
 
@@ -41,6 +46,7 @@ export interface BillingPayment {
   purpose: string;
   description: string;
   amountCents: number;
+  currency: string;
   status: string;
   method: string;
   receiptRef: string | null;
@@ -127,13 +133,14 @@ export function BillingApp({
   const sub = subscription;
   const plan = pricing.plans[sub.plan];
   const active = sub.status === "ACTIVE" || sub.status === "PAST_DUE";
+  const [currency, setCurrency] = usePayCurrency(methods.usd ?? false, active && sub.priceCents > 0 ? sub.currency : null);
 
   let dialog: { title: string; body: ReactNode } | null = null;
   if (pending?.kind === "plan" && isPaidPlan(pending.plan)) {
     const p = pricing.plans[pending.plan];
     // Renewing the same plan keeps the price it was bought at (the server does the same).
-    const keeps = active && sub.plan === pending.plan && sub.cycle === pending.cycle && sub.priceCents > 0;
-    const amount = keeps ? sub.priceCents : planPriceCents(pricing, pending.plan, pending.cycle);
+    const keeps = active && sub.plan === pending.plan && sub.cycle === pending.cycle && sub.currency === currency && sub.priceCents > 0;
+    const amount = keeps ? sub.priceCents : planPriceCents(pricing, pending.plan, pending.cycle, currency);
     const monthly = keeps ? sub.creditsPerMonth : p.creditsPerMonth;
     dialog = {
       title: `${p.name}, ${pending.cycle === "ANNUAL" ? "yearly" : "monthly"}`,
@@ -141,7 +148,7 @@ export function BillingApp({
         <>
           <div className="rounded-xl bg-wash/[0.04] p-4 text-sm">
             <p className="text-ink">
-              {formatKES(amount)} {pending.cycle === "ANNUAL" ? "for a year" : "for a month"}: {monthly.toLocaleString("en-KE")} credits every month
+              {formatMoney(amount, currency)} {pending.cycle === "ANNUAL" ? "for a year" : "for a month"}: {monthly.toLocaleString("en-KE")} credits every month
               {pending.cycle === "ANNUAL" ? ", 12 months" : ""}.
             </p>
             <p className="mt-1 text-muted">
@@ -153,6 +160,8 @@ export function BillingApp({
             endpoint="/api/billing/plan"
             body={{ plan: pending.plan, cycle: pending.cycle }}
             amountCents={amount}
+            currency={currency}
+            onCurrency={setCurrency}
             methods={methods}
             defaultEmail={billingEmail}
             onPaid={paid}
@@ -170,7 +179,9 @@ export function BillingApp({
           key={pack.key}
           endpoint="/api/billing/topup"
           body={{ pack: pack.key }}
-          amountCents={pack.cents}
+          amountCents={packPriceCents(pack, currency)}
+          currency={currency}
+          onCurrency={setCurrency}
           methods={methods}
           defaultEmail={billingEmail}
           onPaid={paid}
@@ -199,7 +210,7 @@ export function BillingApp({
               <p className="flex items-center gap-2 text-ink/90">
                 <CalendarClock className="h-4 w-4 text-primary" aria-hidden />
                 {sub.autoRenew ? `Renews on ${day(sub.currentPeriodEnd)}` : `Ends on ${day(sub.currentPeriodEnd)}`}
-                {sub.priceCents ? ` at ${formatKES(sub.priceCents)}` : ""}
+                {sub.priceCents ? ` at ${formatMoney(sub.priceCents, sub.currency)}` : ""}
                 {sub.nextGrantAt ? `; next ${(sub.creditsPerMonth || plan.creditsPerMonth).toLocaleString("en-KE")} credits on ${day(sub.nextGrantAt)}` : ""}
               </p>
               <p className="flex items-center gap-2 text-muted">
@@ -263,6 +274,8 @@ export function BillingApp({
               pricing={pricing}
               initialCycle={preselect?.cycle ?? sub.cycle ?? "ANNUAL"}
               current={active ? { plan: sub.plan, cycle: sub.cycle } : { plan: "FREE", cycle: null }}
+              currency={currency}
+              onCurrency={methods.usd ? setCurrency : undefined}
               onChoose={(p, c) => setPending({ kind: "plan", plan: p, cycle: c })}
               compact
             />
@@ -289,12 +302,12 @@ export function BillingApp({
                     </span>
                     <span className="text-sm text-muted">credits</span>
                   </span>
-                  <span className="text-lg font-semibold text-ink">{formatKES(p.cents)}</span>
+                  <span className="text-lg font-semibold text-ink">{formatMoney(packPriceCents(p, currency), currency)}</span>
                 </button>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-xs text-muted">Pay-as-you-go rate {formatKES(creditsToCents(pricing, 100))} per 100 credits.</p>
+          <p className="mt-3 text-xs text-muted">Pay-as-you-go rate {currency === "USD" ? `${formatMoney(packPriceCents(pricing.packs[0]!, "USD"), "USD")} for ${pricing.packs[0]!.credits} credits` : `${formatMoney(creditsToCents(pricing, 100))} per 100 credits`}.</p>
         </section>
       ) : null}
 
@@ -322,7 +335,7 @@ export function BillingApp({
                     <td className="px-4 py-3 text-muted">{new Date(p.createdAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</td>
                     <td className="px-4 py-3 text-ink">{p.description}</td>
                     <td className="px-4 py-3 text-muted">{p.method}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-ink">{formatKES(p.amountCents)}</td>
+                    <td className="px-4 py-3 text-right tabular-nums text-ink">{formatMoney(p.amountCents, p.currency)}</td>
                     <td className="px-4 py-3">
                       <span
                         className={cn(

@@ -65,6 +65,8 @@ export interface SubscriptionView {
   cancelled: boolean;
   /** What the next renewal charges and grants: the price the plan was bought at */
   priceCents: number;
+  /** The currency priceCents is in, and the one renewals charge */
+  currency: PayCurrency;
   creditsPerMonth: number;
 }
 
@@ -82,6 +84,7 @@ export function subscriptionView(sub: Subscription | null): SubscriptionView {
       paymentMethod: null,
       cancelled: false,
       priceCents: 0,
+      currency: "KES",
       creditsPerMonth: 0,
     };
   }
@@ -97,6 +100,7 @@ export function subscriptionView(sub: Subscription | null): SubscriptionView {
     paymentMethod: sub.paymentMethod === "PAYSTACK" ? "PAYSTACK" : sub.paymentMethod === "COMP" ? "COMP" : "MPESA",
     cancelled: Boolean(sub.cancelledAt),
     priceCents: sub.priceCents,
+    currency: sub.currency === "USD" ? "USD" : "KES",
     creditsPerMonth: sub.creditsPerMonth,
   };
 }

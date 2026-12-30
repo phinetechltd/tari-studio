@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { formatMoney } from "@/lib/money";
 import { callbackUrl, checkoutProvider, checkoutProviderFor, isCheckoutProviderName, stkProvider, stkProviderFor } from "@/lib/payments";
 import { newReference, type CardAuthorization } from "@/lib/payments/paystack";
+import { hit } from "@/lib/ratelimit";
 
 import { creditPayment, legacyTokensAsCredits } from "./credits";
 import { notify } from "./notify";
@@ -280,13 +281,17 @@ async function applyVerdict(intent: PaymentIntent, input: Verdict): Promise<Paym
   let verdict = input;
   const raw = verdict.raw == null ? null : JSON.stringify(verdict.raw).slice(0, 4000);
 
-  // Paystack must have collected exactly what we asked for, in shillings.
-  if (verdict.status === "SUCCEEDED" && isCheckoutProviderName(intent.provider) && verdict.amountCents !== undefined && !Number.isNaN(verdict.amountCents)) {
-    if (verdict.amountCents !== intent.amountCents || (verdict.currency && verdict.currency !== intent.currency)) {
+  // Paystack must have collected exactly what we asked for, in the currency we asked for.
+  // A live verdict without an amount or a currency is refused too; only the simulator may leave them out.
+  if (verdict.status === "SUCCEEDED" && isCheckoutProviderName(intent.provider)) {
+    const live = intent.provider === "PAYSTACK";
+    const amountOk = verdict.amountCents === undefined ? !live : verdict.amountCents === intent.amountCents;
+    const currencyOk = verdict.currency === undefined ? !live : verdict.currency === intent.currency;
+    if (!amountOk || !currencyOk) {
       verdict = {
         ...verdict,
         status: "FAILED",
-        failureReason: `Paystack reported ${verdict.currency ?? "?"} ${(verdict.amountCents / 100).toFixed(2)}, expected ${formatMoney(intent.amountCents, intent.currency)}. Not applied; contact support.`,
+        failureReason: `Paystack reported ${verdict.currency ?? "?"} ${((verdict.amountCents ?? NaN) / 100).toFixed(2)}, expected ${formatMoney(intent.amountCents, intent.currency)}. Not applied; contact support.`,
       };
     }
   }
@@ -404,6 +409,45 @@ export async function refreshIfDue(
 export async function intentByReference(reference: string): Promise<PaymentIntent | null> {
   if (!/^[A-Za-z0-9._=-]{6,100}$/.test(reference)) return null;
   return db.paymentIntent.findFirst({ where: { providerRef: reference, provider: { in: ["PAYSTACK", "PAYSTACK_SIMULATOR"] } } });
+}
+
+/** Paystack events about money going back, or being questioned, after a payment. */
+const REVERSAL_EVENTS: Record<string, { title: string; body: string }> = {
+  "charge.dispute.create": { title: "Payment disputed", body: "The customer's bank has questioned this payment. Answer it in the Paystack dashboard before the deadline there, or the money is returned." },
+  "charge.dispute.remind": { title: "Dispute still open", body: "Paystack is still waiting for an answer to this dispute. Reply in the Paystack dashboard." },
+  "charge.dispute.resolve": { title: "Dispute closed", body: "Paystack has closed this dispute. If the money went back, review the plan or credits it paid for." },
+  "refund.processed": { title: "Refund sent", body: "Paystack has returned money for this payment. Review the plan or credits it paid for." },
+  "refund.failed": { title: "Refund failed", body: "Paystack could not return the money. Check the refund in the Paystack dashboard." },
+};
+
+export const isReversalEvent = (event: unknown): event is string => typeof event === "string" && event in REVERSAL_EVENTS;
+
+/**
+ * Records a refund or dispute and tells the platform admins, once per event and
+ * day (Paystack repeats deliveries, and sends dispute reminders every few hours).
+ * It changes no plan or credits by itself: a person decides that.
+ */
+export async function recordReversal(event: string, reference: string): Promise<boolean> {
+  const text = REVERSAL_EVENTS[event];
+  const intent = text ? await intentByReference(reference) : null;
+  if (!text || !intent) return false;
+  const first = await hit(`paystack:${event}:${intent.id}`, { limit: 1, windowSec: 86_400 });
+  if (!first.allowed) return false;
+  await audit({
+    organizationId: intent.organizationId,
+    action: "PAYMENT_REVERSAL",
+    entity: "PaymentIntent",
+    entityId: intent.id,
+    changes: { event, amount: formatMoney(intent.amountCents, intent.currency) },
+  });
+  const org = await db.organization.findUnique({ where: { id: intent.organizationId }, select: { name: true } });
+  await notify({
+    event: "platform.payment_reversal",
+    title: `${text.title}: ${org?.name ?? "an organisation"}, ${formatMoney(intent.amountCents, intent.currency)}`,
+    body: text.body,
+    href: `/platform/payments/${intent.id}`,
+  });
+  return true;
 }
 
 /** Verifies Paystack checkouts nobody came back from (closed tab, lost webhook). Run by the worker. */

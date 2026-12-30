@@ -6,7 +6,7 @@ import { Hint } from "@/components/hints/hint";
 import { Pagination } from "@/components/pagination";
 import { Notice, PageHeader } from "@/components/ui";
 import { db } from "@/lib/db";
-import { formatKES } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import { pageRequest } from "@/lib/pagination";
 import { isBillingCycle, isPaidPlan, PLAN_META } from "@/lib/pricing";
 import { can } from "@/lib/rbac";
@@ -52,7 +52,7 @@ export default async function BillingPage({
       const what = describe({ ...settled });
       returned =
         settled.status === "SUCCEEDED"
-          ? { status: "success", title: `Paid: ${what}`, detail: `${formatKES(settled.amountCents)} received. Thank you.` }
+          ? { status: "success", title: `Paid: ${what}`, detail: `${formatMoney(settled.amountCents, settled.currency)} received. Thank you.` }
           : settled.status === "FAILED"
             ? { status: "danger", title: "The payment did not go through", detail: settled.failureReason }
             : { status: "info", title: "Waiting for Paystack to confirm", detail: "This usually takes a few seconds. Refresh the page, or carry on: credits arrive by themselves." };
@@ -77,6 +77,7 @@ export default async function BillingPage({
     purpose: p.purpose,
     description: describe(p),
     amountCents: p.amountCents,
+    currency: p.currency,
     status: p.status,
     method: p.provider.startsWith("PAYSTACK") ? `Paystack${p.channel ? ` (${p.channel.replace("_", " ")})` : ""}` : "M-Pesa",
     receiptRef: p.status === "SUCCEEDED" ? p.receiptRef : null,

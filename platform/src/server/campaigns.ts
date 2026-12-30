@@ -274,7 +274,7 @@ function visitorHash(ip: string | null, ua: string | null): string {
 export async function recordClick(linkId: string, request: Request): Promise<boolean> {
   const ua = request.headers.get("user-agent");
   if (isBotUserAgent(ua)) return false;
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]!.trim() ?? request.headers.get("x-real-ip");
+  const ip = request.headers.get("x-real-ip")?.trim() || request.headers.get("x-forwarded-for")?.split(",")[0]!.trim();
   const visitor = visitorHash(ip ?? null, ua);
   const recent = await db.clickEvent.findFirst({
     where: { linkId, ipAddress: visitor, clickedAt: { gte: new Date(Date.now() - 10 * 60_000) } },

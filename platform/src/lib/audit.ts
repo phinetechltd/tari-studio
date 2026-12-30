@@ -75,6 +75,7 @@ export type AuditAction =
   | "SUBSCRIPTION_EXTEND"
   | "SUBSCRIPTION_END"
   | "PAYMENT_RECHECK"
+  | "PAYMENT_REVERSAL"
   | "MEMBER_UPDATE"
   | "GENERATION_REQUEST"
   | "GENERATION_READY"
@@ -138,9 +139,10 @@ export interface AuditInput {
 
 function clientIp(request?: Request): string | null {
   if (!request) return null;
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]!.trim();
-  return request.headers.get("x-real-ip");
+  // nginx sets X-Real-IP itself; a visitor can type the first X-Forwarded-For entry.
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  return request.headers.get("x-forwarded-for")?.split(",")[0]!.trim() || null;
 }
 
 export async function audit(input: AuditInput): Promise<void> {

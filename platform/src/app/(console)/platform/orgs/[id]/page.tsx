@@ -97,6 +97,7 @@ export default async function OrgDetailPage({ params }: { params: Promise<{ id: 
           credits={billing.balance.credits}
           unmetered={billing.balance.unmetered}
           paidTotalCents={billing.paidTotalCents}
+          paidTotalUsdCents={billing.paidTotalUsdCents}
           plans={PAID_PLAN_KEYS.map((k) => ({ key: k, name: PLAN_META[k].name, creditsPerMonth: pricing.plans[k].creditsPerMonth }))}
         />
 
