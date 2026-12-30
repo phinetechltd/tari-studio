@@ -36,7 +36,8 @@ import { directAssetPrompt } from "./prompt-director";
 import { providerUrlFor } from "./reference-images";
 import { providerUrlsFor, type StoredAttachment } from "./studio-attachments";
 import { labelStoredVideo } from "./ai-label";
-import { saveFromUrl } from "./storage";
+import { checkStoredMedia } from "./media-check";
+import { removeStored, saveFromUrl } from "./storage";
 import { refund, spend, wallet } from "./credits";
 import { getPricing } from "./pricing-store";
 
@@ -196,6 +197,10 @@ export async function requestGeneration(
     : null;
   if (req.parentAssetId && (!parent || (parentMedia && parent.mediaType !== parentMedia) || (!parent.url && !parent.storageKey))) {
     throw new ApiError(422, "VALIDATION_FAILED", `Pick a finished ${(parentMedia ?? "image").toLowerCase()} to build on.`);
+  }
+  // The earlier result must still open: a damaged file is never sent to a model.
+  if (parent?.storageKey && !(await checkStoredMedia(parent.storageKey, parent.mediaType === "IMAGE" ? "IMAGE" : "VIDEO")).ok) {
+    throw new ApiError(422, "VALIDATION_FAILED", `That ${parent.mediaType === "IMAGE" ? "picture" : "video"} can no longer be opened. Pick another one to build on.`);
   }
   const fromParent = Boolean(parent && parentMedia);
   if (mode === "edit" && attachedVideos.length === 0 && !fromParent) throw new ApiError(422, "VALIDATION_FAILED", "Attach the clip to change.");
@@ -359,9 +364,11 @@ function pollDelayMs(n: number): number {
   return [5_000, 5_000, 8_000, 12_000][n] ?? 20_000;
 }
 
-async function schedulePoll(asset: { id: string; organizationId: string }, n: number): Promise<void> {
+async function schedulePoll(asset: { id: string; organizationId: string; metadata?: Prisma.JsonValue | null }, n: number): Promise<void> {
+  // A render started again after a failure polls under fresh keys (a job's key is kept once it has run).
+  const retry = (asset.metadata as { autoRetries?: number } | null)?.autoRetries ?? 0;
   await enqueue("content.poll", { assetId: asset.id, n }, {
-    dedupeKey: `content.poll:${asset.id}:${n}`,
+    dedupeKey: retry ? `content.poll:${asset.id}:r${retry}:${n}` : `content.poll:${asset.id}:${n}`,
     runAt: new Date(Date.now() + pollDelayMs(n)),
     organizationId: asset.organizationId,
     maxAttempts: 3,
@@ -381,6 +388,51 @@ async function keepProviderDetail(assetId: string, detail: string): Promise<void
        SET "metadata" = jsonb_set(COALESCE("metadata", '{}'::jsonb), '{providerError}', to_jsonb(${detail.slice(0, 500)}::text))
      WHERE "id" = ${assetId}
   `.catch((error) => console.error("[generation] provider detail not kept", assetId, error));
+}
+
+/** How many times a render that failed at the provider is started again, on its own, before it is refunded. */
+export const AUTO_RETRIES = 1;
+
+/** The platform a request went to, from its request id. */
+function platformOf(externalRequestId: string | null): "byteplus" | "higgsfield" | null {
+  if (!externalRequestId) return null;
+  if (externalRequestId.startsWith("sim")) return null;
+  return isBytePlusRequest(externalRequestId) ? "byteplus" : "higgsfield";
+}
+
+/**
+ * Starts a render that failed at the provider once more, on the other platform when falling back is on,
+ * before giving up. The credits stay spent until it finally fails. False when it has had its retries.
+ */
+async function retryRender(asset: GeneratedAsset, why: string): Promise<boolean> {
+  const md = (asset.metadata ?? {}) as Prisma.JsonObject & { autoRetries?: number; slotAt?: string };
+  const tries = typeof md.autoRetries === "number" ? md.autoRetries : 0;
+  if (tries >= AUTO_RETRIES) return false;
+  const avoid = platformOf(asset.externalRequestId);
+  const { slotAt: _slot, ...rest } = md;
+  void _slot;
+  const won = await db.generatedAsset.updateMany({
+    where: { id: asset.id, status: "GENERATING", externalRequestId: asset.externalRequestId },
+    data: {
+      externalRequestId: null,
+      providerMilliCredits: null,
+      providerUsdMicros: null,
+      metadata: { ...rest, autoRetries: tries + 1, ...(avoid ? { avoidPlatform: avoid } : {}), lastRetryReason: why.slice(0, 200) } as Prisma.InputJsonObject,
+    },
+  });
+  if (won.count !== 1) return true; // another worker already moved it on
+  console.warn(`[generation] retrying ${asset.id} (${why.slice(0, 200)})${avoid ? `, away from ${avoid}` : ""}`);
+  await enqueue("content.generate", { assetId: asset.id }, {
+    dedupeKey: `content.generate:${asset.id}:retry${tries + 1}`,
+    organizationId: asset.organizationId,
+    maxAttempts: 4,
+  });
+  return true;
+}
+
+/** "picture" or "video", for the person's messages. */
+function serviceOf(mediaType: string): string {
+  return mediaType === "IMAGE" ? "picture service" : "video service";
 }
 
 /** Worker step 1: send the request to the provider. */
@@ -430,7 +482,10 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
     }
 
     // The platforms it may go to: the chosen one, then the other when falling back is on (src/server/higgsfield.ts).
-    const platforms = generationPlatforms();
+    // A retry after a failed render goes to the other platform first, when there is one.
+    const avoid = (asset.metadata as { avoidPlatform?: string } | null)?.avoidPlatform;
+    const listed = generationPlatforms() as string[];
+    const platforms = (avoid && listed.length > 1 ? [...listed.filter((p) => p !== avoid), ...listed.filter((p) => p === avoid)] : listed) as ReturnType<typeof generationPlatforms>;
 
     /** Sends the request to one platform. "submitted" when it took it; "handled" when the asset already failed for a reason no platform can fix. */
     const sendTo = async (provider: GenerationProvider): Promise<"submitted" | "handled"> => {
@@ -531,7 +586,7 @@ export async function submitGeneration(assetId: string, finalAttempt: boolean): 
     const retryable = e instanceof GenerationProviderError ? e.retryable : true;
     if (!retryable || finalAttempt) {
       console.error("[generation] could not submit", asset.id, e);
-      await failGeneration(asset.id, e instanceof GenerationProviderError && e.outOfCredits ? "The video service is out of capacity right now. Your credits were returned; please try again later." : "The video service could not take this request. Your credits were returned; please try again in a few minutes.");
+      await failGeneration(asset.id, e instanceof GenerationProviderError && e.outOfCredits ? `The ${serviceOf(asset.mediaType)} is out of capacity right now. Your credits were returned; please try again later.` : `The ${serviceOf(asset.mediaType)} could not take this request. Your credits were returned; please try again in a few minutes.`);
       return;
     }
     throw e; // the queue retries with backoff
@@ -557,7 +612,8 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
   } catch (e) {
     if (e instanceof GenerationProviderError && !e.retryable) {
       console.error("[generation] status check refused", asset.id, e);
-      await failGeneration(asset.id, "The video service stopped this generation. Your credits were returned; please try again.");
+      if (await retryRender(asset, `status check refused: ${(e as Error).message}`)) return;
+      await failGeneration(asset.id, `The ${serviceOf(asset.mediaType)} stopped this generation. Your credits were returned; please try again.`);
       return;
     }
     await schedulePoll(asset, n + 1);
@@ -577,11 +633,13 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
     const detail = (state.raw as { detail?: string; error?: string } | null)?.detail ?? (state.raw as { error?: string } | null)?.error;
     if (detail) await keepProviderDetail(asset.id, String(detail));
     console.warn(`[generation] provider ${state.status} ${asset.id} (${asset.model}): ${JSON.stringify(state.raw ?? null).slice(0, 400)}`);
+    if (state.status === "failed" && (await retryRender(asset, `provider failed: ${detail ?? "no detail"}`))) return;
     await failGeneration(asset.id, "The model could not finish this one. Your credits were returned; try again, or reword the request.");
     return;
   }
 
   if (!state.url) {
+    if (await retryRender(asset, "finished without a file")) return;
     await failGeneration(asset.id, "The generation finished without a file. Your credits were returned.");
     return;
   }
@@ -600,7 +658,22 @@ export async function pollGeneration(assetId: string, n: number): Promise<void> 
       return;
     }
     console.error("[generation] finished file not downloaded", asset.id, e);
+    if (await retryRender(asset, "finished file not downloaded")) return;
     await failGeneration(asset.id, "The result was made but could not be saved. Your credits were returned; please try again.");
+    return;
+  }
+
+  // A file that does not open is never shown or used: fetch it again, then render again, then refund.
+  const check = await checkStoredMedia(saved.key, asset.mediaType === "IMAGE" ? "IMAGE" : "VIDEO");
+  if (!check.ok) {
+    console.warn(`[generation] saved file unusable ${asset.id}: ${check.reason}`);
+    await removeStored(saved.key).catch(() => undefined);
+    if (n < 6) {
+      await schedulePoll(asset, n + 1);
+      return;
+    }
+    if (await retryRender(asset, `saved file unusable: ${check.reason}`)) return;
+    await failGeneration(asset.id, `The ${asset.mediaType === "IMAGE" ? "picture" : "video"} came back damaged and could not be opened. Your credits were returned; please try again.`);
     return;
   }
 
