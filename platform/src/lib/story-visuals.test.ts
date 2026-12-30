@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { sceneSchema } from "./narrative";
-import { BOOK_PICTURE_WORDS, characterPortraitPrompt, fitReferences, referencedCharacters, sceneCast, scenePicturePrompt, THEME_REFERENCE_WORDS, themePicturePrompt, type ScenePictureBook } from "./story-visuals";
+import { BOOK_PICTURE_WORDS, characterPortraitPrompt, fitReferences, referencedCharacters, sceneCast, scenePicturePrompt, THEME_REFERENCE_WORDS, themePicturePrompt, withStyle, type ScenePictureBook } from "./story-visuals";
 
 const book: ScenePictureBook = {
   title: "The Last Matatu",
@@ -44,14 +44,14 @@ describe("a picture for a story scene", () => {
     assert.doesNotMatch(p, /Baraka/, "only who is in the scene");
     assert.match(p, /Setting: Nairobi CBD, a rainy evening\. Matatu culture, neon, music\./);
     assert.match(p, /Mood: Hope against the odds; a story about keeping a promise\./);
-    assert.match(p, /Style: Warm neon, handheld, shallow focus, Drama film, Contemporary Kenya, photorealistic, natural skin tones, bright warm light, rich colour\./);
+    assert.match(p, /Style: Warm neon, handheld, shallow focus, Drama film, Contemporary Kenya, photorealistic cinematic film still, film-grade colour grading with warm rich tones, soft volumetric light, natural skin tones, detailed textures, shallow depth of field\./);
     assert.match(p, /Light: Neon pinks and greens\. Framing: Low wide shot, slow push in\./);
     assert.match(p, /No captions/);
   });
 
   it("leaves out what the story does not have and stays under the prompt limit", () => {
     const bare = scenePicturePrompt({ ...book, theme: "", setting: { place: "", time: "", world: "" }, blueprint: { look: "", music: "", notes: "" } }, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1);
-    assert.equal(bare, 'A single cinematic still from scene 1 of "The Last Matatu": A door opens. Style: photorealistic, natural skin tones, bright warm light, rich colour. No captions, subtitles or added text; the first frame of the scene\'s video.');
+    assert.equal(bare, 'A single cinematic still from scene 1 of "The Last Matatu": A door opens. Style: photorealistic cinematic film still, film-grade colour grading with warm rich tones, soft volumetric light, natural skin tones, detailed textures, shallow depth of field. No captions, subtitles or added text; the first frame of the scene\'s video.');
     const long = scenePicturePrompt({ ...book, setting: { place: "p".repeat(300), time: "t".repeat(200), world: "w".repeat(600) } }, sceneSchema.parse({ ...scene, visual: "v".repeat(800), action: "a".repeat(800) }), 2);
     assert.ok(long.length <= 1900);
   });
@@ -59,7 +59,7 @@ describe("a picture for a story scene", () => {
   it("draws comic panels when the story is a comic, with no lettering in the picture", () => {
     const p = scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1, { pictureStyle: "comic" });
     assert.ok(p.startsWith("A single comic-book panel illustration from scene 1"));
-    assert.match(p, /hand-inked graphic-novel art/);
+    assert.match(p, /modern graphic-novel illustration, clean confident black ink outlines/);
     assert.match(p, /No speech bubbles, captions, panel borders or lettering/);
   });
 
@@ -69,10 +69,10 @@ describe("a picture for a story scene", () => {
     assert.match(film, /Black African person from Nairobi CBD, with natural African features and hair, whatever shade of skin/);
     assert.match(film, /Never full length/);
     assert.match(film, /Not an ad: no words anywhere/);
-    assert.match(film, /Style: photorealistic, natural skin tones, bright warm light, rich colour, Warm neon, handheld, shallow focus\./);
+    assert.match(film, /Style: photorealistic cinematic film still, film-grade colour grading with warm rich tones, soft volumetric light, natural skin tones, detailed textures, shallow depth of field, Warm neon, handheld, shallow focus\./);
     // Only the first clause of the story's look reaches a portrait: the rest is about scenes.
     const long = characterPortraitPrompt({ ...book, blueprint: { look: "Warm natural light; vertical framing for mobile; everyday spaces", music: "", notes: "" } }, { name: "A", role: "", look: "" });
-    assert.match(long, /rich colour, Warm natural light\./);
+    assert.match(long, /shallow depth of field, Warm natural light\./);
     assert.doesNotMatch(long, /vertical framing/);
     const comic = characterPortraitPrompt(book, { name: "Amina", role: "", look: "" }, { pictureStyle: "comic" });
     assert.match(comic, /^A close head-and-shoulders comic-book portrait, framed from mid-chest up, of Amina, a character in/);
@@ -124,4 +124,24 @@ describe("a picture for a story scene", () => {
     assert.deepEqual(fitReferences({ key: "same" }, faces, { key: "same" }, 3), { refs: [{ key: "same" }, faces[0], faces[1]], book: true, faces: 2, theme: false });
     assert.deepEqual(fitReferences(own, faces, theme, 0), { refs: [], book: false, faces: 0, theme: false }, "a model drawing from words takes none");
   });
+
+  it("says which attached pictures show the style, and takes only their style", () => {
+    const comic = themePicturePrompt(book, { pictureStyle: "comic", styleReferences: 2 });
+    assert.match(comic, /Match exactly the drawing style \(line work, shading, colour palette, faces\) of the style references: the last 2 attached pictures are style references\. Take only their style, never their people/);
+    const portrait = characterPortraitPrompt(book, { name: "Amina", role: "", look: "" }, { styleReferences: 1 });
+    assert.match(portrait, /photographic look \(lighting, colour grading, lens, texture\).*the last attached picture is a style reference/);
+    assert.doesNotMatch(themePicturePrompt(book), /style reference/);
+    assert.doesNotMatch(scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1, { theme: true }), /style reference/, "scenes follow the theme picture");
+  });
+
+  it("sends the faces first and always keeps one style picture", () => {
+    const faces = ["f1", "f2", "f3"];
+    const style = ["s1", "s2"];
+    assert.deepEqual(withStyle(faces, style, 3), { refs: ["f1", "f2", "s1"], faces: 2, style: 1 });
+    assert.deepEqual(withStyle(faces, style, 10), { refs: ["f1", "f2", "f3", "s1", "s2"], faces: 3, style: 2 });
+    assert.deepEqual(withStyle([], style, 1), { refs: ["s1"], faces: 0, style: 1 });
+    assert.deepEqual(withStyle(faces, [], 2), { refs: ["f1", "f2"], faces: 2, style: 0 });
+    assert.deepEqual(withStyle(faces, style, 0), { refs: [], faces: 0, style: 0 }, "a model drawing from words takes none");
+  });
 });
+

@@ -25,6 +25,8 @@ export interface ScenePictureOptions {
   theme?: boolean;
   /** The scene's own picture from the storybook goes as the first reference: it is redrawn, not invented */
   bookPicture?: boolean;
+  /** How many style reference pictures go last (the theme picture and portraits; scenes follow the theme) */
+  styleReferences?: number;
 }
 
 /** What the model is told about the scene's own picture from the storybook, sent as the first reference. */
@@ -37,6 +39,18 @@ export const BOOK_PICTURE_WORDS =
  * (unless it is that same picture), and the cast's faces between. With room for one, the book
  * picture wins, then the theme. `faces` is how many of the faces were kept, in order.
  */
+/**
+ * The pictures a theme picture or portrait sends when the model takes `room` of them: the cast's
+ * faces first, then the style pictures last, always at least one of them when there are any, so
+ * the look holds. `faces` and `style` are how many of each were kept.
+ */
+export function withStyle<T>(faces: readonly T[], style: readonly T[], room: number): { refs: T[]; faces: number; style: number } {
+  const left = Math.max(0, Math.floor(room));
+  const styleCount = Math.min(style.length, Math.max(style.length && left ? 1 : 0, left - faces.length));
+  const faceCount = Math.min(faces.length, left - styleCount);
+  return { refs: [...faces.slice(0, faceCount), ...style.slice(0, styleCount)], faces: faceCount, style: styleCount };
+}
+
 export function fitReferences<T extends { key: string }>(book: T | null, faces: readonly T[], theme: T | null, room: number): { refs: T[]; book: boolean; faces: number; theme: boolean } {
   const themeRef = theme && (!book || theme.key !== book.key) ? theme : null;
   let left = Math.max(0, Math.floor(room));
@@ -57,13 +71,15 @@ export const PICTURE_STYLE_WORDS: Record<PictureStyle, { label: string; what: st
   film: {
     label: "Film stills",
     what: "A single cinematic still",
-    look: "photorealistic, natural skin tones, bright warm light, rich colour",
+    // The realistic edition of "The Curse of the Forgotten City": its stills are the style pictures.
+    look: "photorealistic cinematic film still, film-grade colour grading with warm rich tones, soft volumetric light, natural skin tones, detailed textures, shallow depth of field",
     noText: "No captions, subtitles or added text; the first frame of the scene's video.",
   },
   comic: {
     label: "Comic panels",
     what: "A single comic-book panel illustration",
-    look: "hand-inked graphic-novel art, bold clean outlines, expressive faces, vibrant flat colour with soft shading",
+    // The comic edition of "The Curse of the Forgotten City": its panels are the style pictures.
+    look: "modern graphic-novel illustration, clean confident black ink outlines, cel shading with soft gradients, warm saturated colour, expressive friendly faces with large clear eyes, detailed lived-in backgrounds",
     noText: "No speech bubbles, captions, panel borders or lettering: the words are added on the page.",
   },
 };
@@ -149,6 +165,7 @@ export function themePicturePrompt(book: ScenePictureBook, opts: Omit<ScenePictu
     book.theme ? `It is a story about ${sentence(book.theme)}.` : "",
     "Wide, eye-level framing: everyone seen at full length, faces clear and clothes easy to read, the place around them.",
     style ? `Style: ${style}.` : "",
+    styleLine(opts.styleReferences ?? 0, opts.pictureStyle),
     "Light: bright, warm and clear, rich colour.",
     words.noText,
   ];
@@ -166,7 +183,7 @@ export function themePicturePrompt(book: ScenePictureBook, opts: Omit<ScenePictu
  * shoulders, facing the viewer, in the story's picture style, so every scene can be drawn from it
  * and the comic edition's cast page shows it.
  */
-export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle"> = {}): string {
+export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting" | "blueprint">, ch: Pick<StoryCharacter, "name" | "role" | "look">, opts: Pick<ScenePictureOptions, "culture" | "pictureStyle" | "styleReferences"> = {}): string {
   const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
   const kind = opts.pictureStyle === "comic" ? "comic-book" : "photorealistic";
   const place = [book.setting.place, opts.culture].map(sentence).filter(Boolean).join(", ");
@@ -180,6 +197,7 @@ export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting
     "Facing the viewer, a warm open expression, the whole face sharp and clearly visible. Never full length.",
     place ? `Background: a soft, out-of-focus, bright hint of ${place}.` : "",
     `Style: ${[words.look, look].filter(Boolean).join(", ")}.`,
+    styleLine(opts.styleReferences ?? 0, opts.pictureStyle),
     "Not an ad: no words anywhere, no lettering, captions, signs, labels, logos, watermarks or printed text on clothes.",
   ]
     .filter(Boolean)
@@ -190,3 +208,14 @@ export function characterPortraitPrompt(book: Pick<StoryBook, "title" | "setting
 /** A place in Africa, by name: the cast is drawn as people of that place. */
 const AFRICAN_PLACE =
   /\b(africa|african|kenya|nairobi|mombasa|kisumu|nakuru|eldoret|turkana|rift valley|maasai|tanzania|dar es salaam|zanzibar|arusha|uganda|kampala|rwanda|kigali|burundi|ethiopia|addis|somalia|south sudan|nigeria|lagos|abuja|ghana|accra|senegal|dakar|cameroon|congo|kinshasa|zambia|lusaka|zimbabwe|harare|malawi|mozambique|botswana|namibia|south africa|johannesburg|cape town|durban|egypt|cairo|morocco|ivory coast|c[oô]te d.ivoire|sahel|swahili)\b/i;
+
+/**
+ * With style pictures attached (the last ones), the model draws in their style: how they are
+ * rendered, their colour and light, never their people, places or story.
+ */
+function styleLine(count: number, style: PictureStyle | undefined): string {
+  if (count <= 0) return "";
+  const which = count === 1 ? "the last attached picture is a style reference" : `the last ${count} attached pictures are style references`;
+  const kind = style === "comic" ? "drawing style (line work, shading, colour palette, faces)" : "photographic look (lighting, colour grading, lens, texture)";
+  return `Match exactly the ${kind} of the style references: ${which}. Take only their style, never their people, places, objects or text.`;
+}

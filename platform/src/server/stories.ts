@@ -31,8 +31,8 @@ import {
 } from "@/lib/narrative";
 import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
-import { byKey, GENRES, type PictureStyle } from "@/lib/narrative";
-import { characterPortraitPrompt, fitReferences, referencedCharacters, scenePicturePrompt, themePicturePrompt } from "@/lib/story-visuals";
+import { byKey, GENRES, type PictureStyle, type StoryControls } from "@/lib/narrative";
+import { characterPortraitPrompt, fitReferences, referencedCharacters, scenePicturePrompt, themePicturePrompt, withStyle } from "@/lib/story-visuals";
 import { applyScreenplay, needsScreenplay, parseScreenplay, screenplayInput, screenplaySystem } from "@/lib/screenplay";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
@@ -43,8 +43,8 @@ import { paged, type Paged, type PageRequest } from "@/lib/pagination";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
-import { aiPictures } from "./ai-pictures";
 import { characterSchema, createCharacter } from "./characters";
+import { styleReferences } from "./story-style-refs";
 import { assetView, creditsFor, requestGeneration } from "./generation";
 import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
@@ -259,7 +259,8 @@ async function storyView(s: Story): Promise<StoryView> {
   const pictureCredits = await picturePlan(s, castPictures || theme.ready ? one : [])
     .then((p) => p.credits)
     .catch(() => pricing.imageCredits);
-  const themeCredits = await picturePlan(s, castPictures ? one : [])
+  // The theme picture is drawn from the cast's faces and the style's pictures.
+  const themeCredits = await picturePlan(s, castPictures || (await styleReferences(storyControlsSchema.parse(s.controls ?? {}).pictureStyle)).length ? one : [])
     .then((p) => p.credits)
     .catch(() => pricing.imageCredits);
   const themeView = theme.latest ? { ...assetView(theme.latest as Parameters<typeof assetView>[0]), source: theme.source! } : null;
@@ -782,18 +783,19 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
   const todo = cast.filter((c) => c.characterId && !c.picture && !c.drawing);
   if (todo.length === 0) return { story: await storyView(saved), started: 0, note: cast.every((c) => c.picture) ? "Every character already has a portrait." : null };
   const controls = storyControlsSchema.parse(story.controls ?? {});
+  const style = await styleReferences(controls.pictureStyle);
+  const w = await wallet(story.organizationId);
+  const each = (await picturePlan(story, style)).credits;
+  if (!w.unmetered && w.credits < each * todo.length) {
+    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} portrait${todo.length === 1 ? "" : "s"} needs ${each * todo.length} credits; you have ${w.credits}. Top up to continue.`, { needed: each * todo.length, balance: w.credits });
+  }
   let started = 0;
   let note: string | null = null;
   for (const c of todo) {
     const ch = book.characters[c.index]!;
     try {
-      await aiPictures(
-        principal,
-        "character",
-        c.characterId!,
-        { prompt: characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle }), count: 1, aspectRatio: "3:4", useCurrent: false, confirm: true },
-        request,
-      );
+      await drawPortrait(principal, story, c.characterId!, ch, controls, style);
+      await auditAs(principal, "AI_GENERATE", "Character", c.characterId!, { portrait: true, story: story.id, pictureStyle: controls.pictureStyle }, request);
       started++;
     } catch (e) {
       note = batchStop(e, started, todo.length - started, started === 1 ? "portrait" : "portraits");
@@ -802,6 +804,32 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
     }
   }
   return { story: await getStory(principal, storyId), started, note };
+}
+
+/**
+ * One character's portrait, drawn from the style's reference pictures so it matches the story's
+ * look; kept with the character when it is done (src/server/picture-attach.ts).
+ */
+async function drawPortrait(principal: Principal, story: Story, characterId: string, ch: StoryCharacter, controls: StoryControls, style: StoredAttachment[]) {
+  const book = story.book as unknown as BookMeta;
+  const plan = await picturePlan(story, style);
+  const fit = withStyle([], style, plan.room);
+  const prompt = characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle, styleReferences: fit.style });
+  await requestGeneration({
+    organizationId: story.organizationId,
+    userId: principal.userId,
+    mode: plan.mode,
+    prompt,
+    userPrompt: `Portrait of ${ch.name} for "${book.title}"`.slice(0, 2000),
+    aspectRatio: "3:4",
+    brandId: story.brandId,
+    modelKey: plan.modelKey,
+    choices: { language: story.language as StudioChoices["language"] },
+    context: { characterIds: [characterId], brandId: story.brandId },
+    attachments: fit.refs,
+    purpose: "character",
+    attachTo: { kind: "character", id: characterId },
+  });
 }
 
 /** Film stills or comic panels: how this story's scenes and portraits are drawn from now on. */
@@ -987,8 +1015,12 @@ const facesOf = (cast: Awaited<ReturnType<typeof castWithPictures>>): StoredAtta
 async function drawTheme(story: Story, userId: string, thenScenes: string[]) {
   const book = story.book as unknown as BookMeta;
   const cast = await castWithPictures(story, null);
-  const plan = await picturePlan(story, facesOf(cast));
   const controls = storyControlsSchema.parse(story.controls ?? {});
+  // The cast's faces, then the style's pictures, so the key art (and every scene drawn from it) has the look.
+  const faces = facesOf(cast);
+  const style = await styleReferences(controls.pictureStyle);
+  const plan = await picturePlan(story, [...faces, ...style]);
+  const fit = withStyle(faces, style, plan.room);
   await requestGeneration({
     organizationId: story.organizationId,
     userId,
@@ -996,8 +1028,9 @@ async function drawTheme(story: Story, userId: string, thenScenes: string[]) {
     prompt: themePicturePrompt(book, {
       genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
       culture: controls.culture,
-      referenced: cast.slice(0, plan.refs.length).map((c) => c.name),
+      referenced: cast.slice(0, fit.faces).map((c) => c.name),
       pictureStyle: controls.pictureStyle,
+      styleReferences: fit.style,
     }),
     userPrompt: `Theme picture: ${book.title}`.slice(0, 2000),
     aspectRatio: formatOf(story.format).aspectRatio,
@@ -1006,7 +1039,7 @@ async function drawTheme(story: Story, userId: string, thenScenes: string[]) {
     // The words are built from the whole storybook (cast, outfits, theme, style): sent as they are, never rewritten.
     choices: { language: story.language as StudioChoices["language"], exact: true },
     context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
-    attachments: plan.refs,
+    attachments: fit.refs,
     attachTo: { kind: "story", id: story.id, storyId: story.id, thenScenes: thenScenes.slice(0, 60) },
   });
   return plan.credits;
