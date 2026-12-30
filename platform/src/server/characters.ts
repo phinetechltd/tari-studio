@@ -7,6 +7,8 @@ import { z } from "zod";
 import { ApiError } from "@/lib/api";
 import { auditAs } from "@/lib/audit";
 import { db } from "@/lib/db";
+import type { ListQuery } from "@/lib/list-query";
+import { orderFor } from "@/lib/list-specs";
 import { paged, type PageRequest, type Paged } from "@/lib/pagination";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
@@ -93,13 +95,17 @@ export async function listCharacters(organizationId: string, opts: { brandId?: s
 }
 
 /** One page of a team's characters, active or archived (the Characters screen). */
-export async function listCharactersPage(organizationId: string, archived: boolean, req: PageRequest): Promise<Paged<CharacterView>> {
-  const where = { organizationId, archivedAt: archived ? { not: null } : null };
-  const [rows, total] = await Promise.all([
-    db.character.findMany({ where, orderBy: { updatedAt: "desc" }, skip: req.skip, take: req.take, include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, brand: { select: { name: true } } } }),
+/** One page of characters, with the Characters list's search and sort (src/lib/list-specs.ts CHARACTER_LIST). */
+export async function listCharactersPage(organizationId: string, query: ListQuery, req: PageRequest): Promise<Paged<CharacterView> & { all: number }> {
+  const base = { organizationId, archivedAt: query.filters.archived === "1" ? { not: null } : null };
+  const where = query.q ? { ...base, OR: [{ name: { contains: query.q, mode: "insensitive" as const } }, { description: { contains: query.q, mode: "insensitive" as const } }] } : base;
+  const orderBy = orderFor(query.sort, { updated: { updatedAt: "desc" }, name: { name: "asc" }, newest: { createdAt: "desc" } }, { updatedAt: "desc" });
+  const [rows, total, all] = await Promise.all([
+    db.character.findMany({ where, orderBy, skip: req.skip, take: req.take, include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }, brand: { select: { name: true } } } }),
     db.character.count({ where }),
+    db.character.count({ where: base }),
   ]);
-  return paged(rows.map(view), total, req);
+  return { ...paged(rows.map(view), total, req), all };
 }
 
 export async function getCharacter(principal: Principal, id: string): Promise<CharacterView> {

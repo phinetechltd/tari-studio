@@ -3,11 +3,16 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { ListControls, NothingMatches } from "@/components/list-controls";
+import { Pagination } from "@/components/pagination";
 import { ImportStorybook } from "@/components/stories/import-storybook";
 import { Badge, EmptyState, PageHeader, timeAgo } from "@/components/ui";
 import { byKey, formatOf, GENRES } from "@/lib/narrative";
+import { isNarrowed, listParams, readListQuery } from "@/lib/list-query";
+import { STORY_LIST } from "@/lib/list-specs";
+import { pageRequest } from "@/lib/pagination";
 import { requirePermission } from "@/lib/session";
-import { listStories, type StoryStatus } from "@/server/stories";
+import { listStoriesPage, type StoryStatus } from "@/server/stories";
 
 export const metadata: Metadata = { title: "Stories" };
 export const dynamic = "force-dynamic";
@@ -21,10 +26,14 @@ const STATUS: Record<StoryStatus, { label: string; tone: "info" | "warning" | "s
   FAILED: { label: "Needs a retry", tone: "danger" },
 };
 
-/** Story Studio: every story the team is developing, newest first. */
-export default async function StoriesPage() {
+/** Story Studio: every story the team is developing, recently changed first; sortable, searchable and paged. */
+export default async function StoriesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { organizationId } = await requirePermission("ai:generate");
-  const stories = await listStories(organizationId);
+  const query = readListQuery(STORY_LIST, await searchParams);
+  const listing = await listStoriesPage(organizationId, query, pageRequest(query.page, 24));
+  const stories = listing.items;
+  const archived = query.filters.show === "archived";
+  const nothingYet = listing.all === 0 && !archived;
 
   return (
     <>
@@ -47,7 +56,9 @@ export default async function StoriesPage() {
         credits shown before anything is spent.
       </Hint>
 
-      {stories.length === 0 ? (
+      {!nothingYet ? <ListControls spec={STORY_LIST} query={query} basePath="/app/stories" shown={listing.total} total={listing.all} /> : null}
+
+      {nothingYet ? (
         <EmptyState
           icon={<BookOpenText className="h-6 w-6" />}
           title="Tell your first story"
@@ -59,6 +70,12 @@ export default async function StoriesPage() {
         >
           A comedy skit, a short film, an ad with a twist or an episode of a series. Writing stories uses your plan&apos;s AI writing allowance; credits are spent only when you make a scene into video.
         </EmptyState>
+      ) : stories.length === 0 ? (
+        isNarrowed(query) ? (
+          <NothingMatches basePath="/app/stories" noun="stories" />
+        ) : (
+          <EmptyState title="Nothing archived">Stories you archive appear here. Archiving hides a story; nothing is deleted.</EmptyState>
+        )
       ) : (
         <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {stories.map((s) => (
@@ -86,6 +103,7 @@ export default async function StoriesPage() {
           ))}
         </ul>
       )}
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/stories" params={listParams(STORY_LIST, query)} noun={["story", "stories"]} />
     </>
   );
 }

@@ -78,15 +78,19 @@ export async function createCampaign(
   return campaign;
 }
 
-type CampaignFilters = { brandId?: string; status?: string };
+type CampaignFilters = { brandId?: string; status?: string; q?: string; sort?: string };
 
 function campaignWhere(principal: Principal, filters: CampaignFilters) {
   return {
     ...scope(principal),
     ...(filters.brandId ? { brandId: filters.brandId } : {}),
     ...(filters.status ? { status: filters.status } : { status: { not: "ARCHIVED" } }),
+    ...(filters.q ? { OR: [{ name: { contains: filters.q, mode: "insensitive" as const } }, { description: { contains: filters.q, mode: "insensitive" as const } }, { campaignNumber: { contains: filters.q, mode: "insensitive" as const } }] } : {}),
   };
 }
+
+/** The Campaigns list's sorts (src/lib/list-specs.ts CAMPAIGN_LIST); anything else is newest first. */
+const CAMPAIGN_ORDER = { newest: { createdAt: "desc" }, oldest: { createdAt: "asc" }, name: { name: "asc" }, starts: { startDate: "asc" } } as const;
 
 const CAMPAIGN_LIST_INCLUDE = {
   brand: { select: { name: true } },
@@ -95,14 +99,18 @@ const CAMPAIGN_LIST_INCLUDE = {
 } as const;
 
 export async function listCampaigns(principal: Principal, filters: CampaignFilters = {}, page?: { skip: number; take: number }) {
-  const campaigns = await db.campaign.findMany({ where: campaignWhere(principal, filters), orderBy: { createdAt: "desc" }, include: CAMPAIGN_LIST_INCLUDE, ...(page ? { skip: page.skip, take: page.take } : {}) });
+  const campaigns = await db.campaign.findMany({ where: campaignWhere(principal, filters), orderBy: [CAMPAIGN_ORDER[(filters.sort ?? "newest") as keyof typeof CAMPAIGN_ORDER] ?? CAMPAIGN_ORDER.newest, { id: "desc" }], include: CAMPAIGN_LIST_INCLUDE, ...(page ? { skip: page.skip, take: page.take } : {}) });
   return campaigns.map(({ links, ...c }) => ({ ...c, clicks: links.reduce((sum, l) => sum + l.clickCount, 0) }));
 }
 
 /** One page of campaigns for the Campaigns screen. */
 export async function listCampaignsPage(principal: Principal, filters: CampaignFilters, req: PageRequest) {
-  const [items, total] = await Promise.all([listCampaigns(principal, filters, req), db.campaign.count({ where: campaignWhere(principal, filters) })]);
-  return paged(items, total, req);
+  const [items, total, all] = await Promise.all([
+    listCampaigns(principal, filters, req),
+    db.campaign.count({ where: campaignWhere(principal, filters) }),
+    db.campaign.count({ where: campaignWhere(principal, { brandId: filters.brandId }) }),
+  ]);
+  return { ...paged(items, total, req), all };
 }
 
 async function ownedCampaign(principal: Principal, id: string) {
