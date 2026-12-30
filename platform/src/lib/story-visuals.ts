@@ -21,9 +21,50 @@ export interface ScenePictureOptions {
   referenced?: readonly string[];
   /** Film stills (the default) or comic-book panels */
   pictureStyle?: PictureStyle;
-  /** How many style reference pictures go with it (after any character pictures) */
+  /** The story's theme picture goes as the last reference: the scene is drawn to match its look */
+  theme?: boolean;
+  /** The scene's own picture from the storybook goes as the first reference: it is redrawn, not invented */
+  bookPicture?: boolean;
+  /** How many style reference pictures go last (the theme picture and portraits; scenes follow the theme) */
   styleReferences?: number;
 }
+
+/** What the model is told about the scene's own picture from the storybook, sent as the first reference. */
+export const BOOK_PICTURE_WORDS =
+  "The first reference picture is this scene as the storybook draws it: keep its people with their faces, hair and clothes, the place and the art style, and redraw it as one clean full-frame picture with no page text, borders or speech bubbles.";
+
+/**
+ * Which reference pictures a scene picture sends, in order, when the model takes `room` of them:
+ * the scene's own book picture first (the closest match there is), the story's theme picture last
+ * (unless it is that same picture), and the cast's faces between. With room for one, the book
+ * picture wins, then the theme. `faces` is how many of the faces were kept, in order.
+ */
+/**
+ * The pictures a theme picture or portrait sends when the model takes `room` of them: the cast's
+ * faces first, then the style pictures last, always at least one of them when there are any, so
+ * the look holds. `faces` and `style` are how many of each were kept.
+ */
+export function withStyle<T>(faces: readonly T[], style: readonly T[], room: number): { refs: T[]; faces: number; style: number } {
+  const left = Math.max(0, Math.floor(room));
+  const styleCount = Math.min(style.length, Math.max(style.length && left ? 1 : 0, left - faces.length));
+  const faceCount = Math.min(faces.length, left - styleCount);
+  return { refs: [...faces.slice(0, faceCount), ...style.slice(0, styleCount)], faces: faceCount, style: styleCount };
+}
+
+export function fitReferences<T extends { key: string }>(book: T | null, faces: readonly T[], theme: T | null, room: number): { refs: T[]; book: boolean; faces: number; theme: boolean } {
+  const themeRef = theme && (!book || theme.key !== book.key) ? theme : null;
+  let left = Math.max(0, Math.floor(room));
+  const first = book && left > 0 ? book : null;
+  if (first) left--;
+  const last = themeRef && left > 0 ? themeRef : null;
+  if (last) left--;
+  const kept = faces.slice(0, left);
+  return { refs: [...(first ? [first] : []), ...kept, ...(last ? [last] : [])], book: Boolean(first), faces: kept.length, theme: Boolean(last) };
+}
+
+/** What the model is told about the story's theme picture, sent as the last reference. */
+export const THEME_REFERENCE_WORDS =
+  "The last reference picture is the story's theme picture: draw this scene in exactly its art style, colour palette, light and finish, with everyone's faces, hair and clothes as they are there. Compose this scene's own moment; do not copy that picture.";
 
 /** How a picture in each style is described to the model: what it is, and what it must not have. */
 export const PICTURE_STYLE_WORDS: Record<PictureStyle, { label: string; what: string; look: string; noText: string }> = {
@@ -62,9 +103,14 @@ export function referencedCharacters<T extends { name: string }>(library: readon
 export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, position: number, opts: ScenePictureOptions = {}): string {
   const cast = sceneCast(book, scene);
   const refs = new Set((opts.referenced ?? []).map((n) => n.trim().toLowerCase()));
+  const worn = new Map((scene.wardrobe ?? []).map((w) => [w.name.trim().toLowerCase(), w.outfit]));
+  const outfitOf = (c: (typeof cast)[number]) => worn.get(c.name.trim().toLowerCase()) || c.outfit || "";
   const who = cast.length
     ? `Characters: ${cast
-        .map((c) => `${c.name}${c.look ? ` (${sentence(c.look)})` : ""}${refs.has(c.name.trim().toLowerCase()) ? ", looking exactly as in their reference picture" : ""}`)
+        .map(
+          (c) =>
+            `${c.name}${c.look ? ` (${sentence(c.look)})` : ""}${outfitOf(c) ? `, wearing ${sentence(outfitOf(c))}` : ""}${refs.has(c.name.trim().toLowerCase()) ? (outfitOf(c) ? ", with the face and hair of their reference picture" : ", looking exactly as in their reference picture") : ""}`,
+        )
         .join("; ")}.`
     : "";
   const place = [book.setting.place, book.setting.time].map(sentence).filter(Boolean).join(", ");
@@ -74,6 +120,9 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
   const style = [book.blueprint.look, opts.genre && `${opts.genre} ${opts.pictureStyle === "comic" ? "story" : "film"}`, opts.culture, words.look].map(sentence).filter(Boolean).join(", ");
   const parts = [
     `${words.what} from scene ${position} of "${sentence(book.title)}"${scene.beat ? ` (${sentence(scene.beat)})` : ""}: ${sentence(scene.visual)}.`,
+    // Early, so they are never cut for length: without them the references are read as scenes to copy.
+    opts.bookPicture ? BOOK_PICTURE_WORDS : "",
+    opts.theme ? THEME_REFERENCE_WORDS : "",
     scene.action ? `In this moment: ${sentence(scene.action)}.` : "",
     who,
     setting,
@@ -81,7 +130,43 @@ export function scenePicturePrompt(book: ScenePictureBook, scene: StoryScene, po
     style ? `Style: ${style}.` : "",
     scene.lighting ? `Light: ${sentence(scene.lighting)}.` : "",
     scene.camera ? `Framing: ${sentence(scene.camera)}.` : "",
+    words.noText,
+  ];
+  let out = "";
+  for (const p of parts.filter(Boolean)) {
+    const next = out ? `${out} ${p}` : p;
+    if (next.length > 1900) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * The story's theme picture: the opening still (or cover panel) that sets the whole story's look.
+ * Every scene picture is then drawn from it (THEME_REFERENCE_WORDS), so the scenes share one art
+ * style, palette and light, and everyone wears the same clothes throughout.
+ */
+export function themePicturePrompt(book: ScenePictureBook, opts: Omit<ScenePictureOptions, "theme"> = {}): string {
+  const words = PICTURE_STYLE_WORDS[opts.pictureStyle ?? "film"];
+  const refs = new Set((opts.referenced ?? []).map((n) => n.trim().toLowerCase()));
+  const cast = book.characters.slice(0, 6);
+  const who = cast.length
+    ? `Everyone together: ${cast
+        .map((c) => `${c.name}${c.look ? ` (${sentence(c.look)})` : ""}${c.outfit ? `, wearing ${sentence(c.outfit)}` : ""}${refs.has(c.name.trim().toLowerCase()) ? ", with the face and hair of their reference picture" : ""}`)
+        .join("; ")}.`
+    : "";
+  const place = [book.setting.place, book.setting.time].map(sentence).filter(Boolean).join(", ");
+  const setting = place || book.setting.world ? `In ${[place, sentence(book.setting.world).slice(0, 200)].filter(Boolean).join(". ")}.` : "";
+  const style = [book.blueprint.look, opts.genre && `${opts.genre} ${opts.pictureStyle === "comic" ? "story" : "film"}`, opts.culture, words.look].map(sentence).filter(Boolean).join(", ");
+  const parts = [
+    `${words.what} that is the key art of "${sentence(book.title)}" and sets the look of every scene after it.`,
+    who,
+    setting,
+    book.theme ? `It is a story about ${sentence(book.theme)}.` : "",
+    "Wide, eye-level framing: everyone seen at full length, faces clear and clothes easy to read, the place around them.",
+    style ? `Style: ${style}.` : "",
     styleLine(opts.styleReferences ?? 0, opts.pictureStyle),
+    "Light: bright, warm and clear, rich colour.",
     words.noText,
   ];
   let out = "";

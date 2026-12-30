@@ -388,7 +388,7 @@ export async function confirmPhoneVerification(userId: string, code: string, req
 export const teamSchema = z.object({ name: z.string().trim().min(2, "Name your team").max(80) });
 
 /** Turns on every shipped module for a new team, in dependency order. */
-async function enableShippedModules(organizationId: string, byUserId: string) {
+export async function enableShippedModules(organizationId: string, byUserId: string) {
   const pending = MODULE_KEYS.filter((k) => !MODULE_CATALOG[k].comingSoon);
   const done = new Set<ModuleKey>();
   for (let pass = 0; pass < pending.length && done.size < pending.length; pass++) {

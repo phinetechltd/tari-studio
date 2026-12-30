@@ -4,6 +4,7 @@ import { handler, parseBody } from "@/lib/api";
 import { env } from "@/lib/env";
 import { PLAN_KEYS } from "@/lib/limits";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { enableShippedModules } from "@/server/accounts";
 import { sendEmail } from "@/server/email";
 import { createInvite } from "@/server/invites";
 import { createOrganization } from "@/server/organizations";
@@ -19,6 +20,8 @@ export const POST = handler({ permission: "platform:manage", allowPlatform: true
   const input = await parseBody(request, body);
 
   const org = await createOrganization({ name: input.name, plan: input.plan, createdById: principal.userId });
+  // As a team someone starts themselves: every shipped module on, so the Studio and the rest are there.
+  await enableShippedModules(org.id, principal.userId);
   const invite = await createInvite({
     organizationId: org.id,
     email: input.ownerEmail,

@@ -290,6 +290,16 @@ describe("generation and the Studio", () => {
     });
     await submitGeneration(img.id, false);
     await pollGeneration(img.id, 0);
+    // The first failure at the provider starts the render again on its own; the credits stay spent.
+    const retried = await db.generatedAsset.findUniqueOrThrow({ where: { id: img.id } });
+    assert.equal(retried.status, "GENERATING");
+    assert.equal(retried.externalRequestId, null);
+    assert.equal((retried.metadata as { autoRetries?: number }).autoRetries, 1);
+    assert.equal(await db.job.count({ where: { dedupeKey: `content.generate:${img.id}:retry1` } }), 1);
+    assert.equal(await credits(orgId), 0);
+    // It fails again: now it is refunded.
+    await submitGeneration(img.id, false);
+    await pollGeneration(img.id, 0);
     const failed = await db.generatedAsset.findUniqueOrThrow({ where: { id: img.id } });
     assert.equal(failed.status, "FAILED");
     assert.equal(await credits(orgId), 2);

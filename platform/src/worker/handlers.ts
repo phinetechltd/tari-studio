@@ -1,6 +1,7 @@
 import "server-only";
 import { runAssemble } from "@/server/film";
-import { runDevelop, runDirections } from "@/server/stories";
+import { runAfterTheme, runDevelop, runDirections, runScreenplay } from "@/server/stories";
+import { runCastFaces, runStorybookImport } from "@/server/storybook-import";
 
 import type { JobRow } from "@/server/jobs";
 import { pruneFinished } from "@/server/jobs";
@@ -112,6 +113,38 @@ export const handlers: Record<string, JobHandler> = {
     const id = (job.payload as { storyId?: unknown } | null)?.storyId;
     if (typeof id !== "string") throw new Error(`story.develop job ${job.id} has no storyId`);
     await runDevelop(id, job.attempts >= job.maxAttempts);
+  },
+
+  /** Story Studio: reads an uploaded storybook PDF into a story (src/server/storybook-import.ts). */
+  "story.import": async (job) => {
+    const p = (job.payload ?? {}) as { storyId?: unknown; characters?: unknown; fileName?: unknown; waits?: unknown };
+    if (typeof p.storyId !== "string") throw new Error(`story.import job ${job.id} has no storyId`);
+    await runStorybookImport(
+      p.storyId,
+      { characters: p.characters !== false, fileName: typeof p.fileName === "string" ? p.fileName : undefined, waits: typeof p.waits === "number" ? p.waits : 0 },
+      job.attempts >= job.maxAttempts,
+    );
+  },
+
+  /** Story Studio: after a book is read, its cast's faces are cut from its own pictures (src/server/storybook-import.ts). */
+  "story.cast-faces": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.cast-faces job ${job.id} has no storyId`);
+    await runCastFaces(id);
+  },
+
+  /** Story Studio: the screenplay pass, each scene's conversation and wardrobe (src/server/stories.ts). */
+  "story.screenplay": async (job) => {
+    const id = (job.payload as { storyId?: unknown } | null)?.storyId;
+    if (typeof id !== "string") throw new Error(`story.screenplay job ${job.id} has no storyId`);
+    await runScreenplay(id);
+  },
+
+  /** Story Studio: a theme picture finished; the scenes waiting for it are drawn from it (src/server/stories.ts). */
+  "story.after-theme": async (job) => {
+    const p = job.payload as { assetId?: unknown; sceneIds?: unknown } | null;
+    if (typeof p?.assetId !== "string") throw new Error(`story.after-theme job ${job.id} has no assetId`);
+    await runAfterTheme(p.assetId, Array.isArray(p.sceneIds) ? p.sceneIds.filter((x): x is string => typeof x === "string") : undefined);
   },
 
   /** Story Studio: joins the scene clips into one film with captions (src/server/film.ts). */

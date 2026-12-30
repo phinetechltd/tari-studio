@@ -25,7 +25,8 @@ export const GET = handler({ permission: "ai:generate" }, async ({ principal, se
     organizationId,
     archivedAt: null,
     ...(f.mediaType ? { mediaType: f.mediaType } : {}),
-    ...(f.status ? { status: f.status } : {}),
+    // Failed ones only when asked for: the library shows what can be used.
+    ...(f.status ? { status: f.status } : { status: { not: "FAILED" } }),
     ...(f.threadId ? { threadId: f.threadId } : {}),
     ...(f.q ? { prompt: { contains: f.q, mode: "insensitive" as const } } : {}),
   };

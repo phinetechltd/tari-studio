@@ -1,4 +1,5 @@
 import "server-only";
+import crypto from "node:crypto";
 
 import { Prisma, type GeneratedAsset, type StudioMessage } from "@prisma/client";
 
@@ -15,6 +16,7 @@ import { BUILD_ON, buildOnPrompt, type BuildOnAction } from "@/lib/build-on";
 import { pickSessionRefs, refsWanted, type RefKind } from "@/lib/session-refs";
 import type { StudioRequest } from "@/lib/studio-request";
 
+import { checkStoredMedia } from "./media-check";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
 import { feedbackFor, type FeedbackView } from "./brand-memory";
 import { assetView, creditsFor, requestGeneration, type AssetView } from "./generation";
@@ -121,6 +123,8 @@ async function sessionReferences(organizationId: string, thread: { id: string; c
     let row = source === "attachment" ? own.find((r) => r.id === id)! : rows.find((r) => r.storageKey.startsWith(copyStem(id)));
     if (!row && source === "asset") {
       const asset = assets.find((a) => a.id === id)!;
+      // An earlier result whose file does not open is never sent to a model.
+      if (!(await checkStoredMedia(asset.storageKey!, asset.mediaType === "IMAGE" ? "IMAGE" : "VIDEO")).ok) continue;
       const saved = await copyStored(asset.storageKey!, copyStem(asset.id));
       row = await db.studioAttachment.create({
         data: {
@@ -1114,6 +1118,42 @@ export async function startQuoteFrom(organizationId: string, messageId: string, 
   }
   meta.using = await describeContext(organizationId, meta);
   meta = onModel(meta, await quoteModel({ ...meta, modelKey: null }));
+  const updated = await db.studioMessage.update({ where: { id: m.id }, data: { meta: meta as unknown as Prisma.InputJsonValue, body: await quoteSummary(await getPricing(), meta) } });
+  return messageView(updated, new Map());
+}
+
+/**
+ * Gives an unclaimed quote reference pictures that are already stored (a story's cast pictures and
+ * theme picture): each is copied in as one of the project's files (once) and the quote runs as a
+ * reference video, so the people and look come from the pictures. Left as it was when no switched-on
+ * model works from pictures. Nothing is charged.
+ */
+export async function referenceQuote(organizationId: string, messageId: string, files: ReadonlyArray<{ storageKey: string; mimeType: string; name: string }>): Promise<MessageView> {
+  const m = await db.studioMessage.findFirst({ where: { id: messageId, organizationId, kind: "QUOTE", assetId: null } });
+  if (!m?.meta) throw new ApiError(409, "CONFLICT", "This quote has already been generated or does not exist.");
+  const old = m.meta as unknown as QuoteMeta;
+  if (!files.length || old.mode !== "video") return messageView(m, new Map());
+  const thread = await db.studioThread.findUniqueOrThrow({ where: { id: m.threadId }, select: { id: true, createdById: true } });
+  const existing = await db.studioAttachment.findMany({ where: { organizationId, threadId: thread.id, kind: "IMAGE" }, take: 200 });
+  const attachments: QuoteAttachment[] = [...(old.attachments ?? [])];
+  for (const f of files) {
+    // The stem names the stored file it came from, so the same picture is copied in once.
+    const stem = `studio/${organizationId}/${thread.id}/ref-${crypto.createHash("sha1").update(f.storageKey).digest("hex").slice(0, 16)}`;
+    let row = existing.find((r) => r.storageKey.startsWith(stem));
+    if (!row) {
+      const saved = await copyStored(f.storageKey, stem);
+      row = await db.studioAttachment.create({
+        data: { organizationId, threadId: thread.id, createdById: thread.createdById, kind: "IMAGE", name: f.name.slice(0, 120), storageKey: saved.key, mimeType: saved.mimeType, bytes: saved.bytes },
+      });
+    }
+    if (!attachments.some((a) => a.id === row!.id)) attachments.push({ id: row.id, kind: "IMAGE", name: row.name, durationSeconds: null, fromProject: true });
+  }
+  const routed = await routeFor("reference", attachments, old.prompt);
+  if (routed.mode !== "reference") return messageView(m, new Map());
+  let meta: QuoteMeta = { ...old, mode: "reference", attachments, startImage: null, routeNote: "The cast's pictures and the story's theme picture keep the faces, clothes and look the same as the scene pictures." };
+  meta.using = await describeContext(organizationId, meta);
+  meta = onModel(meta, await quoteModel({ ...meta, modelKey: null }));
+  meta.fitNote = fitNoteFor(meta, (await modelsForMode(meta.mode)).find((x) => x.key === meta.modelKey) ?? null);
   const updated = await db.studioMessage.update({ where: { id: m.id }, data: { meta: meta as unknown as Prisma.InputJsonValue, body: await quoteSummary(await getPricing(), meta) } });
   return messageView(updated, new Map());
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { sceneSchema } from "./narrative";
-import { characterPortraitPrompt, referencedCharacters, sceneCast, scenePicturePrompt, type ScenePictureBook } from "./story-visuals";
+import { BOOK_PICTURE_WORDS, characterPortraitPrompt, fitReferences, referencedCharacters, sceneCast, scenePicturePrompt, THEME_REFERENCE_WORDS, themePicturePrompt, withStyle, type ScenePictureBook } from "./story-visuals";
 
 const book: ScenePictureBook = {
   title: "The Last Matatu",
@@ -82,12 +82,66 @@ describe("a picture for a story scene", () => {
     assert.doesNotMatch(away, /African/);
   });
 
+  it("draws the theme picture: the whole cast in their clothes, in the place, setting the story's look", () => {
+    const dressed = { ...book, characters: book.characters.map((c, i) => (i === 0 ? { ...c, outfit: "yellow raincoat over a kitenge dress" } : c)) };
+    const p = themePicturePrompt(dressed, { culture: "Contemporary Kenya", referenced: ["Otieno"] });
+    assert.match(p, /key art of "The Last Matatu" and sets the look of every scene/);
+    assert.match(p, /Wanjiru \(late 20s, braids, yellow raincoat\), wearing yellow raincoat over a kitenge dress/);
+    assert.match(p, /Otieno \(teen, red cap\), with the face and hair of their reference picture/);
+    assert.match(p, /Baraka/);
+    assert.match(p, /Nairobi CBD/);
+    assert.match(p, /full length/);
+    assert.ok(p.length <= 1900);
+  });
+
+  it("tells a scene picture to match the theme picture, and keeps that line however long the scene is", () => {
+    const long = sceneSchema.parse({ ...scene, visual: "a wide street ".repeat(55), action: "she turns ".repeat(40), camera: "slow push ".repeat(20), lighting: "neon ".repeat(40) });
+    const p = scenePicturePrompt(book, long, 3, { theme: true });
+    assert.ok(p.includes(THEME_REFERENCE_WORDS), "the theme line survives the length limit");
+    assert.doesNotMatch(scenePicturePrompt(book, scene, 3), /theme picture/);
+  });
+
+  it("redraws a scene from its own book picture first, and keeps that line however long the scene is", () => {
+    const long = sceneSchema.parse({ ...scene, visual: "a wide street ".repeat(55), action: "she turns ".repeat(40), camera: "slow push ".repeat(20), lighting: "neon ".repeat(40) });
+    const p = scenePicturePrompt(book, long, 3, { bookPicture: true, theme: true });
+    assert.ok(p.includes(BOOK_PICTURE_WORDS) && p.includes(THEME_REFERENCE_WORDS), "both reference lines survive the length limit");
+    assert.ok(p.indexOf(BOOK_PICTURE_WORDS) < p.indexOf(THEME_REFERENCE_WORDS));
+    assert.doesNotMatch(scenePicturePrompt(book, scene, 3, { theme: true }), /as the storybook draws it/);
+  });
+
+  it("orders references as book picture, faces, theme, and fits them to what the model takes", () => {
+    const own = { key: "own" };
+    const theme = { key: "theme" };
+    const faces = [{ key: "f1" }, { key: "f2" }, { key: "f3" }];
+    const keys = (r: { refs: Array<{ key: string }> }) => r.refs.map((x) => x.key);
+    assert.deepEqual(keys(fitReferences(own, faces, theme, 3)), ["own", "f1", "theme"]);
+    assert.deepEqual(fitReferences(own, faces, theme, 3), { refs: [own, faces[0], theme], book: true, faces: 1, theme: true });
+    assert.deepEqual(keys(fitReferences(own, faces, theme, 10)), ["own", "f1", "f2", "f3", "theme"]);
+    assert.deepEqual(keys(fitReferences(own, faces, theme, 1)), ["own"], "with room for one, the book picture wins");
+    assert.deepEqual(keys(fitReferences(null, faces, theme, 1)), ["theme"], "then the theme");
+    assert.deepEqual(keys(fitReferences(null, faces, null, 2)), ["f1", "f2"]);
+    // The theme of a book is its first picture: for that scene it is sent once, as the book picture.
+    assert.deepEqual(fitReferences({ key: "same" }, faces, { key: "same" }, 3), { refs: [{ key: "same" }, faces[0], faces[1]], book: true, faces: 2, theme: false });
+    assert.deepEqual(fitReferences(own, faces, theme, 0), { refs: [], book: false, faces: 0, theme: false }, "a model drawing from words takes none");
+  });
+
   it("says which attached pictures show the style, and takes only their style", () => {
-    const comic = scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1, { pictureStyle: "comic", styleReferences: 2 });
+    const comic = themePicturePrompt(book, { pictureStyle: "comic", styleReferences: 2 });
     assert.match(comic, /Match exactly the drawing style \(line work, shading, colour palette, faces\) of the style references: the last 2 attached pictures are style references\. Take only their style, never their people/);
     const portrait = characterPortraitPrompt(book, { name: "Amina", role: "", look: "" }, { styleReferences: 1 });
     assert.match(portrait, /photographic look \(lighting, colour grading, lens, texture\).*the last attached picture is a style reference/);
-    assert.doesNotMatch(scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1), /style reference/);
+    assert.doesNotMatch(themePicturePrompt(book), /style reference/);
+    assert.doesNotMatch(scenePicturePrompt(book, sceneSchema.parse({ title: "x", visual: "A door opens" }), 1, { theme: true }), /style reference/, "scenes follow the theme picture");
+  });
+
+  it("sends the faces first and always keeps one style picture", () => {
+    const faces = ["f1", "f2", "f3"];
+    const style = ["s1", "s2"];
+    assert.deepEqual(withStyle(faces, style, 3), { refs: ["f1", "f2", "s1"], faces: 2, style: 1 });
+    assert.deepEqual(withStyle(faces, style, 10), { refs: ["f1", "f2", "f3", "s1", "s2"], faces: 3, style: 2 });
+    assert.deepEqual(withStyle([], style, 1), { refs: ["s1"], faces: 0, style: 1 });
+    assert.deepEqual(withStyle(faces, [], 2), { refs: ["f1", "f2"], faces: 2, style: 0 });
+    assert.deepEqual(withStyle(faces, style, 0), { refs: [], faces: 0, style: 0 }, "a model drawing from words takes none");
   });
 });
 

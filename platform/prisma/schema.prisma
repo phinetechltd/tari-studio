@@ -2355,6 +2355,8 @@ model Story {
   threadId       String?
   /// The assembled film: { status: ASSEMBLING|READY|FAILED, assetId, captionsKey, vttKey, seconds, burnCaptions, error, builtAt }
   film           Json?
+  /// The storybook PDF it was imported from (src/server/storybook-import.ts), when it was
+  sourceKey      String?
   archivedAt     DateTime?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt

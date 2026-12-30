@@ -40,6 +40,10 @@ export function MediaLibrary({ initial, initialTotal }: { initial: AssetView[]; 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  // Files the browser could not open: their cards leave the grid rather than show a broken picture.
+  const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
+  const markBroken = (id: string) => setBroken((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  const shown = items.filter((a) => a.status !== "FAILED" && !broken.has(a.id));
 
   const load = useCallback(async (f: Filter, query: string, p: number) => {
     setLoading(true);
@@ -115,7 +119,7 @@ export function MediaLibrary({ initial, initialTotal }: { initial: AssetView[]; 
 
       {error && <p className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">{error}</p>}
 
-      {items.length === 0 ? (
+      {shown.length === 0 ? (
         <div className="rounded-card border border-dashed border-line px-6 py-12 text-center">
           <p className="font-medium text-ink">Nothing here yet</p>
           <p className="mt-1 text-sm text-muted">
@@ -124,23 +128,19 @@ export function MediaLibrary({ initial, initialTotal }: { initial: AssetView[]; 
         </div>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((a) => (
+          {shown.map((a) => (
             <li key={a.id} className="card overflow-hidden">
               <Link href={`/content/assets/${a.id}`} className="block bg-neutral-950">
                 {a.status === "READY" && a.fileUrl ? (
                   a.mediaType === "VIDEO" ? (
-                    <video src={a.fileUrl} muted playsInline preload="metadata" className="aspect-video w-full object-cover" />
+                    <video src={a.fileUrl} muted playsInline preload="metadata" className="aspect-video w-full object-cover" onError={() => markBroken(a.id)} />
                   ) : (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={a.fileUrl} alt={a.prompt} loading="lazy" className="aspect-video w-full object-cover" />
+                    <img src={a.fileUrl} alt={a.prompt} loading="lazy" className="aspect-video w-full object-cover" onError={() => markBroken(a.id)} />
                   )
                 ) : (
                   <div className="flex aspect-video items-center justify-center text-sm text-ink/60">
-                    {a.status === "GENERATING" ? (
-                      <span className="inline-flex items-center gap-2"><LoaderIcon className="h-4 w-4 animate-spin" /> Generating…</span>
-                    ) : (
-                      "Failed"
-                    )}
+                    <span className="inline-flex items-center gap-2"><LoaderIcon className="h-4 w-4 animate-spin" /> Generating…</span>
                   </div>
                 )}
               </Link>

@@ -32,10 +32,14 @@ import {
 import { editOf, type SceneEdit } from "@/lib/film";
 import { FAMILIES, type GenerationMode } from "@/lib/generation-models";
 import { byKey, GENRES, type PictureStyle, type StoryControls } from "@/lib/narrative";
-import { characterPortraitPrompt, referencedCharacters, scenePicturePrompt } from "@/lib/story-visuals";
+import { characterPortraitPrompt, fitReferences, referencedCharacters, scenePicturePrompt, themePicturePrompt, withStyle } from "@/lib/story-visuals";
+import { applyScreenplay, needsScreenplay, parseScreenplay, screenplayInput, screenplaySystem } from "@/lib/screenplay";
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
+import type { ListQuery } from "@/lib/list-query";
+import { orderFor, STORY_STAGES } from "@/lib/list-specs";
+import { paged, type Paged, type PageRequest } from "@/lib/pagination";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
@@ -46,7 +50,7 @@ import { enqueue } from "./jobs";
 import { getPricing } from "./pricing-store";
 import { promptFacts } from "./prompt-context";
 import { wallet } from "./credits";
-import { createThread, generateFromQuote, quoteFromScript, startQuoteFrom, type ScriptMeta } from "./studio";
+import { createThread, generateFromQuote, quoteFromScript, referenceQuote, startQuoteFrom, type ScriptMeta } from "./studio";
 import type { StoredAttachment } from "./studio-attachments";
 
 /**
@@ -64,11 +68,16 @@ import type { StoredAttachment } from "./studio-attachments";
  * leaves the story FAILED with a reason the person can act on, never stuck.
  */
 
-export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "READY" | "FAILED";
+/** IMPORTING: a storybook PDF is being read into the story (src/server/storybook-import.ts). */
+export type StoryStatus = "DIRECTIONS" | "CHOOSING" | "DEVELOPING" | "IMPORTING" | "READY" | "FAILED";
 
 const DIRECTIONS_TIMEOUT_MS = 120_000;
 const DEVELOP_TIMEOUT_MS = 240_000;
 const REWRITE_TIMEOUT_MS = 45_000;
+/** The screenplay pass writes every scene's lines in one go; it fits the worker's five minutes. */
+/** NVIDIA's model for long story writing: it reads a whole book and answers in under a minute. */
+export const STORY_TEXT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+const SCREENPLAY_TIMEOUT_MS = 240_000;
 
 type BookMeta = Omit<StoryBook, "scenes">;
 
@@ -137,6 +146,14 @@ export interface StoryView {
   idea: string;
   status: StoryStatus;
   error: string | null;
+  /** Read in from a storybook PDF rather than written here */
+  imported: boolean;
+  /** The screenplay pass (src/lib/screenplay.ts): being written, or the last one could not finish */
+  screenplay: { state: "writing" | "failed" | null; needed: boolean };
+  /** The picture every scene is drawn to match: made for the story, or the read-in book's first picture */
+  theme: { id: string; status: string; fileUrl: string | null; error: string | null; source: "made" | "book" } | null;
+  /** What drawing the theme picture costs */
+  themeCredits: number;
   genres: string[];
   structure: string;
   techniques: string[];
@@ -235,9 +252,18 @@ async function storyView(s: Story): Promise<StoryView> {
   }
   // A cast with library pictures is drawn from them (a model that works from pictures, priced as such).
   const castPictures = s.characterIds.length ? await db.characterImage.count({ where: { characterId: { in: s.characterIds }, character: { organizationId: s.organizationId } } }) : 0;
-  const pictureCredits = await picturePlan(s, castPictures ? [{ key: "", mimeType: "image/png", kind: "IMAGE" }] : [], [{ key: "", mimeType: "image/jpeg", kind: "IMAGE" }])
+  const order = new Map(rows.map((r) => [r.id, r.position]));
+  const theme = themeFrom(pictureRows, (id) => order.get(id) ?? 1e9);
+  const one: StoredAttachment[] = [{ key: "", mimeType: "image/png", kind: "IMAGE" }];
+  // A scene is drawn from the theme picture and the cast's pictures: priced as a picture from references.
+  const pictureCredits = await picturePlan(s, castPictures || theme.ready ? one : [])
     .then((p) => p.credits)
     .catch(() => pricing.imageCredits);
+  // The theme picture is drawn from the cast's faces and the style's pictures.
+  const themeCredits = await picturePlan(s, castPictures || (await styleReferences(storyControlsSchema.parse(s.controls ?? {}).pictureStyle)).length ? one : [])
+    .then((p) => p.credits)
+    .catch(() => pricing.imageCredits);
+  const themeView = theme.latest ? { ...assetView(theme.latest as Parameters<typeof assetView>[0]), source: theme.source! } : null;
   const quoteCost = new Map<string, { credits: number | null; model: string | null; seconds: number | null }>();
   for (const q of quotes) {
     const m = q.meta as { mode?: string; seconds?: number | null; modelKey?: string | null } | null;
@@ -301,6 +327,10 @@ async function storyView(s: Story): Promise<StoryView> {
     idea: s.idea,
     status: s.status as StoryStatus,
     error: s.error,
+    imported: Boolean(s.sourceKey),
+    screenplay: { state: await screenplayState(s.id), needed: needsScreenplay(scenes) },
+    theme: themeView ? { id: themeView.id, status: themeView.status, fileUrl: themeView.fileUrl, error: themeView.error, source: themeView.source } : null,
+    themeCredits,
     genres: s.genres,
     structure: s.structure,
     techniques: s.techniques,
@@ -343,6 +373,56 @@ export async function listStories(organizationId: string, opts: { q?: string; ta
     scenes: r._count.scenes,
     updatedAt: r.updatedAt.toISOString(),
   }));
+}
+
+/**
+ * One page of the team's stories, with the sort, search and stage filter of the Stories list
+ * (src/lib/list-specs.ts STORY_LIST). The query comes from readListQuery, so only allowed values arrive.
+ */
+export async function listStoriesPage(organizationId: string, query: ListQuery, req: PageRequest): Promise<Paged<ReturnType<typeof storyRow>> & { all: number }> {
+  const archived = query.filters.show === "archived";
+  const stage = query.filters.stage as keyof typeof STORY_STAGES | undefined;
+  const base: Prisma.StoryWhereInput = { organizationId, archivedAt: archived ? { not: null } : null };
+  const where: Prisma.StoryWhereInput = {
+    ...base,
+    ...(stage && STORY_STAGES[stage] ? { status: { in: [...STORY_STAGES[stage]] } } : {}),
+    ...(query.q ? { OR: [{ title: { contains: query.q, mode: "insensitive" } }, { idea: { contains: query.q, mode: "insensitive" } }] } : {}),
+  };
+  const orderBy = orderFor(query.sort, { updated: { updatedAt: "desc" }, newest: { createdAt: "desc" }, oldest: { createdAt: "asc" }, title: { title: "asc" } }, { updatedAt: "desc" });
+  const [rows, total, all] = await Promise.all([
+    db.story.findMany({ where, orderBy, skip: req.skip, take: req.take, select: STORY_ROW }),
+    db.story.count({ where }),
+    db.story.count({ where: base }),
+  ]);
+  return { ...paged(rows.map(storyRow), total, req), all };
+}
+
+const STORY_ROW = {
+  id: true,
+  title: true,
+  idea: true,
+  status: true,
+  format: true,
+  genres: true,
+  structure: true,
+  updatedAt: true,
+  brand: { select: { id: true, name: true } },
+  _count: { select: { scenes: true } },
+} satisfies Prisma.StorySelect;
+
+function storyRow(r: Prisma.StoryGetPayload<{ select: typeof STORY_ROW }>) {
+  return {
+    id: r.id,
+    title: r.title,
+    idea: r.idea,
+    status: r.status as StoryStatus,
+    format: r.format,
+    genres: r.genres,
+    structure: r.structure,
+    brand: r.brand,
+    scenes: r._count.scenes,
+    updatedAt: r.updatedAt.toISOString(),
+  };
 }
 
 // ── creating and choosing ───────────────────────────────────────────────
@@ -439,11 +519,87 @@ export async function archiveStory(principal: Principal, id: string, request?: R
   await auditAs(principal, "ARCHIVE", "Story", s.id, {}, request);
 }
 
+/** Brings an archived story back to the Stories list. */
+export async function restoreStory(principal: Principal, id: string, request?: Request): Promise<void> {
+  const s = await db.story.findFirst({ where: { id, organizationId: orgIdOf(principal), archivedAt: { not: null } }, select: { id: true } });
+  if (!s) throw new ApiError(404, "NOT_FOUND", "No archived story with that id.");
+  await db.story.update({ where: { id: s.id }, data: { archivedAt: null } });
+  await auditAs(principal, "UPDATE", "Story", s.id, { restored: true }, request);
+}
+
+/** Files a story under one of the team's brands (null takes it off any brand). */
+export async function setStoryBrand(principal: Principal, id: string, brandId: string | null, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, id);
+  if (brandId) {
+    const b = await db.brand.findFirst({ where: { id: brandId, organizationId: s.organizationId, status: "ACTIVE" }, select: { id: true } });
+    if (!b) throw new ApiError(422, "VALIDATION_FAILED", "That brand is not one of this team's brands.");
+  }
+  const updated = await db.story.update({ where: { id: s.id }, data: { brandId } });
+  await auditAs(principal, "UPDATE", "Story", s.id, { brandId }, request);
+  return storyView(updated);
+}
+
 export async function renameStory(principal: Principal, id: string, title: string): Promise<StoryView> {
   const s = await owned(principal, id);
   const t = title.trim().slice(0, 120);
   if (t.length < 2) throw new ApiError(422, "VALIDATION_FAILED", "Give the story a title.");
   return storyView(await db.story.update({ where: { id: s.id }, data: { title: t } }));
+}
+
+// ── the screenplay ──────────────────────────────────────────────────────
+
+/** Whether a screenplay pass is queued or running for the story, or the last one gave up. */
+async function screenplayState(storyId: string): Promise<"writing" | "failed" | null> {
+  const rows = await db.$queryRaw<Array<{ status: string }>>`select status from "Job" where type = 'story.screenplay' and payload->>'storyId' = ${storyId} order by "createdAt" desc limit 1`;
+  const st = rows[0]?.status;
+  return st === "QUEUED" || st === "RUNNING" ? "writing" : st === "DEAD" ? "failed" : null;
+}
+
+/** Queues the screenplay pass: every scene's conversation, voice-over, length, transition and wardrobe. */
+export async function queueScreenplay(storyId: string, organizationId: string): Promise<void> {
+  if ((await screenplayState(storyId)) === "writing") return;
+  await enqueue("story.screenplay", { storyId }, { organizationId, dedupeKey: `story.screenplay:${storyId}:${Date.now()}`, maxAttempts: 2 });
+}
+
+/** "Write the conversations" on a story. Uses the AI writing allowance; no credits. */
+export async function startScreenplay(principal: Principal, storyId: string, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, storyId);
+  if (s.status !== "READY") throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  await assertAiAllowance(s.organizationId);
+  await queueScreenplay(s.id, s.organizationId);
+  await auditAs(principal, "AI_GENERATE", "Story", s.id, { screenplay: true }, request);
+  return storyView(s);
+}
+
+/** The worker's step: writes the screenplay and saves it into the story's scenes and cast. */
+export async function runScreenplay(storyId: string): Promise<void> {
+  const s = await db.story.findUnique({ where: { id: storyId } });
+  if (!s || s.status !== "READY" || s.archivedAt) return;
+  const book = s.book as unknown as BookMeta | null;
+  const rows = await db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" } });
+  if (!book || rows.length === 0) return;
+  const scenes = rows.map(sceneOf);
+  const controls = storyControlsSchema.parse(s.controls ?? {});
+  const r = await generateForOrganization(s.organizationId, screenplayInput(book, scenes, { culture: controls.culture }), {
+    feature: "story_screenplay",
+    system: screenplaySystem(s.language),
+    maxTokens: 12000,
+    thinking: false,
+    modelFor: { nvidia: STORY_TEXT_MODEL },
+    providerTimeoutMs: SCREENPLAY_TIMEOUT_MS,
+    brandId: s.brandId,
+  });
+  const answer = parseScreenplay(r.text);
+  if (!answer) {
+    console.warn(`[stories] unusable screenplay for ${s.id} from ${r.model}: ${r.text.replace(/\s+/g, " ").slice(0, 300)}`);
+    throw new Error("UNUSABLE_ANSWER");
+  }
+  const next = applyScreenplay(book.characters, scenes, answer);
+  // The story may have been read again meanwhile: write only onto the same scenes.
+  const now = await db.storyScene.findMany({ where: { storyId: s.id }, orderBy: { position: "asc" }, select: { id: true } });
+  if (now.length !== rows.length || now.some((x, i) => x.id !== rows[i]!.id)) return;
+  for (const [i, row] of rows.entries()) await saveScene(row, next.scenes[i]!);
+  await db.story.update({ where: { id: s.id }, data: { book: { ...book, characters: next.characters } as unknown as Prisma.InputJsonValue, updatedAt: new Date() } });
 }
 
 // ── the worker ──────────────────────────────────────────────────────────
@@ -593,7 +749,7 @@ export async function saveStoryCharacter(principal: Principal, storyId: string, 
 }
 
 /** A story can draw on up to this many library characters (a book has at most 8). */
-const MAX_STORY_CAST = 8;
+export const MAX_STORY_CAST = 8;
 
 /** The library character for one of the book's characters: the team's own of that name, or a new one. */
 async function libraryCharacterFor(principal: Principal, story: Pick<Story, "id" | "organizationId" | "brandId" | "characterIds">, ch: StoryCharacter, request?: Request): Promise<{ id: string }> {
@@ -629,7 +785,7 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
   const controls = storyControlsSchema.parse(story.controls ?? {});
   const style = await styleReferences(controls.pictureStyle);
   const w = await wallet(story.organizationId);
-  const each = (await picturePlan(story, [], style)).credits;
+  const each = (await picturePlan(story, style)).credits;
   if (!w.unmetered && w.credits < each * todo.length) {
     throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} portrait${todo.length === 1 ? "" : "s"} needs ${each * todo.length} credits; you have ${w.credits}. Top up to continue.`, { needed: each * todo.length, balance: w.credits });
   }
@@ -656,8 +812,9 @@ export async function bringCastToLife(principal: Principal, storyId: string, req
  */
 async function drawPortrait(principal: Principal, story: Story, characterId: string, ch: StoryCharacter, controls: StoryControls, style: StoredAttachment[]) {
   const book = story.book as unknown as BookMeta;
-  const plan = await picturePlan(story, [], style);
-  const prompt = characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle, styleReferences: plan.style });
+  const plan = await picturePlan(story, style);
+  const fit = withStyle([], style, plan.room);
+  const prompt = characterPortraitPrompt(book, ch, { culture: controls.culture, pictureStyle: controls.pictureStyle, styleReferences: fit.style });
   await requestGeneration({
     organizationId: story.organizationId,
     userId: principal.userId,
@@ -669,7 +826,7 @@ async function drawPortrait(principal: Principal, story: Story, characterId: str
     modelKey: plan.modelKey,
     choices: { language: story.language as StudioChoices["language"] },
     context: { characterIds: [characterId], brandId: story.brandId },
-    attachments: plan.refs,
+    attachments: fit.refs,
     purpose: "character",
     attachTo: { kind: "character", id: characterId },
   });
@@ -718,13 +875,16 @@ export async function produceScene(principal: Principal, storyId: string, sceneI
   }
 
   const script = sceneToScript(scene, book?.characters ?? []);
+  // Who is in this scene (not the story's first three): their names and library notes go with the clip.
+  const cast = await castWithPictures(story, scene);
+  const sceneCastIds = cast.length ? cast.map((c) => c.id) : await sceneCharacterIds(story, scene);
   const choices: StudioChoices = { language: story.language as StudioChoices["language"], platform: format.aspectRatio === "9:16" ? "tiktok" : format.aspectRatio === "1:1" ? "square" : "youtube" };
   const meta: ScriptMeta = {
     prompt: `${story.title}, scene ${row.position}: ${scene.summary || scene.title}`.slice(0, 2000),
     seconds: scene.seconds,
     aspectRatio: format.aspectRatio,
     templateId: null,
-    characterIds: story.characterIds.slice(0, 3),
+    characterIds: sceneCastIds.slice(0, 3),
     campaignId: null,
     brandId: story.brandId,
     productId: null,
@@ -737,12 +897,29 @@ export async function produceScene(principal: Principal, storyId: string, sceneI
   });
   const quote = await quoteFromScript(organizationId, scriptMessage.id);
   if (picture) await startQuoteFrom(organizationId, quote.id, picture.id);
+  else {
+    // No picture to start from: the cast's pictures and the story's theme picture go as references,
+    // so the faces, clothes and look match the scene pictures.
+    const theme = (await themeOf(story)).ready;
+    const files = [
+      ...cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ storageKey: i.storageKey, mimeType: i.mimeType, name: c.name }))),
+      ...(theme?.storageKey ? [{ storageKey: theme.storageKey, mimeType: theme.mimeType ?? "image/png", name: "Story theme picture" }] : []),
+    ];
+    if (files.length) await referenceQuote(organizationId, quote.id, files);
+  }
   await db.storyScene.update({ where: { id: row.id }, data: { quoteMessageId: quote.id } });
   // Read again: the Studio project may have been created just now.
   return { story: await storyView(await db.story.findUniqueOrThrow({ where: { id: story.id } })), quoteMessageId: quote.id };
 }
 
 // ── scene pictures ──────────────────────────────────────────────────────
+
+/** The story's library characters named in the scene, pictures or not (all of them when it names none). */
+async function sceneCharacterIds(story: Pick<Story, "organizationId" | "characterIds">, scene: Pick<StoryScene, "characters">): Promise<string[]> {
+  if (!story.characterIds.length) return [];
+  const library = await db.character.findMany({ where: { id: { in: story.characterIds }, organizationId: story.organizationId, archivedAt: null }, select: { id: true, name: true } });
+  return referencedCharacters(library, scene).map((c) => c.id);
+}
 
 /** The scene's newest finished picture, if any. */
 async function finishedPicture(story: Pick<Story, "id" | "organizationId">, sceneId: string) {
@@ -759,72 +936,252 @@ async function finishedPicture(story: Pick<Story, "id" | "organizationId">, scen
  * How a scene's picture is made: from the cast's library pictures when there are any and a model that
  * works from pictures is on (faces stay the same), otherwise from words. Credits on that model.
  */
-async function picturePlan(
-  story: Pick<Story, "organizationId">,
-  refs: StoredAttachment[],
-  style: StoredAttachment[] = [],
-): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; cast: number; style: number; credits: number }> {
+async function picturePlan(story: Pick<Story, "organizationId">, refs: StoredAttachment[]): Promise<{ mode: GenerationMode; modelKey: string; refs: StoredAttachment[]; room: number; credits: number }> {
   let mode: GenerationMode = "image";
-  if ((refs.length || style.length) && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
+  if (refs.length && (await modelsForMode("image-edit")).length > 0) mode = "image-edit";
   const model = await resolveModel(mode, null);
-  const limit = mode === "image-edit" ? (FAMILIES[model.family].refs?.images ?? 1) : 0;
-  // The cast's faces first, but at least one style picture whenever there is one, so the look holds.
-  const styleCount = Math.min(style.length, Math.max(style.length ? 1 : 0, limit - refs.length));
-  const castCount = Math.min(refs.length, limit - styleCount);
-  const sent = [...refs.slice(0, castCount), ...style.slice(0, styleCount)];
+  // How many reference pictures the model takes (none when it draws from words only).
+  const room = mode === "image-edit" ? (FAMILIES[model.family].refs?.images ?? 1) : 0;
   void story;
-  return { mode, modelKey: model.key, refs: sent, cast: castCount, style: styleCount, credits: creditsFor(await getPricing(), mode, undefined, model) };
+  return { mode, modelKey: model.key, refs: refs.slice(0, room), room, credits: creditsFor(await getPricing(), mode, undefined, model) };
 }
 
-/**
- * "Create picture" on a scene: one picture from the story's characters (their library pictures as
- * references), setting, mood, style and the scene's beat, in the story's shape. It is charged like
- * any picture (the button shows the price) and refunded if it fails. The scene keeps it, and the
- * scene's clip starts from it.
- */
-export async function createScenePicture(principal: Principal, storyId: string, sceneId: string, request?: Request): Promise<StoryView> {
-  const { story, row } = await ownedScene(principal, storyId, sceneId);
-  const book = story.book as unknown as BookMeta | null;
-  if (!book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
-  const scene = sceneOf(row);
-  const organizationId = story.organizationId;
+/** The scene's own picture from the storybook it was read from, if it has one. */
+async function bookPictureOf(story: Pick<Story, "id" | "organizationId">, sceneId: string): Promise<StoredAttachment | null> {
+  const rows = await db.generatedAsset.findMany({
+    where: { organizationId: story.organizationId, mediaType: "IMAGE", status: "READY", archivedAt: null, storageKey: { not: null }, metadata: { path: ["attachTo", "id"], equals: sceneId } },
+    orderBy: { createdAt: "asc" },
+    take: 20,
+    select: { storageKey: true, mimeType: true, metadata: true },
+  });
+  const own = rows.find((r) => metaOf(r.metadata).source === "storybook-import" && metaOf(r.metadata).attachTo?.storyId === story.id);
+  return own ? themeAttachment(own) : null;
+}
 
-  // The story's library characters who are in this scene, with their pictures.
+// ── the theme picture ────────────────────────────────────────────────
+
+const metaOf = (m: unknown) => (m ?? {}) as { attachTo?: { kind?: string; id?: string; storyId?: string; thenScenes?: string[] }; source?: string };
+
+/**
+ * The story's theme picture, which every scene picture is drawn to match: the newest one made for
+ * the story ("made"), else, for a storybook that was read in, the book's own first picture ("book").
+ * `ready` is the finished one the scenes use; `latest` is what the page shows (it may be drawing).
+ */
+type ThemeRow = { id: string; status: string; storageKey: string | null; mimeType: string | null; metadata: unknown };
+function themeFrom(rows: ThemeRow[], positionOf: (sceneId: string) => number) {
+  const made = rows.filter((r) => metaOf(r.metadata).attachTo?.kind === "story");
+  if (made.length) return { latest: made[0]!, ready: made.find((r) => r.status === "READY" && r.storageKey) ?? null, source: "made" as const };
+  const fromBook = rows
+    .filter((r) => r.status === "READY" && r.storageKey && metaOf(r.metadata).source === "storybook-import")
+    .sort((a, b) => positionOf(metaOf(a.metadata).attachTo?.id ?? "") - positionOf(metaOf(b.metadata).attachTo?.id ?? ""));
+  return fromBook.length ? { latest: fromBook[0]!, ready: fromBook[0]!, source: "book" as const } : { latest: null, ready: null, source: null };
+}
+
+async function themeOf(s: Pick<Story, "id" | "organizationId">) {
+  const [rows, scenes] = await Promise.all([
+    db.generatedAsset.findMany({
+      where: { organizationId: s.organizationId, mediaType: "IMAGE", archivedAt: null, metadata: { path: ["attachTo", "storyId"], equals: s.id } },
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    }),
+    db.storyScene.findMany({ where: { storyId: s.id }, select: { id: true, position: true } }),
+  ]);
+  const order = new Map(scenes.map((x) => [x.id, x.position]));
+  return themeFrom(rows, (id) => order.get(id) ?? 1e9);
+}
+
+const themeAttachment = (a: { storageKey: string | null; mimeType: string | null }): StoredAttachment => ({ key: a.storageKey!, mimeType: a.mimeType ?? "image/png", kind: "IMAGE" });
+
+/** The story's library characters who are in a scene (all of them for the theme picture), with their pictures. */
+async function castWithPictures(story: Pick<Story, "organizationId" | "characterIds">, scene: Pick<StoryScene, "characters"> | null) {
   const library = story.characterIds.length
     ? await db.character.findMany({
-        where: { id: { in: story.characterIds }, organizationId, archivedAt: null },
+        where: { id: { in: story.characterIds }, organizationId: story.organizationId, archivedAt: null },
         include: { images: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }], take: 2, select: { storageKey: true, mimeType: true } } },
       })
     : [];
-  const cast = referencedCharacters(library.filter((c) => c.images.length > 0), scene);
-  const refs: StoredAttachment[] = cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ key: i.storageKey, mimeType: i.mimeType, kind: "IMAGE" as const })));
+  const withPictures = library.filter((c) => c.images.length > 0);
+  return scene ? referencedCharacters(withPictures, scene) : withPictures;
+}
+
+const facesOf = (cast: Awaited<ReturnType<typeof castWithPictures>>): StoredAttachment[] =>
+  cast.flatMap((c) => c.images.slice(0, 1).map((i) => ({ key: i.storageKey, mimeType: i.mimeType, kind: "IMAGE" as const })));
+
+/**
+ * Draws the story's theme picture: its key art, from the whole cast (their library pictures as
+ * references), setting and look. Charged like any picture. The scenes in thenScenes are drawn from
+ * it as soon as it finishes (runAfterTheme).
+ */
+async function drawTheme(story: Story, userId: string, thenScenes: string[]) {
+  const book = story.book as unknown as BookMeta;
+  const cast = await castWithPictures(story, null);
   const controls = storyControlsSchema.parse(story.controls ?? {});
-  const plan = await picturePlan(story, refs, await styleReferences(controls.pictureStyle));
-  const sentNames = cast.slice(0, plan.cast).map((c) => c.name);
+  // The cast's faces, then the style's pictures, so the key art (and every scene drawn from it) has the look.
+  const faces = facesOf(cast);
+  const style = await styleReferences(controls.pictureStyle);
+  const plan = await picturePlan(story, [...faces, ...style]);
+  const fit = withStyle(faces, style, plan.room);
+  await requestGeneration({
+    organizationId: story.organizationId,
+    userId,
+    mode: plan.mode,
+    prompt: themePicturePrompt(book, {
+      genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
+      culture: controls.culture,
+      referenced: cast.slice(0, fit.faces).map((c) => c.name),
+      pictureStyle: controls.pictureStyle,
+      styleReferences: fit.style,
+    }),
+    userPrompt: `Theme picture: ${book.title}`.slice(0, 2000),
+    aspectRatio: formatOf(story.format).aspectRatio,
+    brandId: story.brandId,
+    modelKey: plan.modelKey,
+    // The words are built from the whole storybook (cast, outfits, theme, style): sent as they are, never rewritten.
+    choices: { language: story.language as StudioChoices["language"], exact: true },
+    context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
+    attachments: fit.refs,
+    attachTo: { kind: "story", id: story.id, storyId: story.id, thenScenes: thenScenes.slice(0, 60) },
+  });
+  return plan.credits;
+}
+
+/** Adds scenes to those a theme picture that is being drawn will draw when it finishes. */
+async function waitForTheme(themeId: string, sceneIds: string[]) {
+  const a = await db.generatedAsset.findUnique({ where: { id: themeId }, select: { metadata: true } });
+  const m = metaOf(a?.metadata);
+  const thenScenes = [...new Set([...(m.attachTo?.thenScenes ?? []), ...sceneIds])].slice(0, 60);
+  await db.generatedAsset.update({ where: { id: themeId }, data: { metadata: { ...((a?.metadata ?? {}) as Prisma.JsonObject), attachTo: { ...m.attachTo, thenScenes } } as Prisma.InputJsonObject } });
+}
+
+const isDrawing = (status: string | undefined) => status === "GENERATING" || status === "DRAFT";
+
+/** "Draw the theme picture" (or draw it again). The scenes already drawn stay as they are. */
+export async function createThemePicture(principal: Principal, storyId: string, request?: Request): Promise<StoryView> {
+  const story = await owned(principal, storyId);
+  if (story.status !== "READY" || !story.book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const theme = await themeOf(story);
+  if (isDrawing(theme.latest?.status)) throw new ApiError(409, "CONFLICT", "The theme picture is being drawn.");
+  const credits = await drawTheme(story, principal.userId, []);
+  await auditAs(principal, "AI_GENERATE", "Story", story.id, { themePicture: true, credits }, request);
+  return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}
+
+/**
+ * One scene's picture, drawn to match the theme picture (sent last, after as many of the cast's
+ * faces as fit) when a model that works from pictures is on. The scene keeps it, and its clip
+ * starts from it.
+ */
+async function drawScene(story: Story, row: SceneRow, userId: string, theme: { storageKey: string | null; mimeType: string | null } | null) {
+  const book = story.book as unknown as BookMeta;
+  const scene = sceneOf(row);
+  const cast = await castWithPictures(story, scene);
+  const faces = facesOf(cast);
+  // In order: the scene as the book draws it, the cast's faces, the story's theme picture.
+  const own = await bookPictureOf(story, row.id);
+  const themeRef = theme ? themeAttachment(theme) : null;
+  const plan = await picturePlan(story, [...(own ? [own] : []), ...faces, ...(themeRef ? [themeRef] : [])]);
+  const fit = fitReferences(own, faces, themeRef, plan.room);
+  const refs = fit.refs;
+  const controls = storyControlsSchema.parse(story.controls ?? {});
   const prompt = scenePicturePrompt(book, scene, row.position, {
     genre: story.genres[0] ? (byKey(GENRES, story.genres[0])?.label ?? null) : null,
     culture: controls.culture,
-    referenced: sentNames,
+    referenced: cast.slice(0, fit.faces).map((c) => c.name),
     pictureStyle: controls.pictureStyle,
-    styleReferences: plan.style,
+    theme: fit.theme,
+    bookPicture: fit.book,
   });
-
   await requestGeneration({
-    organizationId,
-    userId: principal.userId,
+    organizationId: story.organizationId,
+    userId,
     mode: plan.mode,
     prompt,
     userPrompt: `Scene ${row.position}: ${scene.title}. ${scene.visual}`.slice(0, 2000),
     aspectRatio: formatOf(story.format).aspectRatio,
     brandId: story.brandId,
     modelKey: plan.modelKey,
-    choices: { language: story.language as StudioChoices["language"] },
+    // Sent as built: the rewriter only sees a one-line summary and would drop the cast, outfits and theme.
+    choices: { language: story.language as StudioChoices["language"], exact: true },
     context: { characterIds: cast.map((c) => c.id), brandId: story.brandId },
-    attachments: plan.refs,
+    attachments: refs,
     attachTo: { kind: "scene", id: row.id, storyId: story.id },
   });
-  await auditAs(principal, "AI_GENERATE", "Story", story.id, { scenePicture: row.position, credits: plan.credits, references: plan.refs.length }, request);
+  return { credits: plan.credits, references: refs.length, theme: fit.theme, bookPicture: fit.book };
+}
+
+/**
+ * Makes sure the scenes are drawn from a theme picture: when the story has none finished, it is
+ * drawn first (or the one being drawn is waited for) and these scenes follow it. Returns the
+ * finished theme picture, or null when the scenes now wait for it.
+ */
+async function themeFirst(principal: Principal, story: Story, sceneIds: string[], request?: Request) {
+  const theme = await themeOf(story);
+  if (theme.ready) return theme.ready;
+  if (theme.latest && isDrawing(theme.latest.status)) await waitForTheme(theme.latest.id, sceneIds);
+  else {
+    const credits = await drawTheme(story, principal.userId, sceneIds);
+    await auditAs(principal, "AI_GENERATE", "Story", story.id, { themePicture: true, credits, thenScenes: sceneIds.length }, request);
+  }
+  return null;
+}
+
+/**
+ * "Create picture" on a scene: drawn to match the story's theme picture. A story with no theme
+ * picture yet draws that first, and this scene right after it.
+ */
+export async function createScenePicture(principal: Principal, storyId: string, sceneId: string, request?: Request): Promise<StoryView> {
+  const { story, row } = await ownedScene(principal, storyId, sceneId);
+  if (!story.book) throw new ApiError(409, "CONFLICT", "The storybook is not ready yet.");
+  const theme = await themeFirst(principal, story, [row.id], request);
+  if (theme) {
+    const r = await drawScene(story, row, principal.userId, theme);
+    await auditAs(principal, "AI_GENERATE", "Story", story.id, { scenePicture: row.position, ...r }, request);
+  }
   return storyView(await db.story.update({ where: { id: story.id }, data: { updatedAt: new Date() } }));
+}
+
+/**
+ * The worker's step once a theme picture finishes: the scenes that waited for it are drawn from it,
+ * each charged as it starts. When the plan's limit on pictures at once is reached, the rest wait a
+ * minute and try again; when the credits run out, the rest are left for the person to draw.
+ */
+export async function runAfterTheme(assetId: string, sceneIds?: string[]): Promise<void> {
+  const theme = await db.generatedAsset.findUnique({ where: { id: assetId } });
+  const m = metaOf(theme?.metadata);
+  if (!theme || theme.status !== "READY" || !theme.storageKey || m.attachTo?.kind !== "story" || !m.attachTo.storyId) return;
+  const story = await db.story.findFirst({ where: { id: m.attachTo.storyId, organizationId: theme.organizationId, archivedAt: null } });
+  if (!story || story.status !== "READY" || !story.book) return;
+  const todo = sceneIds ?? m.attachTo.thenScenes ?? [];
+  if (!todo.length) return;
+  const rows = new Map((await db.storyScene.findMany({ where: { storyId: story.id, id: { in: todo } } })).map((r) => [r.id, r]));
+  // A scene already drawn (or being drawn) since the theme picture was asked for is left alone;
+  // older pictures are the ones a redraw replaces.
+  const busy = await db.generatedAsset.findMany({
+    where: { organizationId: story.organizationId, mediaType: "IMAGE", archivedAt: null, OR: [{ status: { in: ["DRAFT", "GENERATING"] } }, { status: "READY", createdAt: { gt: theme.createdAt } }], metadata: { path: ["attachTo", "storyId"], equals: story.id } },
+    select: { metadata: true },
+  });
+  const drawing = new Set(busy.map((a) => metaOf(a.metadata).attachTo?.id));
+  for (const [i, id] of todo.entries()) {
+    const row = rows.get(id);
+    if (!row || drawing.has(id)) continue;
+    try {
+      await drawScene(story, row, theme.createdById, theme);
+    } catch (e) {
+      if (e instanceof ApiError && (e.code === "PARALLEL_LIMIT" || e.status === 429)) {
+        await enqueue(
+          "story.after-theme",
+          { assetId, sceneIds: todo.slice(i) },
+          { organizationId: story.organizationId, dedupeKey: `story.after-theme:${assetId}:${Date.now()}`, runAt: new Date(Date.now() + 60_000), maxAttempts: 3 },
+        );
+        return;
+      }
+      if (e instanceof ApiError && e.code === "INSUFFICIENT_CREDITS") {
+        console.warn(`[stories] ${story.id}: the credits ran out after the theme picture; ${todo.length - i} scenes left to draw`);
+        return;
+      }
+      throw e;
+    }
+  }
 }
 
 // ── the whole story at once ─────────────────────────────────────────────
@@ -856,10 +1213,21 @@ export async function drawAllScenes(principal: Principal, storyId: string, reque
   // Again: every scene that is not being drawn right now (a new look, or new portraits to draw from).
   const todo = story.scenes.filter((s) => !s.picture || s.picture.status === "FAILED" || (opts.again && s.picture.status === "READY"));
   if (todo.length === 0) return { story, started: 0, note: "Every scene already has a picture." };
-  const need = todo.reduce((n, s) => n + s.pictureCredits, 0);
+  // Every scene is drawn from the theme picture: one is drawn first when there is none.
+  const themeNeeded = !story.theme || (story.theme.status === "FAILED" && story.theme.source === "made");
+  const need = todo.reduce((n, s) => n + s.pictureCredits, 0) + (themeNeeded ? story.themeCredits : 0);
   const w = await wallet(orgIdOf(principal));
   if (!w.unmetered && w.credits < need) {
-    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} scene${todo.length === 1 ? "" : "s"} needs ${need} credits; you have ${w.credits}. Top up, or draw scenes one at a time.`, { needed: need, balance: w.credits });
+    throw new ApiError(402, "INSUFFICIENT_CREDITS", `Drawing ${todo.length} scene${todo.length === 1 ? "" : "s"}${themeNeeded ? " and the theme picture" : ""} needs ${need} credits; you have ${w.credits}. Top up, or draw scenes one at a time.`, { needed: need, balance: w.credits });
+  }
+  const theme = await themeFirst(principal, await owned(principal, storyId), todo.map((s) => s.id), request);
+  if (!theme) {
+    const n = todo.length;
+    return {
+      story: await getStory(principal, storyId),
+      started: themeNeeded ? 1 : 0,
+      note: `The theme picture is drawn first; then ${n === 1 ? "the scene is" : `all ${n} scenes are`} drawn from it, so every picture shares one look. You can leave this page.`,
+    };
   }
   let started = 0;
   let note: string | null = null;
