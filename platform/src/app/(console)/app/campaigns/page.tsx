@@ -3,10 +3,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Hint } from "@/components/hints/hint";
+import { ListControls, NothingMatches } from "@/components/list-controls";
 import { Pagination } from "@/components/pagination";
 import { Badge, EmptyState, PageHeader, formatDate } from "@/components/ui";
 import { CAMPAIGN_SOURCE_LABEL as SOURCE_LABEL, CAMPAIGN_STATUS_TONE as STATUS_TONE } from "@/lib/campaign-labels";
 import { formatKES } from "@/lib/money";
+import { isNarrowed, listParams, readListQuery } from "@/lib/list-query";
+import { CAMPAIGN_LIST } from "@/lib/list-specs";
 import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
@@ -15,9 +18,10 @@ import { listCampaignsPage } from "@/server/campaigns";
 export const metadata: Metadata = { title: "Campaigns" };
 export const dynamic = "force-dynamic";
 
-export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
+export default async function CampaignsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { principal } = await requirePermission("campaign:read");
-  const listing = await listCampaignsPage(principal, {}, pageRequest((await searchParams).page, 24));
+  const query = readListQuery(CAMPAIGN_LIST, await searchParams);
+  const listing = await listCampaignsPage(principal, { status: query.filters.status, q: query.q || undefined, sort: query.sort }, pageRequest(query.page, 24));
   const campaigns = listing.items;
   const canWrite = can(principal, "campaign:write");
 
@@ -38,7 +42,11 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
         Give each ad or post its own tracked link. Clicks and the leads they turn into are counted per campaign.
       </Hint>
 
-      {campaigns.length === 0 ? (
+      {listing.all > 0 || isNarrowed(query) ? <ListControls spec={CAMPAIGN_LIST} query={query} basePath="/app/campaigns" shown={listing.total} total={listing.all} /> : null}
+
+      {campaigns.length === 0 && isNarrowed(query) ? (
+        <NothingMatches basePath="/app/campaigns" noun="campaigns" />
+      ) : campaigns.length === 0 ? (
         <EmptyState
           title="No campaigns yet"
           icon={<Megaphone className="h-5 w-5" />}
@@ -93,7 +101,7 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
           ))}
         </ul>
       )}
-      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/campaigns" noun={["campaign", "campaigns"]} />
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/campaigns" params={listParams(CAMPAIGN_LIST, query)} noun={["campaign", "campaigns"]} />
     </>
   );
 }

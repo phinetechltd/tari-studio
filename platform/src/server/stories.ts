@@ -37,6 +37,9 @@ import { applyScreenplay, needsScreenplay, parseScreenplay, screenplayInput, scr
 import { scriptText, type StudioChoices } from "@/lib/prompt-recipes";
 import type { Principal } from "@/lib/rbac";
 import { orgIdOf } from "@/lib/tenant";
+import type { ListQuery } from "@/lib/list-query";
+import { orderFor, STORY_STAGES } from "@/lib/list-specs";
+import { paged, type Paged, type PageRequest } from "@/lib/pagination";
 
 import { assertAiAllowance, generateAi, generateForOrganization } from "./ai";
 import { modelByKey, modelsForMode, resolveModel } from "./ai-models";
@@ -371,6 +374,56 @@ export async function listStories(organizationId: string, opts: { q?: string; ta
   }));
 }
 
+/**
+ * One page of the team's stories, with the sort, search and stage filter of the Stories list
+ * (src/lib/list-specs.ts STORY_LIST). The query comes from readListQuery, so only allowed values arrive.
+ */
+export async function listStoriesPage(organizationId: string, query: ListQuery, req: PageRequest): Promise<Paged<ReturnType<typeof storyRow>> & { all: number }> {
+  const archived = query.filters.show === "archived";
+  const stage = query.filters.stage as keyof typeof STORY_STAGES | undefined;
+  const base: Prisma.StoryWhereInput = { organizationId, archivedAt: archived ? { not: null } : null };
+  const where: Prisma.StoryWhereInput = {
+    ...base,
+    ...(stage && STORY_STAGES[stage] ? { status: { in: [...STORY_STAGES[stage]] } } : {}),
+    ...(query.q ? { OR: [{ title: { contains: query.q, mode: "insensitive" } }, { idea: { contains: query.q, mode: "insensitive" } }] } : {}),
+  };
+  const orderBy = orderFor(query.sort, { updated: { updatedAt: "desc" }, newest: { createdAt: "desc" }, oldest: { createdAt: "asc" }, title: { title: "asc" } }, { updatedAt: "desc" });
+  const [rows, total, all] = await Promise.all([
+    db.story.findMany({ where, orderBy, skip: req.skip, take: req.take, select: STORY_ROW }),
+    db.story.count({ where }),
+    db.story.count({ where: base }),
+  ]);
+  return { ...paged(rows.map(storyRow), total, req), all };
+}
+
+const STORY_ROW = {
+  id: true,
+  title: true,
+  idea: true,
+  status: true,
+  format: true,
+  genres: true,
+  structure: true,
+  updatedAt: true,
+  brand: { select: { id: true, name: true } },
+  _count: { select: { scenes: true } },
+} satisfies Prisma.StorySelect;
+
+function storyRow(r: Prisma.StoryGetPayload<{ select: typeof STORY_ROW }>) {
+  return {
+    id: r.id,
+    title: r.title,
+    idea: r.idea,
+    status: r.status as StoryStatus,
+    format: r.format,
+    genres: r.genres,
+    structure: r.structure,
+    brand: r.brand,
+    scenes: r._count.scenes,
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
 // ── creating and choosing ───────────────────────────────────────────────
 
 /** The idea as a title until the writer names the story: whole words, at most 80 characters. */
@@ -463,6 +516,26 @@ export async function archiveStory(principal: Principal, id: string, request?: R
   const s = await owned(principal, id);
   await db.story.update({ where: { id: s.id }, data: { archivedAt: new Date() } });
   await auditAs(principal, "ARCHIVE", "Story", s.id, {}, request);
+}
+
+/** Brings an archived story back to the Stories list. */
+export async function restoreStory(principal: Principal, id: string, request?: Request): Promise<void> {
+  const s = await db.story.findFirst({ where: { id, organizationId: orgIdOf(principal), archivedAt: { not: null } }, select: { id: true } });
+  if (!s) throw new ApiError(404, "NOT_FOUND", "No archived story with that id.");
+  await db.story.update({ where: { id: s.id }, data: { archivedAt: null } });
+  await auditAs(principal, "UPDATE", "Story", s.id, { restored: true }, request);
+}
+
+/** Files a story under one of the team's brands (null takes it off any brand). */
+export async function setStoryBrand(principal: Principal, id: string, brandId: string | null, request?: Request): Promise<StoryView> {
+  const s = await owned(principal, id);
+  if (brandId) {
+    const b = await db.brand.findFirst({ where: { id: brandId, organizationId: s.organizationId, status: "ACTIVE" }, select: { id: true } });
+    if (!b) throw new ApiError(422, "VALIDATION_FAILED", "That brand is not one of this team's brands.");
+  }
+  const updated = await db.story.update({ where: { id: s.id }, data: { brandId } });
+  await auditAs(principal, "UPDATE", "Story", s.id, { brandId }, request);
+  return storyView(updated);
 }
 
 export async function renameStory(principal: Principal, id: string, title: string): Promise<StoryView> {

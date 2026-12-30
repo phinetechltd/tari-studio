@@ -2,8 +2,11 @@ import { Plus } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { ListControls, NothingMatches } from "@/components/list-controls";
 import { Pagination } from "@/components/pagination";
 import { EmptyState, PageHeader } from "@/components/ui";
+import { isNarrowed, listParams, readListQuery } from "@/lib/list-query";
+import { CHARACTER_LIST } from "@/lib/list-specs";
 import { pageRequest } from "@/lib/pagination";
 import { can } from "@/lib/rbac";
 import { requirePermission } from "@/lib/session";
@@ -13,11 +16,11 @@ export const metadata: Metadata = { title: "Characters" };
 export const dynamic = "force-dynamic";
 
 /** The recurring faces of an agency's campaigns: mascots, models, personas. */
-export default async function CharactersPage({ searchParams }: { searchParams: Promise<{ archived?: string; page?: string }> }) {
+export default async function CharactersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { principal, organizationId } = await requirePermission("character:read");
-  const { archived, page } = await searchParams;
-  const showArchived = archived === "1";
-  const listing = await listCharactersPage(organizationId, showArchived, pageRequest(page, 30));
+  const query = readListQuery(CHARACTER_LIST, await searchParams);
+  const showArchived = query.filters.archived === "1";
+  const listing = await listCharactersPage(organizationId, query, pageRequest(query.page, 30));
   const characters = listing.items;
   const canWrite = can(principal, "character:write");
 
@@ -34,15 +37,10 @@ export default async function CharactersPage({ searchParams }: { searchParams: P
           ) : null
         }
       />
-      <nav className="mb-4 flex gap-2" aria-label="Filter characters">
-        <Link href="/app/characters" className={`min-h-[36px] rounded-full border px-3 py-1.5 text-sm ${!showArchived ? "border-primary bg-primary/10 text-primary" : "border-line bg-raised text-muted hover:text-ink"}`}>
-          Active
-        </Link>
-        <Link href="/app/characters?archived=1" className={`min-h-[36px] rounded-full border px-3 py-1.5 text-sm ${showArchived ? "border-primary bg-primary/10 text-primary" : "border-line bg-raised text-muted hover:text-ink"}`}>
-          Archived
-        </Link>
-      </nav>
-      {characters.length === 0 ? (
+      {listing.all > 0 || showArchived ? <ListControls spec={CHARACTER_LIST} query={query} basePath="/app/characters" shown={listing.total} total={listing.all} /> : null}
+      {characters.length === 0 && query.q ? (
+        <NothingMatches basePath="/app/characters" noun="characters" keep={showArchived ? { archived: "1" } : {}} />
+      ) : characters.length === 0 ? (
         <EmptyState
           title={showArchived ? "Nothing archived" : "No characters yet"}
           action={!showArchived && canWrite ? <Link href="/app/characters/new" className="btn-primary">Create your first character</Link> : undefined}
@@ -74,7 +72,7 @@ export default async function CharactersPage({ searchParams }: { searchParams: P
           ))}
         </ul>
       )}
-      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/characters" params={{ archived }} noun={["character", "characters"]} />
+      <Pagination page={listing.page} pages={listing.pages} total={listing.total} pageSize={listing.pageSize} basePath="/app/characters" params={listParams(CHARACTER_LIST, query)} noun={["character", "characters"]} />
     </>
   );
 }

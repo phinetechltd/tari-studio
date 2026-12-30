@@ -14,6 +14,9 @@ import { MODES } from "@/lib/generation-models";
 import { scriptText } from "@/lib/prompt-recipes";
 import { checkScript, cleanConcept, conceptPrompt, conceptText, studioRequestFrom, studioRequestSummary } from "@/lib/studio-request";
 import { orgIdOf } from "@/lib/tenant";
+import { cleanListHref, readListQuery, type ListSpec } from "@/lib/list-query";
+import { CAMPAIGN_LIST, CHARACTER_LIST, STORY_LIST, STORY_STAGES } from "@/lib/list-specs";
+import { pageRequest } from "@/lib/pagination";
 
 import { createBrand, updateBrand } from "./brands";
 import { addCharacterImages, characterSchema, createCharacter } from "./characters";
@@ -22,7 +25,8 @@ import { modelsForMode } from "./ai-models";
 import { creditsFor } from "./generation";
 import { getPricing } from "./pricing-store";
 import { resolveKey } from "./storage";
-import { createThread, postMessage, quoteFromRequest } from "./studio";
+import { archiveStory, listStoriesPage, produceScene, renameStory, restoreStory, setStoryBrand } from "./stories";
+import { createThread, listThreads, ownedThread, postMessage, quoteFromRequest } from "./studio";
 import { addTemplateImages, createOrgTemplate, orgTemplateSchema } from "./templates";
 
 /**
@@ -197,34 +201,205 @@ const OPEN_PATHS: ReadonlySet<string> = new Set([
   "/account",
   "/security",
   "/setup",
+  "/app/stories",
+  "/app/stories/new",
 ]);
 
+/** Lists whose sort, search and filters the assistant may set in a link, checked against the list's own spec. */
+const LIST_PATHS: Record<string, ListSpec> = { "/app/stories": STORY_LIST, "/app/characters": CHARACTER_LIST, "/app/campaigns": CAMPAIGN_LIST };
+
+/** One record's page, found only inside the person's own team (another team's id finds nothing). */
+async function ownedRecordHref(ctx: ToolContext, path: string, query: string): Promise<string | null> {
+  const org = ctx.organizationId;
+  let m = path.match(/^\/app\/stories\/([\w-]{1,40})$/);
+  if (m) return (await db.story.findFirst({ where: { id: m[1], organizationId: org }, select: { id: true } })) ? path : null;
+  m = path.match(/^\/app\/characters\/([\w-]{1,40})$/);
+  if (m) return can(ctx.principal, "character:read") && (await db.character.findFirst({ where: { id: m[1], organizationId: org }, select: { id: true } })) ? path : null;
+  m = path.match(/^\/app\/campaigns\/([\w-]{1,40})$/);
+  if (m) return can(ctx.principal, "campaign:read") && (await db.campaign.findFirst({ where: { id: m[1], organizationId: org }, select: { id: true } })) ? path : null;
+  if (path === "/content" && query) {
+    const params = new URLSearchParams(query);
+    const project = params.get("project");
+    if (!project || [...params.keys()].some((k) => k !== "project")) return null;
+    return (await db.studioThread.findFirst({ where: { id: project, organizationId: org }, select: { id: true } })) ? `/content?project=${project}` : null;
+  }
+  return null;
+}
+
 const openPageArgs = z.object({
-  path: z
-    .string()
-    .trim()
-    .max(120)
-    .refine((p) => OPEN_PATHS.has(p.split("?")[0]!.replace(/\/+$/, "") || p), "That screen is not one the assistant can open."),
+  path: z.string().trim().min(1).max(240),
   label: text(80).optional(),
 });
 
+/** Where a path the model asked for may go: a fixed screen, a list with allowed filters, or one of this team's records. */
+export async function resolveOpenPath(ctx: ToolContext, raw: string): Promise<string | null> {
+  const [pathPart, ...rest] = raw.trim().split("?");
+  const path = pathPart!.replace(/\/+$/, "") || "/";
+  const query = rest.join("?");
+  if (LIST_PATHS[path] && query) return cleanListHref(path, LIST_PATHS[path]!, query);
+  if (OPEN_PATHS.has(path) && !query) return path;
+  return ownedRecordHref(ctx, path, query);
+}
+
 const openPageTool: ToolSpec = {
   key: "open_page",
-  description: "Offers a button that opens a screen of the app, to guide the person: the Studio (/content), Social (/app/social), Inbox (/app/inbox), Automations, Autopilot, Campaigns, Leads, Blog, Brands, Characters, Products, Templates, Orders, Team, Settings, Billing. Use it when the next step lives on another screen.",
-  argsHint: '{"path": "/app/social", "label": "Connect your accounts"}',
+  description:
+    "Offers a button that opens a screen of the app, to guide the person: the Studio (/content, or /content?project=<id> for one Studio project), the Media library (/content/assets), Stories (/app/stories, or /app/stories/<id> for one story), Social (/app/social), Inbox, Automations, Autopilot, Campaigns, Leads, Brands, Characters, Products, Templates, Orders, Team, Settings, Billing. Lists can open sorted or filtered: /app/stories?stage=ready|writing|choose|failed&sort=updated|newest|oldest|title&q=<words> (show=archived for archived ones), /app/characters?q=<words>&sort=updated|name|newest, /app/campaigns?status=ACTIVE|DRAFT|PAUSED|COMPLETED|ARCHIVED&sort=newest|oldest|name|starts&q=<words>. Ids come from the list tools. Use it when the next step lives on another screen.",
+  argsHint: '{"path": "/app/stories?stage=ready", "label": "Your finished storybooks"}',
   permission: "org:read",
   kind: "LINK",
-  async propose(_ctx, raw) {
+  async propose(ctx, raw) {
     const a = openPageArgs.parse(raw);
-    const path = a.path.split("?")[0]!.replace(/\/+$/, "") || a.path;
-    if (!OPEN_PATHS.has(path)) throw new ApiError(422, "VALIDATION_FAILED", "That screen is not one the assistant can open.");
-    return {
-      tool: "open_page",
-      args: { path },
-      kind: "link",
-      summary: `Open ${a.label ?? path}: press to go there.`,
-      href: path,
-    };
+    const href = await resolveOpenPath(ctx, a.path);
+    if (!href) throw new ApiError(422, "VALIDATION_FAILED", "That screen, filter or record is not one the assistant can open. Use a path from the list, and ids from the list tools.");
+    return { tool: "open_page", args: { path: href }, kind: "link", summary: `Open ${a.label ?? href}: press to go there.`, href };
+  },
+};
+
+// ── stories and Studio projects ─────────────────────────────────────────
+
+const STAGE_OF: Record<string, string> = Object.fromEntries(
+  Object.entries({ writing: "being written", choose: "waiting for a direction to be picked", ready: "storybook ready", failed: "needs a retry" }).flatMap(([k, label]) =>
+    STORY_STAGES[k as keyof typeof STORY_STAGES].map((st) => [st, label]),
+  ),
+);
+
+const listStoriesArgs = z.object({
+  q: text(80).optional(),
+  stage: z.enum(["writing", "choose", "ready", "failed"]).optional(),
+  archived: z.boolean().optional(),
+});
+
+const listStoriesTool: ToolSpec = {
+  key: "list_stories",
+  description: "Lists this team's stories (up to 20, recently changed first): id, title, stage, scenes, brand. Filter by words (q), by stage (writing, choose, ready, failed), or archived true for archived ones.",
+  argsHint: '{"q": "optional words", "stage": "ready", "archived": false}',
+  permission: "ai:generate",
+  kind: "READ",
+  async run(ctx, raw) {
+    const a = listStoriesArgs.parse(raw ?? {});
+    const query = readListQuery(STORY_LIST, { q: a.q, stage: a.stage, show: a.archived ? "archived" : undefined });
+    const page = await listStoriesPage(ctx.organizationId, query, pageRequest(1, 20));
+    if (!page.items.length) return query.q || a.stage || a.archived ? "No stories match." : "This team has no stories yet. They start at /app/stories/new.";
+    const lines = page.items.map((r) => `- ${r.id} · ${r.title} · ${STAGE_OF[r.status] ?? r.status}${r.scenes ? ` · ${r.scenes} scenes` : ""}${r.brand ? ` · brand ${r.brand.name}` : ""}`);
+    return untrusted("team stories", `${page.total} match${page.total === 1 ? "es" : ""}${page.total > 20 ? " (first 20 shown)" : ""}:\n${lines.join("\n")}`);
+  },
+};
+
+const listProjectsArgs = z.object({ q: text(80).optional(), archived: z.boolean().optional() });
+
+const listProjectsTool: ToolSpec = {
+  key: "list_projects",
+  description: "Lists this team's Studio projects (up to 20, recently changed first): id, title, how many pictures and clips. Filter by words in the title (q), or archived true.",
+  argsHint: '{"q": "optional words", "archived": false}',
+  permission: "ai:generate",
+  kind: "READ",
+  async run(ctx, raw) {
+    const a = listProjectsArgs.parse(raw ?? {});
+    const rows = (await listThreads(ctx.organizationId, { archived: a.archived ?? false, q: a.q || undefined })).slice(0, 20);
+    if (!rows.length) return a.q || a.archived ? "No projects match." : "This team has no Studio projects yet.";
+    return untrusted("studio projects", rows.map((t) => `- ${t.id} · ${t.title} · ${t.clips} made`).join("\n"));
+  },
+};
+
+const organizeStoryArgs = z
+  .object({
+    storyId: idString,
+    title: text(120).min(2).optional(),
+    /** true archives, false restores */
+    archived: z.boolean().optional(),
+    /** A brand id from list_brands, or null to take it off any brand */
+    brandId: idString.nullable().optional(),
+  })
+  .refine((a) => a.title !== undefined || a.archived !== undefined || a.brandId !== undefined, "Say what to change: title, archived or brandId.");
+
+const organizeStoryTool: ToolSpec = {
+  key: "organize_story",
+  description: "Proposes tidying one story: a new title, archived true (hides it; nothing is deleted) or false (brings it back), and brandId to file it under a brand (null for none). Ids from list_stories and list_brands. Saved only when the person presses Apply.",
+  argsHint: '{"storyId": "...", "title": "optional", "archived": true, "brandId": "optional or null"}',
+  permission: "ai:generate",
+  kind: "PROPOSE",
+  async propose(ctx, raw) {
+    const a = organizeStoryArgs.parse(raw);
+    const story = await db.story.findFirst({ where: { id: a.storyId, organizationId: ctx.organizationId }, select: { title: true, archivedAt: true } });
+    if (!story) throw new ApiError(422, "VALIDATION_FAILED", "That story is not one of this team's stories.");
+    const brand = a.brandId ? await db.brand.findFirst({ where: { id: a.brandId, organizationId: ctx.organizationId, status: "ACTIVE" }, select: { name: true } }) : null;
+    if (a.brandId && !brand) throw new ApiError(422, "VALIDATION_FAILED", "That brand is not one of this team's brands.");
+    if (story.archivedAt && a.archived !== false && (a.title || a.brandId !== undefined)) throw new ApiError(422, "VALIDATION_FAILED", "That story is archived. Restore it first (archived false).");
+    const parts = [
+      a.title && `rename it to “${a.title}”`,
+      a.brandId !== undefined && (brand ? `file it under ${brand.name}` : "take it off its brand"),
+      a.archived === true && "archive it (it leaves the Stories list; nothing is deleted)",
+      a.archived === false && "bring it back to the Stories list",
+    ].filter(Boolean);
+    return { tool: "organize_story", args: a, kind: "change", summary: `Story “${story.title}”: ${parts.join(", ")}.` };
+  },
+  async apply(ctx, args) {
+    const a = organizeStoryArgs.parse(args);
+    if (a.archived === false) await restoreStory(ctx.principal, a.storyId);
+    if (a.title) await renameStory(ctx.principal, a.storyId, a.title);
+    if (a.brandId !== undefined) await setStoryBrand(ctx.principal, a.storyId, a.brandId);
+    if (a.archived === true) {
+      await archiveStory(ctx.principal, a.storyId);
+      return { message: "Archived. It is under Archived on the Stories page.", href: "/app/stories?show=archived" };
+    }
+    return { message: "Done.", href: `/app/stories/${a.storyId}` };
+  },
+};
+
+const organizeProjectArgs = z
+  .object({ projectId: idString, title: text(120).min(1).optional(), archived: z.boolean().optional() })
+  .refine((a) => a.title !== undefined || a.archived !== undefined, "Say what to change: title or archived.");
+
+const organizeProjectTool: ToolSpec = {
+  key: "organize_project",
+  description: "Proposes tidying one Studio project: a new title, or archived true (hides it; its pictures and clips stay in the Media library) or false (brings it back). Ids from list_projects. Saved only when the person presses Apply.",
+  argsHint: '{"projectId": "...", "title": "optional", "archived": true}',
+  permission: "ai:generate",
+  kind: "PROPOSE",
+  async propose(ctx, raw) {
+    const a = organizeProjectArgs.parse(raw);
+    const t = await db.studioThread.findFirst({ where: { id: a.projectId, organizationId: ctx.organizationId }, select: { title: true } });
+    if (!t) throw new ApiError(422, "VALIDATION_FAILED", "That project is not one of this team's Studio projects.");
+    const parts = [a.title && `rename it to “${a.title}”`, a.archived === true && "archive it (its pictures and clips stay in the Media library)", a.archived === false && "bring it back"].filter(Boolean);
+    return { tool: "organize_project", args: a, kind: "change", summary: `Studio project “${t.title}”: ${parts.join(", ")}.` };
+  },
+  async apply(ctx, args) {
+    const a = organizeProjectArgs.parse(args);
+    const t = await ownedThread(ctx.organizationId, a.projectId);
+    await db.studioThread.update({
+      where: { id: t.id },
+      data: { ...(a.title ? { title: a.title } : {}), ...(a.archived === undefined ? {} : { archivedAt: a.archived ? new Date() : null }) },
+    });
+    return { message: "Done.", href: a.archived ? "/content" : `/content?project=${t.id}` };
+  },
+};
+
+const produceSceneArgs = z.object({ storyId: idString, scene: z.coerce.number().int().min(1).max(200) });
+
+const produceSceneTool: ToolSpec = {
+  key: "produce_scene",
+  description: "Prepares one scene of a finished storybook as a clip in the Studio (scene is its number, from 1), with the story's characters, look and the scene's picture. The person sees the price and nothing is charged until they press Generate there.",
+  argsHint: '{"storyId": "...", "scene": 1}',
+  permission: "ai:generate",
+  kind: "GENERATE",
+  async propose(ctx, raw) {
+    const a = produceSceneArgs.parse(raw);
+    const story = await db.story.findFirst({ where: { id: a.storyId, organizationId: ctx.organizationId, archivedAt: null }, select: { title: true, status: true } });
+    if (!story) throw new ApiError(422, "VALIDATION_FAILED", "That story is not one of this team's stories.");
+    if (story.status !== "READY") throw new ApiError(422, "VALIDATION_FAILED", "That storybook is not ready yet, so its scenes cannot be made.");
+    const row = await db.storyScene.findFirst({ where: { storyId: a.storyId, position: a.scene }, select: { data: true } });
+    if (!row) throw new ApiError(422, "VALIDATION_FAILED", `That story has no scene ${a.scene}.`);
+    const title = String((row.data as { title?: unknown } | null)?.title ?? "").slice(0, 80);
+    return { tool: "produce_scene", args: a, kind: "change", summary: `Prepare scene ${a.scene}${title ? ` (“${title}”)` : ""} of “${story.title}” as a clip in the Studio. You see the price before anything is charged.` };
+  },
+  async apply(ctx, args) {
+    const a = produceSceneArgs.parse(args);
+    const row = await db.storyScene.findFirst({ where: { storyId: a.storyId, position: a.scene, organizationId: ctx.organizationId }, select: { id: true } });
+    if (!row) throw new ApiError(404, "NOT_FOUND", "Scene not found.");
+    const { story } = await produceScene(ctx.principal, a.storyId, row.id);
+    const threadId = (await db.story.findUnique({ where: { id: story.id }, select: { threadId: true } }))?.threadId;
+    return { message: "The scene is ready in the Studio. Check the price and press Generate.", href: threadId ? `/content?project=${threadId}` : `/app/stories/${story.id}` };
   },
 };
 
@@ -568,6 +743,11 @@ export const TOOLS: Record<AssistantToolKey, ToolSpec> = {
   write_script: writeScriptTool,
   draft_concept: draftConceptTool,
   send_to_studio: sendToStudioTool,
+  list_stories: listStoriesTool,
+  list_projects: listProjectsTool,
+  organize_story: organizeStoryTool,
+  organize_project: organizeProjectTool,
+  produce_scene: produceSceneTool,
 };
 
 export function isToolKey(k: string): k is AssistantToolKey {

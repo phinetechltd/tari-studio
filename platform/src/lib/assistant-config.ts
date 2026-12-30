@@ -112,6 +112,41 @@ export const ASSISTANT_TOOLS = [
     description: "Puts a script, concept or prompt in the Studio as a ready-to-generate quote (kind, length, shape, model, brand, product, characters). Nothing is charged until the person presses Generate there.",
     defaultPaidOnly: false,
   },
+  {
+    key: "list_stories",
+    label: "Look at stories",
+    kind: "READ",
+    description: "Reads the team's stories (title, stage, scenes, brand) so it can find one, open it or tidy it.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "list_projects",
+    label: "Look at Studio projects",
+    kind: "READ",
+    description: "Reads the team's Studio projects (title, how many made) so it can open or tidy one.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "organize_story",
+    label: "Tidy a story",
+    kind: "PROPOSE",
+    description: "Proposes renaming a story, filing it under a brand, archiving it or bringing it back. Saved only when the person presses Apply.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "organize_project",
+    label: "Tidy a Studio project",
+    kind: "PROPOSE",
+    description: "Proposes renaming, archiving or restoring a Studio project. Saved only when the person presses Apply.",
+    defaultPaidOnly: false,
+  },
+  {
+    key: "produce_scene",
+    label: "Make a story scene",
+    kind: "GENERATE",
+    description: "Prepares one scene of a finished storybook as a clip in the Studio. Nothing is charged until the person presses Generate there.",
+    defaultPaidOnly: false,
+  },
 ] as const;
 
 export type AssistantToolKey = (typeof ASSISTANT_TOOLS)[number]["key"];
